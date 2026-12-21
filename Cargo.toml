@@ -1,0 +1,31 @@
+[package]
+name = "rsh"
+default-run = "rattle-native"
+description = "A native desktop UI framework with a Rattle compiler, TSX components, and a Rust runtime."
+repository = "https://github.com/RattleNative/rattle-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["desktop", "sqlite"]
+sqlite = ["dep:rusqlite"]
+gpu = ["desktop", "dep:vello", "dep:wgpu", "dep:pollster", "sdl3/raw-window-handle"]
+desktop = ["dep:sdl3", "dep:taffy", "dep:pangocairo", "dep:unicode-segmentation"]
+
+[dependencies]
+rusqlite = { version = "0.40.2", features = ["functions", "hooks"], default-features = false, optional = true }
+vello = { version = "0.12.1", default-features = false, features = ["wgpu"], optional = true }
+wgpu = { version = "30", default-features = false, features = ["vulkan"], optional = true }
+pollster = { version = "0.4", optional = true }
+sdl3 = { version = "0.23.0", features = ["use-pkg-config"], optional = true }
+taffy = { version = "0.15.1", default-features = false, features = ["std", "taffy_tree", "flexbox"], optional = true }
+pangocairo = { version = "0.22.9", optional = true }
+unicode-segmentation = { version = "1", optional = true }
+
+[profile.dev]
+debug = 0
+
+[[example]]
+name = "host"
+required-features = ["desktop"]

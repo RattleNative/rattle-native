@@ -1,0 +1,170 @@
+# Rattle Native · TSX, 컴포넌트, 데이터
+
+[English (US)](../en-us/tsx.md) · [Español](../es/tsx.md) · [日本語](../ja/tsx.md) · [한국어](../ko/tsx.md) · [简体中文](../zh-cn/tsx.md) · [繁體中文](../zh-tw/tsx.md)
+
+[시작하기](README.md)
+
+## 입력란 간 상태 공유
+
+[Mirror](../../examples/mirror.tsx)의 입력란 두 개는 하나의 문자열 시그널에 연결됩니다. 한쪽을 편집하면 다른 입력란과 레이블도 갱신됩니다. 고정된 `key`를 사용하면 명령줄에서 각 컨트롤을 지정할 수 있습니다.
+
+```tsx
+import { App, Button, Input, Text, signal } from "@rattlenative/core";
+
+const word = signal("");
+
+export default (
+  <App title="Mirror">
+    <Input key="first" bind={word} placeholder="First" />
+    <Input key="second" bind={word} placeholder="Second" />
+    <Text>Result • {word.value}</Text>
+    <Button key="clear" onClick={() => word.clear()}>Clear</Button>
+  </App>
+);
+```
+
+```sh
+./rattle-native inspect examples/mirror.tsx "@first=Hello" @clear
+```
+
+출력에 `Result • Hello`가 나타난 뒤 값이 비워지는지 확인하세요. 시그널은 모듈 최상위에 선언합니다. 두 팀의 합계처럼 다른 값에서 계산할 때는 `computed`를 사용합니다.
+
+## TSX와 Tailwind 컴파일
+
+기본 타입 검사기는 `tsgo`입니다. `RSH_TS_ENGINE=tsrs`를 설정하면 Rust 이식 버전을 사용해 볼 수 있습니다. 두 엔진 모두 빌드할 때 Node.js를 사용합니다. 생성된 DSL을 확인한 후 번들을 빌드하고 직접 열어 보세요.
+
+```sh
+./rattle-native transpile examples/tailwind.tsx
+RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+./rattle-native run out/tailwind.tsx.rshb
+```
+
+`className`에는 정적 문자열을 사용하고 색상은 [theme.css](../../tsx/theme.css)에 정의합니다. 지원되는 Tailwind 클래스는 네이티브 스타일로 변환됩니다. 지원하지 않는 클래스가 있으면 빌드가 실패합니다. 실행할 때 브라우저, JavaScript, GPUI는 필요하지 않습니다.
+
+## 키보드 탐색
+
+[레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.
+
+```sh
+./rattle-native run examples/layers.tsx
+./rattle-native run examples/search.tsx
+```
+
+Tab과 Shift+Tab으로 포커스를 옮기고 방향키로 항목을 고른 뒤 Enter로 확정합니다. Escape는 맨 위 레이어를 닫습니다. 연결된 필드의 편집 내용은 그대로 남습니다. 취소할 때 변경 내용을 버리려면 초안용 시그널을 따로 두세요.
+
+## Rust와 SQLite 연결
+
+[프로젝트 관리 예제](../../examples/planner.tsx)는 `model`과 `relation`으로 작업을 프로젝트 및 태그에 연결합니다. `query`에서 `lookup`을 사용하면 각 작업의 ID를 유지하면서 프로젝트 이름을 표시할 수 있습니다.
+
+```sh
+./rattle-native dev examples/planner.tsx --data-dir out/planner-demo
+```
+
+타입이 지정된 Rust 명령은 `request`로 호출하고 특정 레코드는 `requestRow`로 처리합니다. Rust 스키마를 바꾼 뒤 `./rattle-native bindings`를 실행해 TSX 타입을 다시 생성하세요. 같은 데이터 디렉터리를 열면 저장한 레코드가 나타납니다.
+
+## DataTable 페이지 이동
+
+새 예제 디렉터리를 사용하세요. [쓰기 예제](../../examples/table.tsx)가 도서 8권을 불러오고 [페이지 조회 예제](../../examples/paged.tsx)가 같은 데이터베이스를 엽니다. 아래의 두 열 레이아웃을 시험하려면 조회 예제에서 표만 바꾸세요.
+
+```sh
+./rattle-native inspect examples/table.tsx --data-dir out/library-catalog @load
+./rattle-native run examples/paged.tsx --data-dir out/library-catalog
+```
+
+열 머리글을 클릭할 때마다 오름차순, 내림차순, 원래 순서로 전환됩니다. 값이 같으면 원래 순서를 유지합니다. Page Up과 Page Down으로 선택한 행을 옮길 수 있습니다. 휠로 스크롤해도 `bind`에 저장된 ID는 바뀌지 않습니다.
+
+```tsx
+<DataTable key="catalog" items={books} paging="sqlite" bind={selected}
+  filter={filter} visibleRows={8} columns={[
+    { key: "title", header: "Title", weight: 4, editable: true },
+    { key: "pages", header: "Pages", weight: 1, editable: true },
+  ]} />
+```
+
+`paging="sqlite"`를 설정하면 SQLite가 전체 데이터를 필터링하고 정렬합니다. `count`는 일치하는 전체 건수를 반환합니다. 런타임은 표마다 `visibleRows`개 행만 보관합니다(1~32, 기본값 8). 부분 문자열 검색이나 큰 오프셋을 사용하면 많은 행을 스캔할 수 있습니다.
+
+데이터는 `persist` 또는 `model`로 저장합니다. 페이지 단위로 조회하는 컬렉션에는 페이지 방식의 표와 `count`를 사용할 수 있습니다. 목록, 차트, 그 밖의 집계에는 기본 인메모리 모드를 사용하세요. 외부에서 데이터를 변경했다면 뷰어를 다시 여세요.
+
+### 셀 편집
+
+모든 열은 기본적으로 읽기 전용입니다. 편집할 원본 필드에 `editable: true`를 지정하세요. ID와 다른 테이블에서 가져온 필드는 읽기 전용으로 유지됩니다. 텍스트는 UTF-8 기준 최대 512바이트의 한 줄로, 숫자는 부호 있는 64비트 정수로 입력하세요.
+
+`./rattle-native demo-paging`을 실행하고 책 제목이나 페이지 수를 두 번 클릭하세요. 행에 포커스를 두고 F2를 눌러도 됩니다. Enter를 누르거나 셀 밖을 클릭하면 저장됩니다. Tab을 누르면 저장한 뒤 같은 행에서 편집 가능한 다음 필드로 이동합니다. Esc를 누르면 현재 입력을 취소합니다. 유효성 검사에 실패하면 빨간 테두리 안의 값을 수정하거나 Esc를 누르세요.
+
+다음 명령은 임시 데이터베이스에서 1번 책을 수정한 뒤 새 제목을 검색합니다. 페이지 수가 543인 책 한 권만 표시됩니다.
+
+```sh
+./rattle-native demo-paging --fts '@catalog:edit:1:title=Native Books' @catalog:edit:1:pages=543 '@filter=Native Books'
+```
+
+![잘못 입력한 페이지 수가 수정할 수 있도록 남아 있는 모습](../paged-edit.png)
+
+### 여러 행 붙여넣기와 실행 취소
+
+도서 예제는 `required: true`로 공백뿐인 제목을 거부하고 `maxLength: 120`으로 제목을 유니코드 코드 포인트 120개까지 허용합니다. 512바이트 제한도 적용됩니다. 페이지 수는 `min: 1`과 `max: 5000`으로 설정하며 양 끝값을 포함합니다.
+
+행에 포커스를 두고 Ctrl+V를 눌러 탭으로 구분한 데이터를 붙여넣으세요. ID와 저자는 건너뛰고 편집 가능한 열을 왼쪽부터 채웁니다. 각 행의 필드 수가 같아야 하며 모든 데이터가 이미 불러온 행에 들어가야 합니다. 유효성 검사나 데이터베이스 쓰기에 실패하면 전체 작업이 취소됩니다.
+
+텍스트 편집을 마친 후 Ctrl+Z로 저장한 변경 사항을 한 번에 취소하고 Ctrl+Y 또는 Ctrl+Shift+Z로 다시 실행할 수 있습니다. 최근 32회의 저장 기록은 다시 로드하거나 종료하면 지워집니다. 새 변경 사항을 저장하면 다시 실행 기록이 삭제됩니다. 다음 Bash 예제에서는 세 행을 붙여넣고 취소한 뒤 다시 실행합니다.
+
+```bash
+./rattle-native demo-paging --fts $'@catalog:paste:1=Ocean Atlas\t286\nRiver Notes\t415\nCity Maps\t187' undo redo
+```
+
+![두 번째 행의 페이지 수가 잘못되어 기존 데이터가 그대로 유지된 모습](../paged-batch.png)
+
+`./rattle-native bench-paging --edits`를 실행하면 책 10만 권을 대상으로 FTS5 사용 여부에 따라 붙여넣기, 실행 취소, 다시 실행 시간을 비교할 수 있습니다. 각 시나리오는 `out/` 아래에 별도의 임시 데이터베이스를 만듭니다. 미리 4회 실행한 뒤 40회 측정한 중앙값과 95백분위수를 밀리초 단위로 CSV에 기록합니다. 초기화와 화면 그리기는 제외합니다. Linux에서는 배치 사이에 전체 프로세스의 상주 메모리(RSS)를 KiB 단위로 측정하고 CPU 할당을 기다린 시간의 비율도 추정합니다.
+
+**데스크톱 쓰기 대기열(실험 기능)**. `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts`를 실행하면 임시 데이터로 시험할 수 있습니다. 기본값은 동기 저장입니다. `run`으로 연 SQLite 페이지 단위 테이블에서는 실행 중인 작업을 포함해 최대 8개까지 받고 대기열이 가득 차면 알립니다. 편집, 붙여넣기, 실행 취소, 다시 실행을 순서대로 처리하고 커밋에 성공할 때마다 표를 갱신합니다. 다른 입력은 대기열이 빌 때까지 기다릴 수 있습니다.
+
+창을 닫을 때는 접수한 쓰기 작업이 끝날 때까지 기다립니다. 실패하면 창을 열어 두고 대기 중인 후속 작업을 취소합니다. Ctrl+S로 실패한 작업만 다시 시도하거나 Esc로 오류를 확인하고 초안으로 돌아가세요. 처리가 끝나면 창을 다시 닫으세요.
+
+### 입력하면서 검색하기
+
+`./rattle-native demo-paging`을 실행하고 `Rust`를 입력하세요. 주황색 밑줄은 아직 적용되지 않은 입력을 나타냅니다. 입력을 120밀리초 동안 멈추면 백그라운드 스레드가 읽기 전용으로 SQLite를 검색합니다. 다시 입력하면 이전 검색이 취소됩니다. 표와 결과 건수는 함께 갱신되고, 실패하면 이전 필터와 결과가 유지됩니다.
+
+| 검색 대기 중 · 도서 10만 권 | 적용 후 · 검색 결과 2만 건 |
+| --- | --- |
+| ![검색 대기 중 · 도서 10만 권](../filter-pending.png) | ![적용 후 · 검색 결과 2만 건](../filter-applied.png) |
+
+호스트 명령이나 목록 추가에 쓰이는 입력란, `inspect`, 정렬, 스크롤은 동기 방식으로 동작합니다. 벤치마크의 `deferred_edit`은 입력을 대기열에 넣는 시간을, `longest_poll_per_search`는 검색마다 가장 오래 걸린 `poll_filters` 호출 시간을 측정합니다. 두 수치 모두 결과가 표시되기까지의 전체 시간과는 다릅니다.
+
+### 검색 결과의 위치로 선택하기
+
+첫 번째 명령은 예제에서 도서 2만 권을 추려 쪽수로 정렬한 다음 마지막 결과와 첫 결과를 차례로 선택합니다. `@catalog:index:0`은 현재 정렬 순서에서 첫 번째 결과를 선택합니다. 특정 도서가 검색 결과에 있으면 `@catalog:select:104`처럼 ID로 지정할 수 있습니다.
+
+```sh
+./rattle-native demo-paging @filter=Rust @catalog:sort:pages @catalog:index:19999 @catalog:index:0
+./rattle-native bench-paging
+```
+
+두 번째 명령은 검색, 인접 페이지 이동, Home과 End를 번갈아 누르는 동작의 처리 시간을 측정합니다. 초기화와 화면 그리기를 제외한 시간의 중앙값과 95번째 백분위수를 마이크로초 단위로 표시합니다. 인접 페이지는 이미 불러온 행에서 이어서 조회합니다. 멀리 이동하면 많은 행을 스캔할 수 있습니다.
+
+### FTS5로 도서 색인 만들기
+
+FTS5 trigram 토크나이저를 지원하는 SQLite를 사용하세요. 조회 창을 닫고 앞에서 불러온 도서 8권의 색인을 만듭니다. 마지막 두 명령은 각각 따로 실행할 수 있습니다. 다국어 도서명을 검색하거나 같은 도서 10만 권을 대상으로 색인 생성 전후의 성능을 비교합니다.
+
+```sh
+./rattle-native index examples/paged.tsx --data-dir out/library-catalog
+./rattle-native inspect examples/paged.tsx --data-dir out/library-catalog @filter=Rust
+./rattle-native demo-paging --fts @filter=圖書館 @filter=图书馆 @filter=図書館 @filter=도서관 @filter=biblioteca
+./rattle-native bench-paging --fts
+```
+
+출력에 `search FTS5 trigram`이 표시되면 색인을 사용한 것입니다. 소문자로 변환한 검색어가 유니코드 문자 3개 이상이면 연속된 문자열을 색인으로 찾습니다. 따옴표, `*`, `OR`도 문자 그대로 검색합니다. 검색어가 짧거나 관련 테이블의 필드가 포함되면 행을 직접 검사합니다.
+
+처음에 `index`를 실행해 색인을 활성화합니다. 이후 Rattle Native에서 행을 추가, 수정 또는 삭제하면 같은 트랜잭션에서 색인도 갱신합니다. 컬렉션 전체를 교체하면 모든 행을 처리합니다.
+
+외부 프로그램이 데이터를 변경하면 해당 컬렉션의 색인이 무효화됩니다. 페이지 단위로 데이터를 표시하는 데스크톱 뷰어를 다시 열면 무효화된 색인만 백그라운드에서 다시 만듭니다. 작업 중이나 작업이 실패한 뒤에도 행을 직접 검사해 검색할 수 있습니다. `inspect`는 복구 작업을 건너뜁니다. 모든 색인을 수동으로 다시 만들려면 `index`를 실행하세요.
+
+다음 예제에서는 책 10만 권이 담긴 임시 목록을 외부에서 수정합니다. 창에 `Repaired`를 입력하면 502번 책만 표시됩니다.
+
+```sh
+./rattle-native demo-paging --repair
+```
+
+## 화면 배포
+
+`cargo build --locked`를 실행합니다. 필요한 네이티브 라이브러리가 설치된 호환 데스크톱 환경으로 `target/debug/rattle-native`와 번들을 복사하세요. 두 파일이 있는 디렉터리에서 `./rattle-native run tailwind.tsx.rshb`를 실행합니다.
+
+[시작하기](README.md)

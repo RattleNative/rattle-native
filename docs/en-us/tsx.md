@@ -1,0 +1,170 @@
+# Rattle Native · TSX, components, and data
+
+[English (US)](../en-us/tsx.md) · [Español](../es/tsx.md) · [日本語](../ja/tsx.md) · [한국어](../ko/tsx.md) · [简体中文](../zh-cn/tsx.md) · [繁體中文](../zh-tw/tsx.md)
+
+[Getting started](README.md)
+
+## Share state between inputs
+
+Both inputs in [Mirror](../../examples/mirror.tsx) bind to one string signal. Editing either updates the other and the label. A stable `key` lets the CLI address each control.
+
+```tsx
+import { App, Button, Input, Text, signal } from "@rattlenative/core";
+
+const word = signal("");
+
+export default (
+  <App title="Mirror">
+    <Input key="first" bind={word} placeholder="First" />
+    <Input key="second" bind={word} placeholder="Second" />
+    <Text>Result • {word.value}</Text>
+    <Button key="clear" onClick={() => word.clear()}>Clear</Button>
+  </App>
+);
+```
+
+```sh
+./rattle-native inspect examples/mirror.tsx "@first=Hello" @clear
+```
+
+Look for `Result • Hello` and then an empty value. Use `computed` for derived values, such as the sum of two scores. Keep signal declarations at module scope.
+
+## Compile TSX and Tailwind
+
+The default checker is `tsgo`. Set `RSH_TS_ENGINE=tsrs` to try the Rust port. Both use Node.js at build time. Inspect the generated DSL, build a bundle, then open it directly.
+
+```sh
+./rattle-native transpile examples/tailwind.tsx
+RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+./rattle-native run out/tailwind.tsx.rshb
+```
+
+Use static `className` strings and define colors in [theme.css](../../tsx/theme.css). Supported Tailwind utilities become native styles. Unsupported classes fail the build. The runtime draws the UI without a browser, JavaScript, or GPUI.
+
+## Navigate with the keyboard
+
+Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.
+
+```sh
+./rattle-native run examples/layers.tsx
+./rattle-native run examples/search.tsx
+```
+
+Tab and Shift+Tab move focus. Use the arrow keys to highlight an option and Enter to accept. Escape closes the top layer. Changes to bound fields survive dismissal. For a Cancel button that discards changes, edit a separate draft signal.
+
+## Connect Rust and SQLite
+
+The [planner](../../examples/planner.tsx) uses `model` and `relation` to associate tasks with projects and tags. A `query` uses `lookup` to display the project name while each task keeps its ID.
+
+```sh
+./rattle-native dev examples/planner.tsx --data-dir out/planner-demo
+```
+
+Use `request` for typed Rust commands and `requestRow` for a specific record. After changing the Rust schema, run `./rattle-native bindings` to regenerate the TSX types. Reopen the same data directory to see saved records.
+
+## Page through a DataTable
+
+Use a fresh demo directory. The [editable example](../../examples/table.tsx) loads eight books. The [paged reader](../../examples/paged.tsx) opens the same store. To try the two-column layout below, replace only the table in the reader.
+
+```sh
+./rattle-native inspect examples/table.tsx --data-dir out/library-catalog @load
+./rattle-native run examples/paged.tsx --data-dir out/library-catalog
+```
+
+Click a header to cycle through ascending, descending, and source order. Ties keep their original order. Page Up and Page Down move the selection. The wheel scrolls without changing the ID in `bind`.
+
+```tsx
+<DataTable key="catalog" items={books} paging="sqlite" bind={selected}
+  filter={filter} visibleRows={8} columns={[
+    { key: "title", header: "Title", weight: 4, editable: true },
+    { key: "pages", header: "Pages", weight: 1, editable: true },
+  ]} />
+```
+
+With `paging="sqlite"`, SQLite filters and sorts all matches. `count` reports the full result size. The runtime keeps only `visibleRows` records per table (1–32, default 8). Substring searches and large offsets can still scan many records.
+
+Use `persist` or `model`. Paged collections support paged tables and `count`. Use the default in-memory mode for lists, charts, or other aggregates. Reopen the viewer after an external write.
+
+### Edit a cell
+
+Columns are read-only by default. Set `editable: true` on individual source fields. IDs and lookup fields stay read-only. Text must fit on one line in 512 UTF-8 bytes. Numbers must be signed 64-bit integers.
+
+In `./rattle-native demo-paging`, double-click a title or page count. You can also focus a row and press F2. Enter or a click outside the cell saves. Tab saves and advances to the next editable field in that row. Esc discards the current draft. If validation fails, correct the highlighted value or press Esc.
+
+The following command edits book #1 in a temporary store and searches for its new title. The result should show one match with 543 pages.
+
+```sh
+./rattle-native demo-paging --fts '@catalog:edit:1:title=Native Books' @catalog:edit:1:pages=543 '@filter=Native Books'
+```
+
+![The editor keeps an invalid page count for correction](../paged-edit.png)
+
+### Paste and undo a batch
+
+The library example uses `required: true` to reject blank titles and `maxLength: 120` to limit titles to 120 Unicode code points. The 512-byte limit still applies. For page counts, `min: 1` and `max: 5000` include both endpoints.
+
+Focus a row and press Ctrl+V to paste tab-separated values. Each line fills editable columns from left to right, skipping ID and Author. All lines must have the same number of fields and fit in the loaded rows. A validation or database error cancels the whole batch.
+
+Outside text editors, Ctrl+Z undoes a saved batch and Ctrl+Y or Ctrl+Shift+Z redoes it. The runtime keeps the last 32 saves until reload or exit. A new change clears redo history. This Bash example pastes three rows, undoes the batch, and reapplies it.
+
+```bash
+./rattle-native demo-paging --fts $'@catalog:paste:1=Ocean Atlas\t286\nRiver Notes\t415\nCity Maps\t187' undo redo
+```
+
+![An invalid page count in row 2 leaves the previously saved rows unchanged](../paged-batch.png)
+
+Run `./rattle-native bench-paging --edits` to compare paste, undo, and redo on 100,000 books with and without FTS5. Each case uses a private database under `out/`. The CSV reports median and p95 runtime latency in milliseconds for 40 samples after four warmups. It excludes setup and drawing. On Linux, RSS in KiB measures the entire process, sampled between batches. The run queue percentage estimates time waiting for CPU scheduling.
+
+**Experimental desktop write queue.** Try `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` with temporary data. Saving stays synchronous by default. The queue works with `run` on paged SQLite tables. It accepts up to eight commands including the active one and reports overflow. Edits, pastes, undo, and redo run in order. The table updates only after each commit. Other input may wait for the queue to drain.
+
+Closing waits for accepted writes. A failure keeps the window open and cancels later queued commands. Press Ctrl+S to retry only the failed command or Esc to acknowledge the error and return to the draft. Close again when ready.
+
+### Search while typing
+
+In `./rattle-native demo-paging`, type `Rust`. An amber underline marks the draft. After 120 ms without edits, a read-only worker searches SQLite. Another edit cancels the previous search. The table and count update together. If the query fails, the previous filter and results stay in place.
+
+| Pending · 100,000 books | Applied · 20,000 matches |
+| --- | --- |
+| ![Pending · 100,000 books](../filter-pending.png) | ![Applied · 20,000 matches](../filter-applied.png) |
+
+Inputs used by host commands or list submissions stay synchronous, as do `inspect`, sorting, and scrolling. In the benchmark, `deferred_edit` measures queuing an edit and `longest_poll_per_search` measures the longest call to `poll_filters` for each search. Neither measures time until results appear.
+
+### Navigate by result position
+
+The first command filters the sample catalog to 20,000 books, sorts by page count, then selects the last and first results. `@catalog:index:0` always selects the first match in the current order. Use `@catalog:select:104` to select a specific book by ID when it matches.
+
+```sh
+./rattle-native demo-paging @filter=Rust @catalog:sort:pages @catalog:index:19999 @catalog:index:0
+./rattle-native bench-paging
+```
+
+The second command measures search, scrolling between adjacent pages, and alternating Home and End. It reports median and 95th percentile runtime latency in microseconds, excluding setup and drawing. Neighboring pages use the current row as a cursor. Large jumps can still scan many rows.
+
+### Index a SQLite catalog with FTS5
+
+Use a build of SQLite with the FTS5 trigram tokenizer. Close the viewer before indexing the eight-book catalog created above. Run the last two commands independently to try a temporary multilingual collection or compare the same 100,000 books before and after indexing.
+
+```sh
+./rattle-native index examples/paged.tsx --data-dir out/library-catalog
+./rattle-native inspect examples/paged.tsx --data-dir out/library-catalog @filter=Rust
+./rattle-native demo-paging --fts @filter=圖書館 @filter=图书馆 @filter=図書館 @filter=도서관 @filter=biblioteca
+./rattle-native bench-paging --fts
+```
+
+Look for `search FTS5 trigram` in the output. The index matches literal substrings of at least three Unicode characters after lowercasing. Quotation marks, `*`, and `OR` are ordinary text. Shorter terms and queries with lookup fields use a scan.
+
+Run `index` once to enable indexing. When Rattle Native inserts, edits, or deletes a row, it updates the index in the same transaction. Replacing the entire collection still processes every row.
+
+An external write invalidates the affected collection’s index. Reopen the paged desktop viewer to rebuild only stale indexes in the background. You can keep searching by scanning rows during a rebuild or after a failed attempt. `inspect` skips repairs, and `index` rebuilds all indexes manually.
+
+Try an external edit in a temporary catalog of 100,000 books. Type `Repaired` in the window. Only book #502 should appear.
+
+```sh
+./rattle-native demo-paging --repair
+```
+
+## Package a screen
+
+Run `cargo build --locked`. Copy `target/debug/rattle-native` and the compiled bundle to a compatible desktop with the native libraries installed. Run `./rattle-native run tailwind.tsx.rshb` from the directory containing both files.
+
+[Getting started](README.md)

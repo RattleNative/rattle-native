@@ -1,0 +1,190 @@
+// Shared by the Rattle compiler and the native loader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Column {
+    pub key: String,
+    pub header: String,
+    pub weight: u32,
+    // Filled from the validated query schema when loading the bundle.
+    pub numeric: bool,
+    pub editable: bool,
+    pub required: bool,
+    pub max_length: Option<usize>,
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Table {
+    pub source: String,
+    pub signal: String,
+    pub columns: Vec<Column>,
+    pub visible: usize,
+    pub first: usize,
+    // The flag is true for descending order.
+    pub sort: Option<(String, bool)>,
+}
+
+impl Column {
+    pub fn check_rules(&self, numeric: bool) -> Result<(), &'static str> {
+        if numeric && (self.required || self.max_length.is_some()) {
+            return Err("required and maxLength need a text field");
+        }
+        if !numeric && (self.min.is_some() || self.max.is_some()) {
+            return Err("min and max need a number field");
+        }
+        Ok(())
+    }
+}
+
+impl Table {
+    pub fn parse(payload: &str) -> Result<Self, &'static str> {
+        let mut parts = payload.split('|').map(|s| s.trim());
+        let source = parts.next().ok_or("missing table source")?;
+        let binding = parts.next().ok_or("missing table binding")?;
+        let (signal, size) = binding.split_once(' ').ok_or("missing table size")?;
+        let visible = size.parse::<usize>().map_err(|_| "expected table size")?;
+        if !(1..=32).contains(&visible) {
+            return Err("expected 1 to 32 visible rows");
+        }
+        let mut columns: Vec<Column> = Vec::new();
+        for part in parts {
+            let (key, rest) = part.split_once(' ').ok_or("missing column weight")?;
+            let (key, rules) = key
+                .split_once('!')
+                .map_or((key, None), |(k, v)| (k, Some(v)));
+            let editable = rules.is_some();
+            let mut required = false;
+            let mut max_length = None;
+            let mut min = None;
+            let mut max = None;
+            if let Some(spec) = rules.filter(|v| !v.is_empty()) {
+                for rule in spec.split(',') {
+                    match rule.split_once('=') {
+                        None if rule == "required" && !required => required = true,
+                        Some(("maxLength", n)) if max_length.is_none() => {
+                            let limit = n.parse::<usize>().map_err(|_| "invalid maxLength")?;
+                            if !(1..=512).contains(&limit) {
+                                return Err("invalid maxLength");
+                            }
+                            max_length = Some(limit);
+                        }
+                        Some(("min", n)) if min.is_none() => {
+                            min = Some(n.parse::<i64>().map_err(|_| "invalid minimum")?)
+                        }
+                        Some(("max", n)) if max.is_none() => {
+                            max = Some(n.parse::<i64>().map_err(|_| "invalid maximum")?)
+                        }
+                        _ => return Err("invalid or duplicate table validation rule"),
+                    }
+                }
+            }
+            if min.zip(max).is_some_and(|(lo, hi)| lo > hi) {
+                return Err("minimum exceeds maximum");
+            }
+            if editable && key == "id" {
+                return Err("table IDs are read-only");
+            }
+            let (weight, title) = rest.split_once(' ').ok_or("missing column header")?;
+            let weight = weight.parse::<u32>().map_err(|_| "invalid column weight")?;
+            if !(1..=100).contains(&weight)
+                || title.trim().is_empty()
+                || title.chars().any(|c| c.is_control())
+            {
+                return Err("invalid table column");
+            }
+            if columns.iter().any(|c| c.key.as_str() == key) {
+                return Err("duplicate table column");
+            }
+            columns.push(Column {
+                key: key.to_string(),
+                header: title.trim().to_string(),
+                weight,
+                numeric: false,
+                editable,
+                required,
+                max_length,
+                min,
+                max,
+            });
+        }
+        if !(1..=16).contains(&columns.len()) {
+            return Err("expected 1 to 16 table columns");
+        }
+        let words: Vec<_> = source.split_whitespace().collect();
+        let sort = match words.as_slice() {
+            [_, _] | [_, _, _, "-", "-"] => None,
+            [_, _, _, key, direction]
+                if matches!(*direction, "asc" | "desc")
+                    && columns.iter().any(|c| c.key.as_str() == *key) =>
+            {
+                Some((key.to_string(), *direction == "desc"))
+            }
+            _ => return Err("expected a displayed sort column and literal direction"),
+        };
+        Ok(Self {
+            source: source.to_string(),
+            signal: signal.to_string(),
+            columns,
+            visible,
+            first: 0,
+            sort,
+        })
+    }
+}
+
+// Paging applies to all persisted members of a store. A partial page must
+// never be passed to a command or mistaken for a complete in-memory list.
+pub fn check_paging(bundle: &str) -> Result<(), &'static str> {
+    let mut members = Vec::new();
+    for line in bundle.lines() {
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("P") => members.extend(words.next()),
+            Some("M") => {
+                if let Some(names) = words.nth(1) {
+                    members.extend(names.split(','));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = false;
+    for line in bundle.lines() {
+        let words: Vec<_> = line.split_whitespace().collect();
+        let conflict = match words.as_slice() {
+            ["N", "G", source, ..] => {
+                found = true;
+                if !members.contains(source) {
+                    return Err("SQLite paging requires a persisted source");
+                }
+                false
+            }
+            ["N", "J" | "U", source, ..]
+            | ["N", "Z", _, source, ..]
+            | ["N", "O", "pick", source, ..] => members.contains(source),
+            ["N", "L", ..] => members
+                .iter()
+                .any(|name| line.contains(&format!("{{{}.", name))),
+            ["B", _, op, source, ..] => *op != "count" && members.contains(source),
+            ["C", _, _, _, _, target, ..] if members.contains(target) => true,
+            ["T" | "C", _, _, _, inputs, outputs, ..] => {
+                inputs.split(',').chain(outputs.split(',')).any(|pair| {
+                    pair.split_once(':')
+                        .is_some_and(|(_, name)| members.contains(&name))
+                })
+            }
+            ["W", "A", _, inputs, ..] => inputs.split(',').any(|pair| {
+                pair.split_once(':')
+                    .is_some_and(|(_, name)| members.contains(&name))
+            }),
+            _ => false,
+        };
+        if conflict {
+            return Err("paged SQLite collections support only paged tables and count()");
+        }
+    }
+    if !found {
+        return Err("expected a paged table");
+    }
+    Ok(())
+}

@@ -1,0 +1,376 @@
+//! Resolve named expressions into an ordered program. A reference is one-based.
+use crate::{Checked, field};
+
+enum Definition {
+    Signal(i64),
+    Text(String),
+    List,
+    Collection(String, Vec<String>),
+    Computed(String, String, String),
+    Aggregate(String),
+    Groups(String, bool),
+}
+
+pub struct Graph {
+    defs: Vec<(String, Definition)>,
+    effects: Vec<String>,
+    pub code: String,
+}
+
+pub fn identifier(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && !name.as_bytes()[0].is_ascii_digit()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn value(text: &str) -> Checked<i64> {
+    text.parse::<i64>().map_err(|_| "expected a signed integer")
+}
+
+fn evaluate(a: i64, op: &str, b: i64) -> Checked<i64> {
+    match op {
+        "+" => a.checked_add(b),
+        "-" => a.checked_sub(b),
+        "*" => a.checked_mul(b),
+        "/" => a.checked_div(b),
+        "%" => a.checked_rem(b),
+        _ => return Err("unknown computed operator"),
+    }.ok_or("invalid initial arithmetic")
+}
+
+impl Graph {
+    pub fn new() -> Self {
+        Self { defs: Vec::new(), effects: Vec::new(), code: String::new() }
+    }
+
+    fn index(&self, name: &str) -> Option<usize> {
+        self.defs.iter().position(|pair| pair.0.as_str() == name)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.defs.is_empty()
+    }
+
+    pub fn extended(&self) -> bool {
+        self.defs.iter().any(|pair| matches!(&pair.1, Definition::Text(_) | Definition::List | Definition::Collection(_, _) | Definition::Groups(_, _)))
+    }
+
+    pub fn text(&self, name: &str) -> Checked<()> {
+        let i = self.index(name).ok_or("unknown string signal")?;
+        if !matches!(&self.defs[i].1, Definition::Text(_)) { return Err("expected string signal"); }
+        Ok(())
+    }
+
+    pub fn list(&self, name: &str) -> Checked<()> {
+        let i = self.index(name).ok_or("unknown list signal")?;
+        if !matches!(&self.defs[i].1, Definition::List) { return Err("expected list signal"); }
+        Ok(())
+    }
+
+    pub fn collections(&self) -> bool {
+        self.defs.iter().any(|pair| matches!(&pair.1, Definition::Collection(_, _)))
+    }
+
+    pub fn is_collection(&self, name: &str) -> bool {
+        self.index(name).is_some_and(|i| matches!(&self.defs[i].1, Definition::Collection(_, _)))
+    }
+
+    pub fn check_model(&self, members: &str, relations: &str) -> Checked<()> {
+        let mut names = Vec::new();
+        for name in members.split(',') {
+            if !self.is_collection(name) || names.contains(&name) || names.len() >= 16 {
+                return Err("expected distinct typed model collections (up to 16)");
+            }
+            names.push(name);
+        }
+        let mut used = Vec::new();
+        for relation in relations.split_whitespace() {
+            let (key, parent) = relation.split_once('=').ok_or("expected source.field=target")?;
+            let (child, column) = key.split_once('.').ok_or("expected source.field=target")?;
+            if !names.contains(&child) || !names.contains(&parent) || used.contains(&key) {
+                return Err("invalid or duplicate model relation");
+            }
+            let i = self.index(child).ok_or("unknown collection")?;
+            if let Definition::Collection(schema, _) = &self.defs[i].1 {
+                let (_, columns) = field(schema)?;
+                let expected = format!("{}:number", column);
+                if column == "id" || !columns.split(',').any(|pair| pair == expected.as_str()) {
+                    return Err("relation requires a numeric column other than id");
+                }
+            }
+            used.push(key);
+        }
+        Ok(())
+    }
+
+    pub fn aggregates(&self) -> bool {
+        self.defs.iter().any(|pair| matches!(&pair.1, Definition::Aggregate(_) | Definition::Groups(_, _)))
+    }
+
+    pub fn grouped(&self, name: &str) -> bool {
+        self.index(name).is_some_and(|i| matches!(&self.defs[i].1, Definition::Groups(_, _)))
+    }
+
+    pub fn numeric_column(&self, source: &str, key: &str) -> Checked<bool> {
+        let i = self.index(source).ok_or("unknown collection")?;
+        if let Definition::Collection(schema, _) = &self.defs[i].1 {
+            let (_, columns) = field(schema)?;
+            let expected = format!("{}:number", key);
+            return Ok(columns.split(',').any(|pair| pair == expected.as_str()));
+        }
+        Ok(false)
+    }
+
+    // Base signals are emitted before aggregates. The latest collection slot
+    // bounds every source/lookup dependency in the two-input schedule.
+    fn aggregate(&self, spec: &str, storage: &str, slots: &[(usize, i64)]) -> Checked<(usize, usize)> {
+        let (op, rest) = field(spec)?;
+        let (source, rest) = field(rest)?;
+        let (filter, rest) = field(rest)?;
+        let (lookups, rest) = field(rest)?;
+        let (key, option) = field(rest)?;
+        if self.grouped(source) { return Err("cannot aggregate a grouped list"); }
+        let mut columns = self.row_fields(source)?;
+        let mut latest = slots[self.index(source).unwrap()].0;
+        let filter_slot = if filter == "-" { 0 } else {
+            self.text(filter)?;
+            slots[self.index(filter).unwrap()].0
+        };
+        let sum = match op {
+            "count" if key == "-" => "-",
+            "sum" if key != "-" && self.is_collection(source) => key,
+            "groupBy" if self.is_collection(source) => option,
+            _ => return Err("invalid aggregate operation or source"),
+        };
+        if op != "groupBy" && !matches!(option, "all" | "open" | "done") {
+            return Err("invalid aggregate status");
+        }
+        let mut numeric = self.numeric_column(source, sum)?;
+        if lookups != "-" {
+            crate::list::query(self, storage, source, &format!("{} - -", lookups), &mut columns)?;
+            for path in lookups.split(',') {
+                let (alias, rest) = path.split_once(':').unwrap();
+                let (_, rest) = rest.split_once(':').unwrap();
+                let (target, column) = rest.split_once(':').unwrap();
+                latest = latest.max(slots[self.index(target).unwrap()].0);
+                if alias == sum { numeric = self.numeric_column(target, column)?; }
+            }
+        }
+        if sum != "-" && !numeric { return Err("sum requires a numeric field"); }
+        if op == "groupBy" && !columns.iter().any(|name| name.as_str() == key) {
+            return Err("unknown grouping field");
+        }
+        Ok((latest, filter_slot))
+    }
+
+    pub fn row_fields(&self, name: &str) -> Checked<Vec<String>> {
+        let i = self.index(name).ok_or("unknown list signal")?;
+        match &self.defs[i].1 {
+            Definition::List => Ok(vec!["text".to_string(), "id".to_string()]),
+            Definition::Collection(_, fields) => Ok(fields.clone()),
+            Definition::Groups(_, summed) => {
+                let mut fields = vec!["key".to_string(), "count".to_string(), "open".to_string(),
+                    "completed".to_string(), "percent".to_string()];
+                if *summed { fields.push("sum".to_string()); }
+                Ok(fields)
+            }
+            _ => Err("expected list signal"),
+        }
+    }
+
+    pub fn chart(&self, source: &str, label: &str, measure: &str) -> Checked<()> {
+        let fields = self.row_fields(source)?;
+        if !fields.iter().any(|f| f.as_str() == label) { return Err("unknown chart label"); }
+        let numeric = if self.grouped(source) {
+            measure != "key" && fields.iter().any(|f| f.as_str() == measure)
+        } else {
+            self.numeric_column(source, measure)?
+        };
+        if !numeric { return Err("expected a numeric chart measure"); }
+        Ok(())
+    }
+
+    pub fn number(&self, name: &str, writable: bool) -> Checked<()> {
+        let i = self.index(name).ok_or("unknown reactive name")?;
+        if matches!(&self.defs[i].1, Definition::Text(_) | Definition::List | Definition::Collection(_, _) | Definition::Groups(_, _)) {
+            return Err("expected numeric value");
+        }
+        if writable && !matches!(&self.defs[i].1, Definition::Signal(_)) {
+            return Err("computed values are read-only");
+        }
+        Ok(())
+    }
+
+    pub fn bindings(&self, args: &str, output: bool, signals: &mut Vec<String>) -> Checked<()> {
+        let mut fields: Vec<String> = Vec::new();
+        for binding in args.split(',') {
+            let (field, name) = binding.split_once(':').ok_or("expected field:signal")?;
+            if !identifier(field) || fields.len() >= 16 || fields.iter().any(|x| x.as_str() == field) {
+                return Err("invalid, duplicate or excess command field");
+            }
+            let i = self.index(name).ok_or("unknown command signal")?;
+            if self.grouped(name) { return Err("grouped lists are read-only"); }
+            if output && matches!(&self.defs[i].1, Definition::Computed(_, _, _) | Definition::Aggregate(_)) {
+                return Err("computed values are read-only");
+            }
+            if signals.iter().any(|x| x.as_str() == name) { return Err("host signals must be distinct"); }
+            fields.push(field.to_string());
+            signals.push(name.to_string());
+        }
+        Ok(())
+    }
+
+    pub fn declare(&mut self, line: &str) -> Checked<()> {
+        let (kind, args) = field(line)?;
+        if kind == "effect" {
+            if !identifier(args) || self.effects.len() >= 128 {
+                return Err("invalid effect target or too many effects");
+            }
+            if self.effects.iter().any(|x| x.as_str() == args) {
+                return Err("duplicate effect");
+            }
+            self.effects.push(args.to_string());
+            return Ok(());
+        }
+        let (name, body) = field(args)?;
+        if !identifier(name) || self.index(name).is_some() || self.defs.len() >= 128 {
+            return Err("invalid or duplicate name, or more than 128 reactive values");
+        }
+        let expr = body.strip_prefix("= ").unwrap_or(body).trim();
+        let def = if kind == "signal" {
+            if expr == "[]" {
+                Definition::List
+            } else if let Some(schema) = expr.strip_prefix("collection ") {
+                let (record, columns) = field(schema)?;
+                if !identifier(record) { return Err("invalid collection type"); }
+                let mut names: Vec<String> = Vec::new();
+                let mut keyed = false;
+                for column in columns.split(',') {
+                    let (key, ty) = column.split_once(':').ok_or("expected field:type")?;
+                    if !identifier(key) || matches!(key, "done" | "toggle" | "remove" | "up" | "down")
+                        || !matches!(ty, "number" | "string") || names.len() >= 16
+                        || names.iter().any(|n| n.as_str() == key) {
+                        return Err("invalid collection column");
+                    }
+                    if key == "id" && ty == "number" { keyed = true; }
+                    names.push(key.to_string());
+                }
+                if !keyed { return Err("collection requires id:number"); }
+                Definition::Collection(schema.to_string(), names)
+            } else if let Some(rest) = expr.strip_prefix('"') {
+                let text = rest.strip_suffix('"').ok_or("missing closing quote")?;
+                if text.contains('"') || text.chars().any(|c| c.is_control()) {
+                    return Err("invalid single-line string");
+                }
+                Definition::Text(text.to_string())
+            } else {
+                Definition::Signal(value(expr)?)
+            }
+        } else if kind == "aggregate" {
+            if expr.starts_with("groupBy ") {
+                Definition::Groups(expr.to_string(), !expr.ends_with(" -"))
+            } else { Definition::Aggregate(expr.to_string()) }
+        } else {
+            let (a, rest) = field(expr)?;
+            let (op, b) = field(rest)?;
+            Definition::Computed(a.to_string(), op.to_string(), b.to_string())
+        };
+        self.defs.push((name.to_string(), def));
+        Ok(())
+    }
+
+    pub fn template(&self, mut text: &str) -> Checked<()> {
+        let mut found = false;
+        while let Some((prefix, rest)) = text.split_once('{') {
+            if prefix.contains('}') { return Err("unexpected }"); }
+            let (name, suffix) = rest.split_once('}').ok_or("missing }")?;
+            if let Some((list, property)) = name.split_once('.') {
+                if self.grouped(list) { return Err("use grouped fields in a list"); }
+                self.row_fields(list)?;
+                if property != "open" && property != "done" { return Err("unknown list property"); }
+            } else {
+                let i = self.index(name).ok_or("unknown binding")?;
+                if matches!(&self.defs[i].1, Definition::List | Definition::Collection(_, _) | Definition::Groups(_, _)) { return Err("expected .open or .done"); }
+            }
+            found = true;
+            text = suffix;
+        }
+        if !found || text.contains('}') { return Err("expected a {name} binding"); }
+        Ok(())
+    }
+
+    fn operand(&self, word: &str, slots: &[(usize, i64)]) -> Checked<Option<(usize, i64)>> {
+        if let Ok(n) = word.parse::<i64>() { return Ok(Some((0, n))); }
+        let i = self.index(word).ok_or("unknown operand in computed expression")?;
+        self.number(word, false)?;
+        if slots[i].0 == 0 { Ok(None) } else { Ok(Some(slots[i])) }
+    }
+
+    pub fn lower(&mut self, storage: &str, base_first: bool) -> Checked<()> {
+        let mut base = base_first;
+        let mut slots = vec![(0usize, 0i64); self.defs.len()];
+        let mut inputs = Vec::new();
+        while inputs.len() < self.defs.len() {
+            let before = inputs.len();
+            for (i, (name, def)) in self.defs.iter().enumerate() {
+                if slots[i].0 != 0 { continue; }
+                let initial = match def {
+                    Definition::Text(text) => {
+                        self.code.push_str(&format!("Q {} \"{}\"\n", name, text));
+                        inputs.push((0, 0));
+                        0
+                    }
+                    Definition::List => {
+                        self.code.push_str(&format!("J {}\n", name));
+                        inputs.push((0, 0));
+                        0
+                    }
+                    Definition::Collection(schema, _) => {
+                        self.code.push_str(&format!("V {} {}\n", name, schema));
+                        inputs.push((0, 0));
+                        0
+                    }
+                    Definition::Signal(n) => {
+                        self.code.push_str(&format!("G {} {}\n", name, n));
+                        inputs.push((0, 0));
+                        *n
+                    }
+                    Definition::Aggregate(spec) | Definition::Groups(spec, _) => {
+                        if base { continue; }
+                        inputs.push(self.aggregate(spec, storage, &slots)?);
+                        self.code.push_str(&format!("B {} {}\n", name, spec));
+                        0
+                    }
+                    Definition::Computed(a, op, b) => {
+                        if base { continue; }
+                        let left = self.operand(a, &slots)?;
+                        let right = self.operand(b, &slots)?;
+                        let Some(x) = left else { continue; };
+                        let Some(y) = right else { continue; };
+                        let n = evaluate(x.1, op, y.1)?;
+                        inputs.push((x.0, y.0));
+                        self.code.push_str(&format!("D {} {} {} {}\n", name, encode(x), op, encode(y)));
+                        n
+                    }
+                };
+                slots[i] = (inputs.len(), initial);
+            }
+            if base {
+                self.code.push_str(storage);
+                base = false;
+                continue;
+            }
+            if inputs.len() == before { return Err("cycle in computed expressions"); }
+        }
+        if !schedule::ordered(&inputs) { return Err("invalid dependency order"); }
+        for name in &self.effects {
+            let i = self.index(name).ok_or("unknown effect target")?;
+            if matches!(&self.defs[i].1, Definition::List | Definition::Collection(_, _) | Definition::Groups(_, _)) { return Err("cannot subscribe to a list"); }
+            self.code.push_str(&format!("F {}\n", name));
+        }
+        Ok(())
+    }
+}
+
+fn encode(input: (usize, i64)) -> String {
+    if input.0 == 0 { input.1.to_string() } else { format!("@{}", input.0) }
+}

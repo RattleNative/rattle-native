@@ -1,0 +1,66 @@
+// The input scope of each slot follows the validated preorder snapshot.
+// Both the compiler and loader check the expanded tree, including components.
+pub struct Scopes {
+    pub owners: Vec<Option<usize>>,
+    pub nested_menu: bool,
+}
+
+pub fn validate(rows: &[(usize, usize, u8)]) -> Result<Scopes, &'static str> {
+    let mut nested_menu = false;
+    let mut owners: Vec<Option<usize>> = Vec::new();
+    for (i, &(key, parent, kind)) in rows.iter().enumerate() {
+        if kind == b'Y' {
+            let count = rows[i + 1..].iter().take_while(|r| r.1 == key).count();
+            if !(1..=32).contains(&count) || rows[i + 1].2 != b'A' {
+                return Err("menu requires 1 to 32 items and no leading separator");
+            }
+        }
+        let menu_item = matches!(kind, b'A' | b'F');
+        let owner = if parent == 0 {
+            if menu_item {
+                return Err("menu item outside menu");
+            }
+            None
+        } else {
+            let p = rows[..i]
+                .iter()
+                .position(|r| r.0 == parent)
+                .ok_or("missing parent")?;
+            if (rows[p].2 == b'Y') != menu_item {
+                return Err("menu items must be direct children of a menu");
+            }
+            if rows[p].2 == b'M' {
+                if i != p + 1 || kind != b'C' {
+                    return Err("dialog requires exactly one content column");
+                }
+                if !rows.get(i + 1).is_some_and(|r| r.1 == key) {
+                    return Err("empty dialog content");
+                }
+                Some(p)
+            } else {
+                owners[p]
+            }
+        };
+        if kind == b'M' && !rows.get(i + 1).is_some_and(|r| r.1 == key) {
+            return Err("missing dialog content");
+        }
+        if owner.is_some() {
+            match kind {
+                // S is either select encoding. Y is an action menu.
+                b'S' | b'Y' => nested_menu = true,
+                b'M' | b'U' | b'H' | b'O' => {
+                    return Err("only selects and action menus can open over a dialog");
+                }
+                _ => {}
+            }
+        }
+        if owner.is_none() && matches!(kind, b'K' | b'W') {
+            return Err("dialog close must be inside dialog content");
+        }
+        owners.push(owner);
+    }
+    Ok(Scopes {
+        owners,
+        nested_menu,
+    })
+}

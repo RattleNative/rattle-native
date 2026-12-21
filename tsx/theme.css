@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --color-court: #0f172b;
+  --color-court-hover: #314158;
+}
+
+/* Semantic palette for native controls and data series. */
+@theme {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #475569;
+  --border: #dbe3ed;
+  --input: #cbd5e1;
+  --primary: #0f766e;
+  --primary-hover: #115e59;
+  --secondary-foreground: #115e59;
+  --secondary-hover: #99f6e4;
+  --destructive: #be123c;
+  --destructive-hover: #9f1239;
+  --destructive-foreground: #ffffff;
+  --primary-foreground: #ffffff;
+  --secondary: #cbfbf1;
+  --chart-1: #00786f;
+  --chart-2: #4f39f6;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary-hover: var(--primary-hover);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary-hover: var(--secondary-hover);
+  --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+}

@@ -1,0 +1,130 @@
+//! Row labels read item fields. Typed row commands can also bind named signals.
+use crate::{Checked, field, reactive::{Graph, identifier}};
+
+// Query instructions contain projected columns, a sort key, and a direction.
+// A lookup must follow the exact foreign key declared by the model.
+pub fn query(graph: &Graph, storage: &str, source: &str, options: &str, columns: &mut Vec<String>) -> Checked<()> {
+    if !graph.is_collection(source) { return Err("queries require a typed collection"); }
+    let (projections, rest) = field(options)?;
+    let (order, direction) = field(rest)?;
+    if projections != "-" {
+        for (i, spec) in projections.split(',').enumerate() {
+            let (alias, path) = spec.split_once(':').ok_or("expected lookup alias")?;
+            let (key, path) = path.split_once(':').ok_or("expected lookup key")?;
+            let (target, column) = path.split_once(':').ok_or("expected lookup field")?;
+            if i >= 16 || !identifier(alias) || matches!(alias, "done" | "up" | "down" | "remove" | "toggle")
+                || columns.iter().any(|name| name.as_str() == alias) {
+                return Err("invalid or duplicate lookup alias");
+            }
+            let relation = format!("{}.{}={}", source, key, target);
+            if !storage.split_whitespace().any(|word| word == relation.as_str())
+                || !graph.row_fields(target)?.iter().any(|name| name.as_str() == column) {
+                return Err("unknown relation or lookup column");
+            }
+            columns.push(alias.to_string());
+        }
+    }
+    if order == "-" {
+        if direction != "-" || projections == "-" { return Err("expected query or sort key"); }
+    } else {
+        if !columns.iter().any(|name| name.as_str() == order) { return Err("unknown sort key"); }
+        if let Some(name) = direction.strip_prefix('@') {
+            graph.number(name, false)?;
+        } else if !matches!(direction, "asc" | "desc") {
+            return Err("expected asc, desc or a numeric signal");
+        }
+    }
+    Ok(())
+}
+
+pub struct Template {
+    counts: Vec<usize>,
+    nodes: usize,
+    columns: Vec<String>,
+    pub commands: Vec<String>,
+    source: String,
+}
+
+fn fields(mut text: &str, columns: &[String], grouped: bool) -> Checked<()> {
+    let mut found = false;
+    while let Some((prefix, rest)) = text.split_once('{') {
+        if prefix.contains('}') { return Err("unexpected } in list"); }
+        let (name, tail) = rest.split_once('}').ok_or("missing } in list")?;
+        let column = name.strip_prefix("item.").ok_or("unknown item field")?;
+        if (grouped || column != "done") && !columns.iter().any(|key| key.as_str() == column) {
+            return Err("unknown item field");
+        }
+        text = tail;
+        found = true;
+    }
+    if !found || text.contains('}') { return Err("expected an item binding"); }
+    Ok(())
+}
+
+impl Template {
+    pub fn new(columns: Vec<String>, source: String) -> Self {
+        Self { counts: vec![0], nodes: 0, columns, commands: Vec::new(), source }
+    }
+
+    pub fn row_command(&mut self, graph: &Graph, name: &str, input: &str, status: &str) -> Checked<()> {
+        if !graph.is_collection(&self.source) { return Err("expected typed collection"); }
+        if !identifier(name) || matches!(name, "toggle" | "remove" | "up" | "down")
+            || self.commands.iter().any(|key| key.as_str() == name) {
+            return Err("invalid or duplicate row command");
+        }
+        graph.text(status)?;
+        if input != "-" {
+            let mut used = vec![self.source.clone(), status.to_string()];
+            graph.bindings(input, false, &mut used)?;
+        }
+        self.commands.push(name.to_string());
+        Ok(())
+    }
+
+    // Return true when the list itself closes.
+    pub fn line(&mut self, line: &str, out: &mut String, graph: &Graph) -> Checked<bool> {
+        if line == "end" {
+            if self.counts.pop() == Some(0) { return Err("empty list template or container"); }
+            if self.counts.is_empty() { return Ok(true); }
+            out.push_str("\nW E");
+            return Ok(false);
+        }
+        if self.nodes >= 32 { return Err("more than 32 nodes in a list template"); }
+        self.nodes += 1;
+        *self.counts.last_mut().unwrap() += 1;
+        if line == "row" || line == "column" {
+            if self.counts.len() > 8 { return Err("list template too deep"); }
+            self.counts.push(0);
+            out.push_str(if line == "row" { "\nW R" } else { "\nW C" });
+        } else {
+            let (kind, args) = field(line)?;
+            match kind {
+                "text" => out.push_str(&format!("\nW T {}", args)),
+                "bind" | "checkbox" => {
+                    if kind == "checkbox" && graph.grouped(&self.source) { return Err("grouped lists are read-only"); }
+                    fields(args, &self.columns, graph.grouped(&self.source))?;
+                    let tag = if kind == "bind" { "L" } else { "X" };
+                    out.push_str(&format!("\nW {} {}", tag, args));
+                }
+                "button" => {
+                    if graph.grouped(&self.source) { return Err("grouped lists are read-only"); }
+                    let (op, label) = field(args)?;
+                    if op == "requestRow" {
+                        let (name, rest) = field(label)?;
+                        let (input, rest) = field(rest)?;
+                        let (status, title) = field(rest)?;
+                        self.row_command(graph, name, input, status)?;
+                        out.push_str(&format!("\nW A {} {} {} {}", name, input, status, title));
+                        return Ok(false);
+                    }
+                    if !matches!(op, "toggle" | "remove" | "up" | "down") {
+                        return Err("unknown list action");
+                    }
+                    out.push_str(&format!("\nW B {} {}", op, label));
+                }
+                _ => return Err("expected row, column, text, bind, checkbox or button in list"),
+            }
+        }
+        Ok(false)
+    }
+}

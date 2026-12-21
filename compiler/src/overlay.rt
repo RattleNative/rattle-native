@@ -1,0 +1,189 @@
+// Shared by the Rattle compiler and the Rust bundle loader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchSpec {
+    pub placeholder: String,
+    pub empty: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PickerAction {
+    Bind(String),
+    Row {
+        name: String,
+        inputs: String,
+        status: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picker {
+    pub source: String,
+    pub field: String,
+    pub detail: Option<String>,
+    pub trigger: String,
+    pub search: SearchSpec,
+    pub action: PickerAction,
+    pub selected: Option<(usize, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Overlay {
+    Picker(Box<Picker>),
+    Dialog {
+        trigger: String,
+        title: String,
+        description: String,
+        cancel: String,
+        confirm: String,
+    },
+    Popover {
+        trigger: String,
+        title: String,
+        description: String,
+    },
+    Tooltip {
+        trigger: String,
+        content: String,
+    },
+    Menu {
+        search: Option<SearchSpec>,
+        trigger: String,
+    },
+    Select {
+        search: Option<SearchSpec>,
+        values: Vec<i64>,
+        placeholder: String,
+        signal: String,
+        options: Vec<String>,
+        selected: Option<usize>,
+    },
+}
+
+impl Overlay {
+    pub fn command(payload: &str) -> Result<Self, &'static str> {
+        let fields: Vec<_> = payload.split('|').map(|s| s.trim()).collect();
+        let [trigger, placeholder, empty] = fields.as_slice() else {
+            return Err("expected command trigger, search prompt and empty message");
+        };
+        if fields
+            .iter()
+            .any(|s| s.is_empty() || s.chars().any(|c| c.is_control()))
+        {
+            return Err("invalid command text");
+        }
+        Ok(Self::Menu {
+            trigger: trigger.to_string(),
+            search: Some(SearchSpec {
+                placeholder: placeholder.to_string(),
+                empty: empty.to_string(),
+            }),
+        })
+    }
+
+    pub fn parse(payload: &str) -> Result<Self, &'static str> {
+        let (kind, rest) = payload.split_once(' ').ok_or("missing overlay fields")?;
+        let fields: Vec<&str> = rest.split('|').map(|s| s.trim()).collect();
+        if fields
+            .iter()
+            .any(|s| s.is_empty() || s.chars().any(|c| c.is_control()))
+        {
+            return Err("invalid overlay text");
+        }
+        match (kind, fields.as_slice()) {
+            ("pick", [source, field, trigger, prompt, empty, action]) => {
+                let (field, detail) = match field.split_once(',') {
+                    Some((primary, secondary)) => (primary, Some(secondary.to_string())),
+                    None => (*field, None),
+                };
+                let words: Vec<_> = action.split_whitespace().collect();
+                let action = match words.as_slice() {
+                    ["bind", signal] => PickerAction::Bind(signal.to_string()),
+                    ["requestRow", name, inputs, status] => PickerAction::Row {
+                        name: name.to_string(),
+                        inputs: inputs.to_string(),
+                        status: status.to_string(),
+                    },
+                    _ => return Err("expected picker binding or row command"),
+                };
+                Ok(Self::Picker(Box::new(Picker {
+                    source: source.to_string(),
+                    field: field.to_string(),
+                    detail,
+                    trigger: trigger.to_string(),
+                    search: SearchSpec {
+                        placeholder: prompt.to_string(),
+                        empty: empty.to_string(),
+                    },
+                    action,
+                    selected: None,
+                })))
+            }
+            ("dialog", [trigger, title, description, cancel, confirm]) => Ok(Self::Dialog {
+                trigger: trigger.to_string(),
+                title: title.to_string(),
+                description: description.to_string(),
+                cancel: cancel.to_string(),
+                confirm: confirm.to_string(),
+            }),
+            ("popover", [trigger, title, description]) => Ok(Self::Popover {
+                trigger: trigger.to_string(),
+                title: title.to_string(),
+                description: description.to_string(),
+            }),
+            ("tooltip", [trigger, content]) => Ok(Self::Tooltip {
+                trigger: trigger.to_string(),
+                content: content.to_string(),
+            }),
+            ("select", [signal, options @ ..]) if !options.is_empty() && options.len() <= 32 => {
+                Ok(Self::Select {
+                    signal: signal.to_string(),
+                    search: None,
+                    values: (0..options.len()).map(|i| i as i64).collect(),
+                    placeholder: "Choose…".to_string(),
+                    options: options.iter().map(|s| s.to_string()).collect(),
+                    selected: None,
+                })
+            }
+            ("choices" | "combo", [signal, placeholder, fields @ ..]) => {
+                let (search, entries) = if kind == "combo" {
+                    let [prompt, empty, entries @ ..] = fields else {
+                        return Err("expected combobox search prompt and empty message");
+                    };
+                    (
+                        Some(SearchSpec {
+                            placeholder: prompt.to_string(),
+                            empty: empty.to_string(),
+                        }),
+                        entries,
+                    )
+                } else {
+                    (None, fields)
+                };
+                if !(2..=64).contains(&entries.len()) || entries.len() % 2 != 0 {
+                    return Err("expected 1 to 32 value and label pairs");
+                }
+                let mut values = Vec::new();
+                let mut options = Vec::new();
+                for pair in entries.as_chunks::<2>().0 {
+                    let value = pair[0]
+                        .parse::<i64>()
+                        .map_err(|_| "expected numeric option value")?;
+                    if values.contains(&value) {
+                        return Err("duplicate option value");
+                    }
+                    values.push(value);
+                    options.push(pair[1].to_string());
+                }
+                Ok(Self::Select {
+                    signal: signal.to_string(),
+                    placeholder: placeholder.to_string(),
+                    search,
+                    values,
+                    options,
+                    selected: None,
+                })
+            }
+            _ => Err("invalid overlay type or field count"),
+        }
+    }
+}

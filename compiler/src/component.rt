@@ -1,0 +1,384 @@
+//! Compile keyed component instances to ordinary nodes before tree planning.
+//! Props are resolved only in typed operand positions, never by replacing source text.
+use crate::{App, Checked, action_prefix, field, key_segment, list, parse_line, reactive::identifier};
+
+struct Prop {
+    name: String,
+    kind: String,
+    value: String,
+}
+
+fn prop<'a>(env: &'a [Prop], token: &str) -> Checked<&'a Prop> {
+    let name = token.strip_prefix('$').ok_or("expected a $prop reference")?;
+    env.iter().find(|p| p.name.as_str() == name).ok_or("unknown component prop")
+}
+
+fn read<'a>(env: &'a [Prop], token: &str, kind: &str) -> Checked<&'a str> {
+    let p = prop(env, token)?;
+    if p.kind.as_str() != kind {
+        return Err("wrong component prop type");
+    }
+    Ok(p.value.as_str())
+}
+
+fn label<'a>(env: &'a [Prop], text: &'a str) -> Checked<&'a str> {
+    if text.starts_with('$') { read(env, text, "text") } else { Ok(text) }
+}
+
+fn binding(env: &[Prop], mut text: &str) -> Checked<String> {
+    let mut out = String::from("bind ");
+    let mut found = false;
+    while let Some((prefix, rest)) = text.split_once('{') {
+        if prefix.contains('}') {
+            return Err("unexpected }");
+        }
+        let (token, tail) = rest.split_once('}').ok_or("missing }")?;
+        out.push_str(prefix);
+        out.push('{');
+        if let Some((name, property)) = token.split_once('.') {
+            if !matches!(property, "open" | "done") {
+                return Err("unknown list property");
+            }
+            out.push_str(read(env, name, "list")?);
+            out.push('.');
+            out.push_str(property);
+        } else {
+            let p = prop(env, token)?;
+            if !matches!(p.kind.as_str(), "number" | "string") {
+                return Err("expected a reactive prop");
+            }
+            out.push_str(&p.value);
+        }
+        out.push('}');
+        found = true;
+        text = tail;
+    }
+    if !found || text.contains('}') {
+        return Err("expected a {$prop} binding");
+    }
+    out.push_str(text);
+    Ok(out)
+}
+
+fn scalar<'a>(env: &'a [Prop], token: &'a str) -> Checked<&'a str> {
+    if token.parse::<i64>().is_ok() { Ok(token) } else { read(env, token, "number") }
+}
+
+fn node(env: &[Prop], item: &str) -> Checked<String> {
+    if matches!(item, "row" | "column") {
+        return Ok(item.to_string());
+    }
+    let (kind, args) = field(item)?;
+    match kind {
+        "text" => Ok(format!("text {}", label(env, args)?)),
+        "value" => Ok(format!("value {}", read(env, args, "number")?)),
+        "checkbox" => {
+            let (signal, title) = field(args)?;
+            Ok(format!("checkbox {} {}", read(env, signal, "number")?, label(env, title)?))
+        }
+        "progress" => {
+            let (current, max) = field(args)?;
+            Ok(format!("progress {} {}", scalar(env, current)?, scalar(env, max)?))
+        }
+        "bind" => binding(env, args),
+        "input" => {
+            if let Some((name, hint)) = args.split_once(' ') {
+                Ok(format!("input {} {}", read(env, name, "string")?, label(env, hint.trim())?))
+            } else {
+                Ok(format!("input {}", read(env, args, "string")?))
+            }
+        }
+        "list" | "checklist" => {
+            if let Some((name, query)) = args.split_once(' ') {
+                Ok(format!("{} {} {}", kind, read(env, name, "list")?, read(env, query.trim(), "string")?))
+            } else if kind == "list" {
+                Ok(format!("list {}", read(env, args, "list")?))
+            } else {
+                Err("expected checklist filter")
+            }
+        }
+        "dialog" | "tooltip" => {
+            let (event, fields) = field(args)?;
+            Ok(format!("{} {} {}", kind, read(env, event, "event")?, fields))
+        }
+        "command" => {
+            let (trigger, fields) = args.split_once('|').ok_or("missing command fields")?;
+            Ok(format!("command {}|{}", label(env, trigger)?, fields))
+        }
+        "popover" => Ok(item.to_string()),
+        "select" | "choices" | "combo" => {
+            let (signal, choices) = args.split_once('|').ok_or("missing options")?;
+            Ok(format!("{} {}|{}", kind, read(env, signal, "number")?, choices))
+        }
+        "modal" | "close" | "menu" => Ok(format!("{} {}", kind, label(env, args)?)),
+        "button" | "commit" | "menuitem" | "divided" => {
+            let (event, title) = field(args)?;
+            Ok(format!("{} {} {}", kind, read(env, event, "event")?, label(env, title)?))
+        }
+        _ => Err("unsupported component node"),
+    }
+}
+
+enum Line {
+    Node(String, String),
+    Raw(String), // container end or validated list-template instruction
+}
+
+struct Definition {
+    name: String,
+    props: Vec<Prop>,
+    body: Vec<Line>,
+}
+
+impl Definition {
+    fn new(header: &str) -> Checked<Self> {
+        let mut words = header.split_whitespace();
+        let name = words.next().ok_or("missing component name")?;
+        if !identifier(name) {
+            return Err("invalid component name");
+        }
+        let mut props: Vec<Prop> = Vec::new();
+        for word in words {
+            let (key, kind) = word.split_once(':').ok_or("expected prop:type")?;
+            if !identifier(key) || props.iter().any(|p| p.name.as_str() == key) {
+                return Err("invalid or duplicate component prop");
+            }
+            if !matches!(kind, "text" | "number" | "string" | "list" | "event") {
+                return Err("unknown prop type");
+            }
+            props.push(Prop { name: key.to_string(), kind: kind.to_string(), value: String::new() });
+        }
+        Ok(Self { name: name.to_string(), props, body: Vec::new() })
+    }
+
+    fn arguments(&self, app: &App, parent: Option<&[Prop]>, mut args: &str) -> Checked<Vec<Prop>> {
+        let mut env: Vec<Prop> = Vec::new();
+        while !args.is_empty() {
+            let (name, tail) = args.split_once('=').ok_or("expected name=value")?;
+            let param = self.props.iter().find(|p| p.name.as_str() == name).ok_or("unknown argument")?;
+            if env.iter().any(|p| p.name.as_str() == name) {
+                return Err("duplicate argument");
+            }
+            let quoted = tail.starts_with('"');
+            let (raw, rest) = if let Some(value) = tail.strip_prefix('"') {
+                let (s, rest) = value.split_once('"').ok_or("missing closing quote")?;
+                if !rest.is_empty() && !rest.starts_with(' ') {
+                    return Err("expected space after quote");
+                }
+                (s, rest)
+            } else {
+                tail.split_once(' ').unwrap_or((tail, ""))
+            };
+            if raw.trim().is_empty() {
+                return Err("empty component argument");
+            }
+            let kind = param.kind.as_str();
+            let value = if !quoted && raw.starts_with('$') {
+                read(parent.ok_or("no enclosing component")?, raw, kind)?
+            } else {
+                if parent.is_some() && kind != "text" {
+                    return Err("forward data and events through props");
+                }
+                match kind {
+                    "text" => {}
+                    "string" => app.graph.text(raw)?,
+                    "list" => app.graph.list(raw)?,
+                    "number" => app.graph.number(raw, false)?,
+                    "event" => {
+                        let (_, _, remaining) = action_prefix(app, raw)?;
+                        if !remaining.is_empty() {
+                            return Err("unexpected words after event");
+                        }
+                    }
+                    _ => return Err("unknown prop type"),
+                }
+                raw
+            };
+            env.push(Prop { name: name.to_string(), kind: kind.to_string(), value: value.to_string() });
+            args = rest.trim();
+        }
+        if env.len() != self.props.len() {
+            return Err("missing component argument");
+        }
+        Ok(env)
+    }
+}
+
+struct Builder {
+    def: Definition,
+    depth: usize,
+    template: Option<list::Template>,
+}
+
+pub struct Registry {
+    defs: Vec<Definition>,
+    building: Option<Builder>,
+}
+
+fn call<'a>(
+    defs: &'a [Definition],
+    app: &App,
+    parent: Option<&[Prop]>,
+    args: &str,
+) -> Checked<(&'a Definition, Vec<Prop>)> {
+    let (name, args) = args.split_once(' ').unwrap_or((args, ""));
+    let def = defs.iter().find(|d| d.name.as_str() == name).ok_or("define component before use")?;
+    Ok((def, def.arguments(app, parent, args.trim())?))
+}
+
+fn expand(
+    defs: &[Definition],
+    app: &mut App,
+    def: &Definition,
+    env: &[Prop],
+    prefix: &str,
+    at: &str,
+    depth: usize,
+) -> Checked<()> {
+    if depth > 16 {
+        return Err("component nesting exceeds 16");
+    }
+    for (i, line) in def.body.iter().enumerate() {
+        match line {
+            Line::Raw(raw) => parse_line(app, raw, true)?,
+            Line::Node(key, item) => {
+                let path = if i == 0 {
+                    prefix.to_string()
+                } else if key.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}.{}", prefix, key)
+                };
+                let state = if i == 0 { at } else { "" };
+                if let Some(args) = item.strip_prefix("use ") {
+                    let (child, props) = call(defs, app, Some(env), args)?;
+                    expand(defs, app, child, &props, &path, state, depth + 1)?;
+                } else {
+                    let content = node(env, item)?;
+                    if path.is_empty() {
+                        parse_line(app, &content, true)?;
+                    } else {
+                        parse_line(app, &format!("{}key {} {}", state, path, content), true)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn keyed(line: &str) -> Checked<(&str, &str)> {
+    if let Some(args) = line.strip_prefix("key ") {
+        let (key, item) = field(args)?;
+        if !key_segment(key) {
+            return Err("invalid key segment");
+        }
+        Ok((key, item))
+    } else {
+        Ok(("", line))
+    }
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self { defs: Vec::new(), building: None }
+    }
+    pub fn unclosed(&self) -> bool {
+        self.building.is_some()
+    }
+
+    pub fn line(&mut self, app: &mut App, line: &str) -> Checked<()> {
+        if line.is_empty() || line.starts_with('#') {
+            return Ok(());
+        }
+        if line.len() > 512 || line.contains('\r') {
+            return Err("invalid or oversized line");
+        }
+        if let Some(b) = &mut self.building {
+            if let Some(template) = &mut b.template {
+                if template.line(line, &mut String::new(), &app.graph)? {
+                    b.template = None;
+                }
+                b.def.body.push(Line::Raw(line.to_string()));
+            } else if line == "end" {
+                if b.depth == 0 {
+                    if b.def.body.is_empty() {
+                        return Err("empty component");
+                    }
+                    self.defs.push(self.building.take().unwrap().def);
+                } else {
+                    b.depth -= 1;
+                    b.def.body.push(Line::Raw(line.to_string()));
+                }
+            } else {
+                let (key, item) = keyed(line)?;
+                let root = b.def.body.is_empty();
+                if root && !key.is_empty() {
+                    return Err("component root inherits the instance key");
+                }
+                if !root && b.depth == 0 {
+                    return Err("component needs a single root");
+                }
+                if !key.is_empty()
+                    && b.def.body.iter().any(|line| matches!(line, Line::Node(k, _) if k.as_str() == key))
+                {
+                    return Err("duplicate component key");
+                }
+                if let Some(args) = item.strip_prefix("use ") {
+                    if !root && key.is_empty() {
+                        return Err("nested component needs a key");
+                    }
+                    call(&self.defs, app, Some(&b.def.props), args)?;
+                } else {
+                    node(&b.def.props, item)?;
+                    if matches!(item, "row" | "column") || item.starts_with("modal ") || item.starts_with("menu ") || item.starts_with("command ") {
+                        b.depth += 1;
+                    }
+                    if item.starts_with("list ") {
+                        b.template = Some(list::Template::new(vec!["text".to_string(), "id".to_string()], String::new()));
+                    }
+                }
+                b.def.body.push(Line::Node(key.to_string(), item.to_string()));
+            }
+            return Ok(());
+        }
+        if app.title.is_empty() || app.template.is_some() {
+            return parse_line(app, line, false);
+        }
+        if let Some(header) = line.strip_prefix("component ") {
+            if app.next_key != 1 {
+                return Err("declare components before the first node");
+            }
+            let def = Definition::new(header)?;
+            if self.defs.iter().any(|d| d.name == def.name) {
+                return Err("duplicate component");
+            }
+            self.building = Some(Builder { def, depth: 0, template: None });
+            return Ok(());
+        }
+        if app.count == 0
+            && !self.defs.is_empty()
+            && !line.starts_with("states ")
+            && !line.starts_with("token ")
+            && !line.starts_with("style ")
+        {
+            app.count = 1;
+            app.views.push(Vec::new());
+        }
+        let (at, rest) = if let Some(args) = line.strip_prefix("at ") {
+            let (state, content) = field(args)?;
+            (format!("at {} ", state), content)
+        } else {
+            (String::new(), line)
+        };
+        let (key, item) = keyed(rest)?;
+        if let Some(args) = item.strip_prefix("use ") {
+            if key.is_empty() {
+                return Err("component instance needs a key");
+            }
+            let (def, props) = call(&self.defs, app, None, args)?;
+            return expand(&self.defs, app, def, &props, key, &at, 1);
+        }
+        parse_line(app, line, false)
+    }
+}

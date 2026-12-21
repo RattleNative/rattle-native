@@ -1,0 +1,15 @@
+#![targets("x86_64-linux")]
+
+/// Zero means a literal. Reference k reads the result of row k-1.
+#[total]
+pub fn ordered(inputs: &[(usize, usize)]) -> bool
+    ensures { result ≡ true → specs.Prefix inputs.now (length inputs.now) }
+{
+    let mut i = 0;
+    while i < inputs.len() {
+        let pair = inputs[i];
+        if pair.0 > i || pair.1 > i { return false; }
+        i += 1;
+    }
+    true
+}

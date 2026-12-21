@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.schedule.crate.given use ordered-given
+from Rattle.schedule.specs use Prefix
+from RattleGenerated.Prelude use length, ◌≤◌, ◌-◌
+
+abbrev pub ordered {𝓁} : ordered-given {𝓁, _}
+ordered = record {
+  loop-i = λ now. (now.i ≤ length now.inputs.now) × Prefix now.inputs.now now.i;
+  loop-i-measure = λ now. length now.inputs - now.i;
+}

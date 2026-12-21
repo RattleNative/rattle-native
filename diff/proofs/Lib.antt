@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Option, None, Some, [], ℕ, ◌+◌, ◌∷◌, ◌≡◌, refl
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.diff.specs use read, edit, apply, plan
+from std.List use append-nil, append_assoc
+from native.List use lengths, get_elem?, get_elem?-eq-none
+from Rattle.diff.specs use Row, resolve, choose, treePlan, replay, lookup
+
+pub read-edit : (before : Option ℕ) (y : ℕ) → read before (edit before y) ≡ [ y ]
+read-edit None y = refl
+read-edit (Some x) y = grind
+
+pub replay-plan : (old : List ℕ) (i : ℕ) (ys : List ℕ) → apply old i (plan old i ys) ≡ ys
+replay-plan _ _ [] = refl
+replay-plan old i (y ∷ ys) = rw (read-edit (get_elem? old i) y, replay-plan old (i + 1) ys) refl
+
+
+pub resolve-choose : (before : Option Row) (find : ℕ → Option ℕ) (y : Row) →
+    resolve before find (choose before (find y.0) y) ≡ [ y ]
+resolve-choose None find y = grind
+resolve-choose (Some x) find y = grind
+
+pub replay-tree : (old : List Row) (i : ℕ) (ys : List Row) → replay old i (treePlan old i ys) ≡ ys
+replay-tree _ _ [] = refl
+replay-tree old i (y ∷ ys) = rw (resolve-choose (get_elem? old i) (lookup old) y, replay-tree old (i + 1) ys) refl
+
+pub ruleset default_tactic = (auto, lengths, append-nil, append_assoc, get_elem?-eq-none, replay-plan, replay-tree)

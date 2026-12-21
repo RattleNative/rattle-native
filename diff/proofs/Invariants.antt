@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+from Rattle.diff.crate.given use diff-given
+from Rattle.diff.specs use plan
+from Rattle.diff.crate.given use lookup-given, tree-given
+from Rattle.diff.specs use lookup as find, treePlan
+
+abbrev pub diff {𝓁} : diff-given {𝓁, _}
+diff = record {
+  loop-node = λ now. now.ops ++ plan now.old.now (length now.ops) now.node-iterator ≡ plan now.old.now 0 now.new.now;
+}
+
+
+abbrev pub lookup {𝓁} : lookup-given {𝓁, _}
+lookup = record {
+  loop-row = λ now. find now.row-iterator now.key ≡ find now.old.now now.key;
+}
+
+abbrev pub tree {𝓁} : tree-given {𝓁, _}
+tree = record {
+  loop-row = λ now. now.ops ++ treePlan now.old.now (length now.ops) now.row-iterator ≡ treePlan now.old.now 0 now.new.now;
+}

@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+bazel=${BAZEL:-bazel}
+if [[ -z ${BAZEL:-} && -x ../rattle/rattle/build/bazel ]]; then
+    bazel=../rattle/rattle/build/bazel
+fi
+if ! cargo --version >/dev/null 2>&1 && [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+require_tsx() {
+    if ! command -v node >/dev/null || [[ ! -d node_modules/typescript || ! -d node_modules/tsrs || ! -d node_modules/tailwindcss || ! -d node_modules/culori ]]; then
+        echo "TSX needs Node.js and the project dependencies. Run npm ci in $PWD." >&2
+        exit 2
+    fi
+}
+
+renderer_flags=()
+if [[ ${RSH_RENDERER:-} == vello ]]; then
+    renderer_flags=(--features gpu)
+fi
+
+mkdir -p out
+case ${1:-} in
+    bindings)
+        if [[ $# != 1 ]]; then echo "usage: ./rattle-native bindings" >&2; exit 2; fi
+        tmp=$(mktemp out/bindings.XXXXXX)
+        trap 'rm -f "$tmp"' EXIT
+        cargo run --locked --quiet --target-dir target/headless --no-default-features -- bindings > "$tmp"
+        chmod 644 "$tmp"
+        mv "$tmp" tsx/commands.d.ts
+        echo tsx/commands.d.ts
+        ;;
+    transpile)
+        require_tsx
+        if [[ $# != 2 || "$2" != *.tsx ]]; then echo "usage: ./rattle-native transpile FILE.tsx" >&2; exit 2; fi
+        node tsx/cli.mjs "$2"
+        ;;
+    test-tsx)
+        require_tsx
+        "$bazel" build //compiler:rshc
+        cargo build --locked --target-dir target/headless --no-default-features --features sqlite
+        node --test tsx/*.test.mjs
+        ;;
+    test)
+        "$bazel" build //compiler:rshc
+        RSHC="$PWD/bazel-bin/compiler/rshc" cargo test --locked --target-dir target/headless --no-default-features --features sqlite -- --include-ignored
+        ;;
+    demo-paging)
+        shift
+        bundle=$(./rattle-native build examples/paged.tsx)
+        cargo build --locked "${renderer_flags[@]}" --target-dir target
+        python3 bench/paged.py target/debug/rattle-native "$bundle" "$@"
+        ;;
+    demo-scroll)
+        if [[ $# != 1 ]]; then echo "usage: ./rattle-native demo-scroll" >&2; exit 2; fi
+        bundle=$(./rattle-native build examples/todo.rsh)
+        cargo build --locked --release "${renderer_flags[@]}" --target-dir target
+        python3 bench/scroll.py "$bundle" demo
+        ;;
+    bench-paging)
+        if [[ $# != 1 && ( $# != 2 || ( "$2" != --fts && "$2" != --edits ) ) ]]; then
+            echo "usage: ./rattle-native bench-paging [--fts|--edits]" >&2
+            exit 2
+        fi
+        shift
+        bundle=$(./rattle-native build examples/paged.tsx)
+        cargo build --locked --release --target-dir target/headless --no-default-features --features sqlite
+        if [[ ${1:-} == --edits ]]; then
+            rustc --edition 2024 -O bench/edits.rs -L dependency=target/headless/release/deps \
+                --extern rsh=target/headless/release/librsh.rlib -o out/edits-bench
+            python3 bench/paged.py target/headless/release/rattle-native "$bundle" --bench-edits out/edits-bench
+            exit 0
+        fi
+        rustc --edition 2024 -O bench/paging.rs -L dependency=target/headless/release/deps \
+            --extern rsh=target/headless/release/librsh.rlib -o out/paging-bench
+        python3 bench/paged.py target/headless/release/rattle-native "$bundle" --bench "$@"
+        ;;
+    bench-data)
+        bundle=$(./rattle-native build examples/todo.rsh)
+        cargo build --locked --release --target-dir target/headless --no-default-features --lib
+        rustc --edition 2024 -O bench/data.rs --extern rsh=target/headless/release/librsh.rlib -o out/list-bench
+        python3 bench/data.py "$bundle" memory sync background
+        ;;
+    bench-scroll)
+        if [[ $# != 1 && ( $# != 2 || "$2" != cairo ) ]]; then
+            echo "usage: ./rattle-native bench-scroll [cairo]" >&2
+            exit 2
+        fi
+        bundle=$(./rattle-native build examples/todo.rsh)
+        cargo build --locked --release --features gpu --target-dir target
+        python3 bench/scroll.py "$bundle" "${2:-all}"
+        ;;
+    bench-render)
+        if [[ $# != 1 && $# != 3 ]]; then
+            echo "usage: ./rattle-native bench-render [FILE BUTTON_KEY]" >&2
+            exit 2
+        fi
+        bundle=$(./rattle-native build "${2:-examples/tailwind.tsx}")
+        cargo build --locked --release --features gpu --target-dir target
+        key=${3:-violet.add}
+        for scale in 1 2; do
+            for mode in cairo vello; do
+                target/release/rattle-native bench-render "$bundle" "$mode" "$key" "$scale"
+            done
+        done
+        target/release/rattle-native bench-render "$bundle" compare "$key"
+        ;;
+    bench)
+        "$bazel" build //bench:measure
+        rustc --edition 2024 -O bench/rust.rs -o out/rust-diff
+        python3 bench/compare.py
+        ;;
+    dev)
+        source=${2:-examples/tailwind.tsx}
+        shift
+        if (( $# )); then shift; fi
+        case "$source" in
+            *.tsx) require_tsx ;;
+            *.rsh) ;;
+            *) echo "usage: ./rattle-native dev FILE.tsx|FILE.rsh [--data-dir DIR]" >&2; exit 2 ;;
+        esac
+        "$bazel" build //compiler:rshc
+        exec cargo run --locked --quiet "${renderer_flags[@]}" -- dev "$source" "$@"
+        ;;
+    build|run|inspect|index)
+        command=$1
+        source=${2:-examples/counter.rsh}
+        shift
+        if (( $# )); then shift; fi
+        if [[ "$source" == *.rshb || "$source" == *.pshb ]]; then
+            bundle=$source
+        else
+            "$bazel" build //compiler:rshc
+            bundle="out/$(basename "$source" .rsh).rshb"
+            tmp=$(mktemp out/bundle.XXXXXX)
+            trap 'rm -f "$tmp"' EXIT
+            if [[ "$source" == *.tsx ]]; then
+                require_tsx
+                node tsx/cli.mjs "$source" bazel-bin/compiler/rshc > "$tmp"
+            else
+                bazel-bin/compiler/rshc < "$source" > "$tmp"
+            fi
+            mv "$tmp" "$bundle"
+        fi
+        case "$command" in
+            build) echo "$bundle" ;;
+            run) cargo run --locked --quiet "${renderer_flags[@]}" -- run "$bundle" "$@" ;;
+            inspect|index) cargo run --locked --quiet --target-dir target/headless --no-default-features --features sqlite -- "$command" "$bundle" "$@" ;;
+        esac
+        ;;
+    *)
+        echo "usage: ./rattle-native (dev|build|run|inspect|index) [examples/counter.rsh] [--data-dir DIR] [SLOT|@KEY|@KEY=TEXT|@KEY:ACTION:ID|@KEY:sort:FIELD|@KEY:edit:ID:FIELD=VALUE|@KEY:select:ID|@KEY:index:INDEX|@KEY:scroll:DELTA|@KEY:paste:ID=TSV|undo|redo|search:TEXT|focus:INDEX|accept|dismiss ...] | bindings | transpile FILE.tsx | test | test-tsx | bench | bench-data | bench-paging [--fts|--edits] | demo-paging [--fts] [STEPS...] | demo-paging --repair | demo-scroll | bench-scroll [cairo] | bench-render [FILE BUTTON_KEY]" >&2
+        exit 2
+        ;;
+esac

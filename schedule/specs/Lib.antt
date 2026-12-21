@@ -1,0 +1,6 @@
+from RattleGenerated.Prelude use List, ℕ, ◌<◌, ◌≤◌
+from native.List use get_or
+
+abbrev pub Prefix : List (ℕ × ℕ) → ℕ → Type 0
+Prefix inputs n = (i : ℕ) → i < n →
+  let pair = get_or inputs i (0, 0) in (pair.0 ≤ i) × (pair.1 ≤ i)

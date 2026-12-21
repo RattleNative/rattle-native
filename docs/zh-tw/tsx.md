@@ -1,0 +1,170 @@
+# Rattle Native · TSX、元件與資料
+
+[English (US)](../en-us/tsx.md) · [Español](../es/tsx.md) · [日本語](../ja/tsx.md) · [한국어](../ko/tsx.md) · [简体中文](../zh-cn/tsx.md) · [繁體中文](../zh-tw/tsx.md)
+
+[快速入門](README.md)
+
+## 讓輸入框共用狀態
+
+[Mirror](../../examples/mirror.tsx) 的兩個輸入框綁定同一個字串訊號。編輯其中一個，另一個和下方文字就會同步更新。命令列可透過固定的 `key` 指定元件。
+
+```tsx
+import { App, Button, Input, Text, signal } from "@rattlenative/core";
+
+const word = signal("");
+
+export default (
+  <App title="Mirror">
+    <Input key="first" bind={word} placeholder="First" />
+    <Input key="second" bind={word} placeholder="Second" />
+    <Text>Result • {word.value}</Text>
+    <Button key="clear" onClick={() => word.clear()}>Clear</Button>
+  </App>
+);
+```
+
+```sh
+./rattle-native inspect examples/mirror.tsx "@first=Hello" @clear
+```
+
+輸出會先顯示 `Result • Hello`，再清空內容。訊號宣告放在模組最外層。需要兩隊總分等衍生值時，可使用 `computed`。
+
+## 編譯 TSX 與 Tailwind
+
+預設型別檢查器為 `tsgo`。設定 `RSH_TS_ENGINE=tsrs` 即可試用 Rust 移植版。兩者都會在建置時使用 Node.js。以下依序檢視產生的 DSL、編譯並開啟編譯檔。
+
+```sh
+./rattle-native transpile examples/tailwind.tsx
+RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+./rattle-native run out/tailwind.tsx.rshb
+```
+
+用靜態字串設定 `className`，並在 [theme.css](../../tsx/theme.css) 定義顏色。編譯時會將支援的 Tailwind 類別轉成原生樣式，遇到不支援的類別就會報錯。執行時不需瀏覽器、JavaScript 或 GPUI。
+
+## 用鍵盤操作元件
+
+用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。
+
+```sh
+./rattle-native run examples/layers.tsx
+./rattle-native run examples/search.tsx
+```
+
+Tab 與 Shift+Tab 可切換焦點。用方向鍵移到選項，按 Enter 確認。Escape 會關閉最上層，並保留已綁定欄位的修改。若希望按取消時捨棄變更，請用獨立的訊號保存草稿。
+
+## 串接 Rust 與 SQLite
+
+[專案規劃範例](../../examples/planner.tsx)透過 `model` 和 `relation` 將任務連到專案與標籤。用 `query` 搭配 `lookup` 顯示專案名稱，同時保留每個任務的 ID。
+
+```sh
+./rattle-native dev examples/planner.tsx --data-dir out/planner-demo
+```
+
+用 `request` 呼叫具型別的 Rust 命令，用 `requestRow` 操作特定資料列。修改 Rust 資料結構後，執行 `./rattle-native bindings` 重新產生 TSX 型別。再次開啟同一個資料目錄即可查看已儲存的紀錄。
+
+## 用 DataTable 分頁
+
+請使用新的範例目錄。[可寫入的範例](../../examples/table.tsx)會載入八本書，[分頁瀏覽器](../../examples/paged.tsx)會讀取同一份資料庫。若想試試下方的雙欄版面，只需替換瀏覽器中的表格。
+
+```sh
+./rattle-native inspect examples/table.tsx --data-dir out/library-catalog @load
+./rattle-native run examples/paged.tsx --data-dir out/library-catalog
+```
+
+點選欄名可依序切換升冪、降冪和原始順序，同值的資料會維持原本的順序。Page Up 和 Page Down 可跨頁選取。滾輪只會捲動內容，`bind` 保存的 ID 不會改變。
+
+```tsx
+<DataTable key="catalog" items={books} paging="sqlite" bind={selected}
+  filter={filter} visibleRows={8} columns={[
+    { key: "title", header: "Title", weight: 4, editable: true },
+    { key: "pages", header: "Pages", weight: 1, editable: true },
+  ]} />
+```
+
+設定 `paging="sqlite"` 後，由 SQLite 篩選與排序全部資料。`count` 回傳符合條件的總筆數。執行期為每張表格保留 `visibleRows` 筆資料（1 至 32，預設 8）。搜尋部分字串或跳到很後面的頁面，仍可能掃描大量資料。
+
+使用 `persist` 或 `model` 儲存資料。分頁集合支援分頁表格與 `count`。清單、圖表和其他彙總運算請用預設的記憶體模式。其他程式寫入後，請重新開啟檢視器。
+
+### 編輯儲存格
+
+欄位預設唯讀。可在個別原始欄位加上 `editable: true`。ID 與關聯查詢帶入的欄位維持唯讀。文字限單行，UTF-8 編碼後最多 512 位元組。數字需為 64 位元有號整數。
+
+執行 `./rattle-native demo-paging`，雙擊書名或頁數，也可將焦點移至資料列後按 F2。按 Enter 或點擊儲存格外側即可儲存。按 Tab 會先儲存，再移到同一列的下一個可編輯欄位。按 Esc 放棄目前的草稿。驗證失敗時可直接修正標紅的值，或按 Esc 取消。
+
+以下指令會在暫存資料庫修改編號 1 的書，再搜尋新書名。應該只會找到一本書，頁數為 543。
+
+```sh
+./rattle-native demo-paging --fts '@catalog:edit:1:title=Native Books' @catalog:edit:1:pages=543 '@filter=Native Books'
+```
+
+![編輯器保留輸入錯誤的頁數，方便修正](../paged-edit.png)
+
+### 批次貼上、復原與重做
+
+書目範例用 `required: true` 拒絕空白書名，並以 `maxLength: 120` 將書名限制在 120 個 Unicode 碼位內。文字仍受 512 位元組的限制。頁數設定為 `min: 1` 和 `max: 5000`，包含上下限。
+
+將焦點移至資料列後按 Ctrl+V，貼上以 Tab 分隔的資料。每行依序填入可編輯欄位，略過 ID 和作者。每行欄數必須相同，且整批資料都要落在已載入的範圍內。驗證失敗或資料庫寫入出錯時，整批都不會儲存。
+
+離開文字編輯器後，按 Ctrl+Z 可復原整批儲存，按 Ctrl+Y 或 Ctrl+Shift+Z 可重做。執行期間會保留最近 32 次儲存紀錄，重新載入或結束後清空。儲存新變更會清除重做紀錄。以下 Bash 範例會貼上三列資料，再復原並重做。
+
+```bash
+./rattle-native demo-paging --fts $'@catalog:paste:1=Ocean Atlas\t286\nRiver Notes\t415\nCity Maps\t187' undo redo
+```
+
+![第 2 筆的頁數不合法，先前儲存的資料都維持原值](../paged-batch.png)
+
+執行 `./rattle-native bench-paging --edits`，比較十萬筆書目在啟用與停用 FTS5 時貼上、復原與重做的延遲。每種情境都使用 `out/` 下的獨立暫存資料庫。暖機 4 次後取樣 40 次，CSV 以毫秒列出中位數與第 95 百分位數，不含初始化與繪圖。在 Linux 上，RSS 是各批次之間取樣的整個程序常駐記憶體量，單位為 KiB。執行佇列百分比則估算等待 CPU 排程的時間占比。
+
+**桌面寫入佇列（實驗功能）**。執行 `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` 即可用暫存資料試用。預設仍為同步儲存。使用 `run` 開啟 SQLite 分頁表格時，佇列最多容納 8 筆操作，包含處理中的一筆，額滿時會提示。編輯、貼上、復原和重做依序執行，每次提交成功後才更新表格。其他輸入可能需要等到佇列清空。
+
+關閉視窗時會等待已接受的寫入完成。寫入失敗時，視窗會保持開啟並取消後續排隊的操作。按 Ctrl+S 只重試失敗的那一筆，或按 Esc 確認錯誤後回到草稿。處理完畢後可再次關閉視窗。
+
+### 邊輸入邊搜尋
+
+執行 `./rattle-native demo-paging` 並輸入 `Rust`。琥珀色底線表示文字尚未套用。停打 120 毫秒後，背景工作執行緒會以唯讀方式查詢 SQLite。繼續輸入會取消前一次搜尋。表格與筆數會一起更新，查詢失敗時則保留原本的篩選條件與結果。
+
+| 等待查詢 · 十萬本書 | 已套用 · 兩萬筆結果 |
+| --- | --- |
+| ![等待查詢 · 十萬本書](../filter-pending.png) | ![已套用 · 兩萬筆結果](../filter-applied.png) |
+
+供主程式命令或清單新增操作讀取的輸入框仍採同步更新，`inspect`、排序與捲動也是同步執行。效能測試中的 `deferred_edit` 量測送出輸入所需時間，`longest_poll_per_search` 記錄每次搜尋中耗時最長的一次 `poll_filters` 呼叫。兩者都不代表等待結果的總時間。
+
+### 依查詢結果的位置選取
+
+第一行會從範例書目篩出兩萬本書，依頁數排序，再依序選取最後一筆和第一筆。`@catalog:index:0` 會選取目前順序的第一筆結果。若要指定某本書，可在它符合篩選條件時使用 `@catalog:select:104` 指定 ID。
+
+```sh
+./rattle-native demo-paging @filter=Rust @catalog:sort:pages @catalog:index:19999 @catalog:index:0
+./rattle-native bench-paging
+```
+
+第二行量測搜尋、相鄰翻頁與交替按 Home、End 的執行時間。結果以微秒顯示中位數和第 95 百分位數，不含初始化與繪圖。相鄰翻頁會從目前載入的資料列接續查詢。跨越多頁時仍可能掃描大量資料。
+
+### 使用 FTS5 建立書目索引
+
+請使用支援 FTS5 trigram 的 SQLite。先關閉瀏覽器，再為上方的八本書建立索引。最後兩行可單獨執行，分別用於試搜多語書名，以及比較同一批十萬筆資料在建立索引前後的效能。
+
+```sh
+./rattle-native index examples/paged.tsx --data-dir out/library-catalog
+./rattle-native inspect examples/paged.tsx --data-dir out/library-catalog @filter=Rust
+./rattle-native demo-paging --fts @filter=圖書館 @filter=图书馆 @filter=図書館 @filter=도서관 @filter=biblioteca
+./rattle-native bench-paging --fts
+```
+
+輸出中的 `search FTS5 trigram` 表示這次搜尋用了索引。搜尋文字轉成小寫後，至少需有三個 Unicode 字元才會用索引比對連續子字串。引號、`*` 和 `OR` 都按原文搜尋。較短的字詞和含關聯欄位的查詢會逐筆比對。
+
+首次執行 `index` 即可啟用索引。之後透過 Rattle Native 新增、修改或刪除單筆資料時，索引會在同一筆交易中同步更新。替換整個集合仍會處理所有資料列。
+
+外部程式寫入後，受影響集合的索引會失效。重新開啟分頁檢視器後，桌面程式只會在背景重建失效的索引。重建期間或失敗後仍可逐筆搜尋。`inspect` 會略過修復，也可手動執行 `index` 重建全部索引。
+
+以下範例會在含十萬本書的暫存書目中模擬外部修改。在視窗輸入 `Repaired`，應該只會看到編號 502 的書。
+
+```sh
+./rattle-native demo-paging --repair
+```
+
+## 封裝畫面
+
+執行 `cargo build --locked`，將 `target/debug/rattle-native` 和編譯檔複製到已安裝原生函式庫的相容桌面環境。在兩個檔案所在的目錄執行 `./rattle-native run tailwind.tsx.rshb`。
+
+[快速入門](README.md)

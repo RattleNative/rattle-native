@@ -1,0 +1,72 @@
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? };
+
+#[total]
+fn slot(old: &[u32], i: usize, node: u32) -> Option<u32>
+    ensures { result ≡ specs.edit (get_elem? old.now i) node }
+{
+    if i < old.len() && old[i] == node { None } else { Some(node) }
+}
+
+// None reuses this slot. The patch length is the new child count.
+#[total]
+pub fn diff(old: &[u32], new: &[u32]) -> Vec<Option<u32>>
+    ensures plan { result ≡ specs.plan old.now 0 new.now }
+    ensures replay { specs.apply old.now 0 result ≡ new.now }
+{
+    let mut ops = Vec::new();
+    for &node in new {
+        ops.push(slot(old, ops.len(), node));
+    }
+    ops
+}
+
+// A preorder row is (stable key, parent key, immutable payload ID).
+pub type Row = (u32, u32, u32);
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Keep,
+    Move(u32, u32),
+    Put(u32, u32, u32),
+}
+
+#[total]
+fn lookup(old: &[Row], key: u32) -> Option<u32>
+    ensures { result ≡ specs.lookup old.now key }
+{
+    for &row in old {
+        if row.0 == key { return Some(row.2); }
+    }
+    None
+}
+
+#[total]
+fn reconcile(old: &[Row], i: usize, row: Row) -> Op
+    ensures { result ≡ specs.choose (get_elem? old.now i) (specs.lookup old.now row.0) row }
+{
+    if i < old.len() {
+        let was = old[i];
+        if was.0 == row.0 && was.1 == row.1 && was.2 == row.2 {
+            return Op::Keep;
+        }
+    }
+    if let Some(payload) = lookup(old, row.0) {
+        if payload == row.2 { return Op::Move(row.0, row.1); }
+    }
+    Op::Put(row.0, row.1, row.2)
+}
+
+#[total]
+pub fn tree(old: &[Row], new: &[Row]) -> Vec<Op>
+    ensures plan { result ≡ specs.treePlan old.now 0 new.now }
+    ensures replay { specs.replay old.now 0 result ≡ new.now }
+    ensures branches { (p : ℕ) → specs.children p (specs.replay old.now 0 result) ≡ specs.children p new.now }
+{
+    let mut ops = Vec::new();
+    for &row in new {
+        ops.push(reconcile(old, ops.len(), row));
+    }
+    ops
+}

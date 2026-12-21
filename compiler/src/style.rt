@@ -1,0 +1,200 @@
+//! Shared by the Rattle compiler and the Rust loader. Bundle declarations
+//! contain only resolved values. A named rule overlays its node's base rule.
+use crate::Checked;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub values: BTreeMap<String, String>,
+}
+
+fn bounded(value: &str, low: u32, high: u32) -> bool {
+    value.bytes().all(|c| c.is_ascii_digit())
+        && value.parse::<u32>().is_ok_and(|n| n >= low && n <= high)
+}
+
+pub fn color(value: &str) -> bool {
+    value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn valid(name: &str, value: &str) -> bool {
+    match name {
+        "bg" | "color" | "hover" | "border" | "accent" => color(value),
+        "radius" | "padding" | "gap" => bounded(value, 0, 256),
+        "size" => bounded(value, 8, 160),
+        "width" | "height" | "min-w" | "max-w" | "min-h" | "max-h" => bounded(value, 1, 4096),
+        "weight" => matches!(value, "normal" | "medium" | "semibold" | "bold"),
+        "font" => {
+            !value.is_empty()
+                && value.len() <= 64
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        }
+        "align" | "text-align" => matches!(value, "start" | "center" | "end"),
+        "justify" => matches!(value, "start" | "center" | "end" | "between"),
+        _ => false,
+    }
+}
+
+impl Style {
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(|s| s.as_str())
+    }
+
+    fn check(&self, role: &str) -> Checked<()> {
+        for name in self.values.keys() {
+            let prop = name.as_str();
+            if matches!(role, "canvas" | "marker") && prop != "bg" {
+                return Err("canvas and marker only support bg");
+            }
+            if matches!(role, "popup" | "option" | "tooltip")
+                && !matches!(prop, "bg" | "color")
+                && !(role == "popup" && prop == "border")
+            {
+                return Err("unsupported overlay style");
+            }
+            if role == "table"
+                && !matches!(
+                    prop,
+                    "bg" | "color"
+                        | "border"
+                        | "hover"
+                        | "accent"
+                        | "font"
+                        | "size"
+                        | "weight"
+                        | "width"
+                        | "min-w"
+                        | "max-w"
+                )
+            {
+                return Err("unsupported table style");
+            }
+            if role == "menuitem" && prop != "color" {
+                return Err("menu items only support text color");
+            }
+            if prop == "accent" && !matches!(role, "checkbox" | "table") {
+                return Err("accent requires a checkbox");
+            }
+            if prop == "hover" && !matches!(role, "button" | "table") {
+                return Err("hover requires a button");
+            }
+            if matches!(prop, "gap" | "align" | "justify")
+                && !matches!(role, "panel" | "title" | "row" | "column" | "list" | "item")
+            {
+                return Err("gap, align and justify require a container");
+            }
+        }
+        for (dim, low, high) in [("width", "min-w", "max-w"), ("height", "min-h", "max-h")] {
+            let limit = |name: &str| self.get(name).and_then(|value| value.parse::<u32>().ok());
+            let min = limit(low).unwrap_or(1);
+            let max = limit(high).unwrap_or(4096);
+            if min > max || limit(dim).is_some_and(|n| n < min || n > max) {
+                return Err("conflicting size constraints");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Sheet {
+    rules: BTreeMap<String, Style>,
+    named: BTreeMap<String, Style>,
+    empty: Style,
+}
+
+impl Sheet {
+    pub fn add(&mut self, line: &str) -> Checked<()> {
+        let (selector, body) = line.split_once(' ').ok_or("style requires properties")?;
+        if self.rules.len() >= 256 || line.len() > 4096 || self.rules.contains_key(selector) {
+            return Err("duplicate or oversized style rule");
+        }
+        let named = selector.starts_with('@') && selector.len() > 1;
+        if !named
+            && !matches!(
+                selector,
+                "canvas"
+                    | "panel"
+                    | "title"
+                    | "marker"
+                    | "row"
+                    | "column"
+                    | "button"
+                    | "text"
+                    | "value"
+                    | "number"
+                    | "popup"
+                    | "option"
+                    | "menuitem"
+                    | "tooltip"
+                    | "checkbox"
+                    | "progress"
+                    | "chart"
+                    | "input"
+                    | "table"
+                    | "list"
+                    | "item"
+            )
+        {
+            return Err("unknown style selector");
+        }
+        let mut style = Style::default();
+        for pair in body.split_whitespace() {
+            let (name, value) = pair.split_once('=').ok_or("expected property=value")?;
+            if !valid(name, value) {
+                return Err("invalid style property or value");
+            }
+            if style
+                .values
+                .insert(name.to_string(), value.to_string())
+                .is_some()
+            {
+                return Err("duplicate style property");
+            }
+        }
+        if style.values.is_empty() {
+            return Err("empty style");
+        }
+        if !named {
+            style.check(selector)?;
+        }
+        self.rules.insert(selector.to_string(), style);
+        Ok(())
+    }
+
+    // Resolve once, after component expansion and key validation.
+    pub fn attach(&mut self, name: &str, role: &str) -> Checked<()> {
+        if self.rules.is_empty() {
+            return Ok(());
+        }
+        let Some(rule) = self.rules.get(&format!("@{}", name)) else {
+            return Ok(());
+        };
+        let mut style = self.rules.get(role).cloned().unwrap_or_default();
+        for (k, v) in &rule.values {
+            style.values.insert(k.clone(), v.clone());
+        }
+        style.check(role)?;
+        self.named.insert(name.to_string(), style);
+        Ok(())
+    }
+
+    pub fn finish(&self) -> Checked<()> {
+        if self
+            .rules
+            .keys()
+            .any(|s| s.starts_with('@') && !self.named.contains_key(&s[1..]))
+        {
+            return Err("style refers to an unknown key");
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, role: &str, key: Option<&str>) -> &Style {
+        key.and_then(|name| self.named.get(name))
+            .or_else(|| self.rules.get(role))
+            .unwrap_or(&self.empty)
+    }
+}

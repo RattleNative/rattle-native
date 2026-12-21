@@ -1,0 +1,59 @@
+from RattleGenerated.Prelude use List, Option, None, Some, [], ℕ, ◌+◌, ◌∷◌, cond, eqb, ◌++◌
+from native.List use get_elem?
+from Rattle.diff.types use Op, Keep, Move, Put
+from RattleGenerated.Prelude use ◌&&◌
+
+abbrev pub edit : Option ℕ → ℕ → Option ℕ
+edit None y = Some y
+edit (Some x) y = cond (eqb x y) None (Some y)
+
+abbrev pub plan : List ℕ → ℕ → List ℕ → List (Option ℕ)
+plan _ _ [] = []
+plan old i (y ∷ ys) = edit (get_elem? old i) y ∷ plan old (i + 1) ys
+
+abbrev pub read : Option ℕ → Option ℕ → List ℕ
+read _ (Some y) = [ y ]
+read None None = []
+read (Some x) None = [ x ]
+
+-- A keep past the end fails to produce a node.
+abbrev pub apply : List ℕ → ℕ → List (Option ℕ) → List ℕ
+apply _ _ [] = []
+apply old i (op ∷ ops) = read (get_elem? old i) op ++ apply old (i + 1) ops
+
+
+abbrev pub Row : Type 0
+Row = ℕ × ℕ × ℕ
+
+-- The source is immutable throughout a patch, including cyclic permutations.
+abbrev pub lookup : List Row → ℕ → Option ℕ
+lookup [] _ = None
+lookup (x ∷ xs) k = cond (eqb x.0 k) (Some x.2) (lookup xs k)
+
+abbrev pub relocate : Option ℕ → Row → Op
+relocate None y = Put y.0 y.1 y.2
+relocate (Some v) y = cond (eqb v y.2) (Move y.0 y.1) (Put y.0 y.1 y.2)
+
+abbrev pub choose : Option Row → Option ℕ → Row → Op
+choose None prior y = relocate prior y
+choose (Some x) prior y =
+    cond (eqb x.0 y.0 && eqb x.1 y.1 && eqb x.2 y.2) Keep (relocate prior y)
+
+abbrev pub treePlan : List Row → ℕ → List Row → List Op
+treePlan _ _ [] = []
+treePlan old i (y ∷ ys) = choose (get_elem? old i) (lookup old y.0) y ∷ treePlan old (i + 1) ys
+
+abbrev pub resolve : Option Row → (ℕ → Option ℕ) → Op → List Row
+resolve None _ Keep = []
+resolve (Some x) _ Keep = [ x ]
+resolve _ find (Move k p) = elim (find k) [ None ↦ [] | Some v ↦ [ (k, p, v) ] ]
+resolve _ _ (Put k p v) = [ (k, p, v) ]
+
+abbrev pub replay : List Row → ℕ → List Op → List Row
+replay _ _ [] = []
+replay old i (op ∷ ops) = resolve (get_elem? old i) (lookup old) op ++ replay old (i + 1) ops
+
+-- The ordered children of every parent (including the implicit root).
+abbrev pub children : ℕ → List Row → List (ℕ × ℕ)
+children _ [] = []
+children p (x ∷ xs) = cond (eqb x.1 p) [ (x.0, x.2) ] [] ++ children p xs

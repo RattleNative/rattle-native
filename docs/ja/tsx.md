@@ -1,0 +1,170 @@
+# Rattle Native · TSX、コンポーネント、データ
+
+[English (US)](../en-us/tsx.md) · [Español](../es/tsx.md) · [日本語](../ja/tsx.md) · [한국어](../ko/tsx.md) · [简体中文](../zh-cn/tsx.md) · [繁體中文](../zh-tw/tsx.md)
+
+[はじめに](README.md)
+
+## 入力欄で状態を共有する
+
+[Mirror](../../examples/mirror.tsx) の 2 つの入力欄は同じ文字列シグナルにバインドされています。一方を編集すると、もう一方とラベルも更新されます。固定の `key` を使うと、コマンドラインから操作対象を指定できます。
+
+```tsx
+import { App, Button, Input, Text, signal } from "@rattlenative/core";
+
+const word = signal("");
+
+export default (
+  <App title="Mirror">
+    <Input key="first" bind={word} placeholder="First" />
+    <Input key="second" bind={word} placeholder="Second" />
+    <Text>Result • {word.value}</Text>
+    <Button key="clear" onClick={() => word.clear()}>Clear</Button>
+  </App>
+);
+```
+
+```sh
+./rattle-native inspect examples/mirror.tsx "@first=Hello" @clear
+```
+
+出力に `Result • Hello` が現れ、その後に値が空になることを確認します。シグナルはモジュールのトップレベルで宣言します。両チームの合計点など、別の値から計算する場合は `computed` を使います。
+
+## TSX と Tailwind をコンパイルする
+
+標準の型チェッカーは `tsgo` です。`RSH_TS_ENGINE=tsrs` で Rust 移植版を試せます。どちらもビルド時に Node.js を使います。生成された DSL を確認し、バンドルをビルドしてから直接開いてみましょう。
+
+```sh
+./rattle-native transpile examples/tailwind.tsx
+RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+./rattle-native run out/tailwind.tsx.rshb
+```
+
+`className` には静的な文字列を指定し、色は [theme.css](../../tsx/theme.css) で定義します。対応する Tailwind クラスはネイティブのスタイルに変換されます。未対応のクラスがあるとビルドは失敗します。実行時にブラウザ、JavaScript、GPUI は不要です。
+
+## キーボードで操作する
+
+[レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。
+
+```sh
+./rattle-native run examples/layers.tsx
+./rattle-native run examples/search.tsx
+```
+
+Tab と Shift+Tab でフォーカスを移動します。矢印キーで候補を選び、Enter で確定します。Escape で最前面のレイヤーを閉じても、バインドした項目の変更は残ります。キャンセル時に変更を破棄するには、下書き用のシグナルを別に用意してください。
+
+## Rust と SQLite を接続する
+
+[プロジェクト管理の例](../../examples/planner.tsx)では `model` と `relation` でタスクをプロジェクトやタグに関連付けます。`query` で `lookup` を使うと、タスクの ID を保ったままプロジェクト名を表示できます。
+
+```sh
+./rattle-native dev examples/planner.tsx --data-dir out/planner-demo
+```
+
+型付きの Rust コマンドは `request`、特定のレコードを対象とする操作は `requestRow` で呼び出します。Rust のスキーマを変更したら `./rattle-native bindings` で TSX の型を再生成します。同じデータディレクトリを開くと、保存した内容が表示されます。
+
+## DataTable のページ切り替え
+
+新しいサンプル用ディレクトリを使ってください。[書き込み側の例](../../examples/table.tsx)で 8 冊を読み込み、[ページ表示の例](../../examples/paged.tsx)で同じデータベースを開きます。次の 2 列のレイアウトを試すには、後者の表だけを置き換えます。
+
+```sh
+./rattle-native inspect examples/table.tsx --data-dir out/library-catalog @load
+./rattle-native run examples/paged.tsx --data-dir out/library-catalog
+```
+
+列見出しをクリックするたびに昇順、降順、元の順序に切り替わります。同じ値の行は元の順序を保ちます。Page Up と Page Down で選択行を移動できます。ホイールでスクロールしても `bind` の ID は変わりません。
+
+```tsx
+<DataTable key="catalog" items={books} paging="sqlite" bind={selected}
+  filter={filter} visibleRows={8} columns={[
+    { key: "title", header: "Title", weight: 4, editable: true },
+    { key: "pages", header: "Pages", weight: 1, editable: true },
+  ]} />
+```
+
+`paging="sqlite"` を指定すると、SQLite が全件を対象に絞り込みと並べ替えを行います。`count` は一致した総件数を返します。ランタイムが保持するのは表ごとに `visibleRows` 件（1〜32、初期値 8）です。部分一致検索や大きなオフセットでは多数の行を走査する場合があります。
+
+保存には `persist` または `model` を使います。ページ表示のコレクションにはページ表示の表と `count` が使えます。リスト、グラフ、その他の集計には標準のインメモリモードを使います。外部から書き込んだ場合はビューアーを開き直してください。
+
+### セルを編集する
+
+列は初期状態では読み取り専用です。編集したい元のフィールドに `editable: true` を指定します。ID と参照先のフィールドは読み取り専用のままです。テキストは 1 行で UTF-8 で最大 512 バイト、数値は符号付き 64 ビット整数に限ります。
+
+`./rattle-native demo-paging` を実行し、書名またはページ数をダブルクリックします。行にフォーカスして F2 を押すこともできます。Enter を押すかセルの外をクリックすると保存されます。Tab を押すと保存して同じ行の次の編集可能なフィールドに移ります。Esc で編集中の内容を破棄できます。入力エラーが出たら赤枠の値を修正するか、Esc を押してください。
+
+次のコマンドは一時データベースで番号 1 の本を編集し、新しい書名を検索します。ページ数が 543 の本が 1 冊だけ表示されます。
+
+```sh
+./rattle-native demo-paging --fts '@catalog:edit:1:title=Native Books' @catalog:edit:1:pages=543 '@filter=Native Books'
+```
+
+![誤ったページ数を修正できるように入力値が保持される](../paged-edit.png)
+
+### 一括貼り付けと元に戻す操作
+
+蔵書の例では `required: true` で空白だけの書名を拒否し、`maxLength: 120` で書名を Unicode コードポイント 120 個までに制限します。512 バイトの上限も適用されます。ページ数には `min: 1` と `max: 5000` を指定し、両端の値も許可します。
+
+行にフォーカスして Ctrl+V を押すと、タブ区切りのデータを貼り付けられます。ID と著者を飛ばし、編集可能な列に左から順に入力します。各行の項目数をそろえ、読み込み済みの行に収まるようにしてください。入力の検証やデータベースへの書き込みに失敗すると、貼り付け全体が取り消されます。
+
+テキストの編集中を除き、Ctrl+Z で保存した変更を一括で元に戻し、Ctrl+Y または Ctrl+Shift+Z でやり直せます。直近 32 回の保存履歴は再読み込みまたは終了時に消えます。新しい変更を保存すると、やり直しの履歴が消えます。次の Bash の例では 3 行を貼り付け、元に戻してからやり直します。
+
+```bash
+./rattle-native demo-paging --fts $'@catalog:paste:1=Ocean Atlas\t286\nRiver Notes\t415\nCity Maps\t187' undo redo
+```
+
+![2 行目のページ数が無効なため保存済みのデータが維持される](../paged-batch.png)
+
+`./rattle-native bench-paging --edits` で 10 万冊のデータを使い、FTS5 の有無による貼り付け、元に戻す操作、やり直しの所要時間を比較できます。各ケースで `out/` 内に個別の一時データベースを作成します。4 回の予備実行後に 40 回計測し、中央値と 95 パーセンタイルをミリ秒単位で CSV に出力します。初期化と描画は含みません。Linux ではバッチ間でプロセス全体の常駐メモリ量（RSS）を KiB 単位で取得し、CPU の実行待ち時間の割合も推定します。
+
+**デスクトップの書き込みキュー（試験機能）**。`RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` で一時データを使って試せます。既定では同期保存です。`run` で開いた SQLite のページ分割テーブルでは、実行中の操作を含めて最大 8 件まで受け付け、上限に達すると通知します。編集、貼り付け、元に戻す操作、やり直しを順に処理し、コミットが成功するたびに表を更新します。ほかの入力はキューが空になるまで待つことがあります。
+
+ウィンドウを閉じる際は、受け付けた書き込みの完了を待ちます。失敗するとウィンドウを開いたまま後続の操作を取り消します。Ctrl+S で失敗した操作だけを再試行するか、Esc でエラーを確認して下書きに戻ります。処理後にもう一度ウィンドウを閉じてください。
+
+### 入力しながら検索する
+
+`./rattle-native demo-paging` を実行し、`Rust` と入力します。オレンジ色の下線は入力がまだ反映されていないことを示します。入力が 120 ミリ秒途切れると、バックグラウンドで SQLite を読み取り専用で検索します。入力を再開すると直前の検索はキャンセルされます。表と件数は同時に更新され、失敗した場合は直前の検索条件と結果が維持されます。
+
+| 検索待ち · 10 万冊 | 反映後 · 2 万件 |
+| --- | --- |
+| ![検索待ち · 10 万冊](../filter-pending.png) | ![反映後 · 2 万件](../filter-applied.png) |
+
+ホストコマンドやリストへの追加で使う入力欄、`inspect`、並べ替え、スクロールは同期処理です。ベンチマークの `deferred_edit` は入力をキューに入れる時間、`longest_poll_per_search` は検索ごとに最も時間のかかった `poll_filters` 呼び出しを計測します。結果が表示されるまでの時間は含みません。
+
+### 検索結果の位置で選択する
+
+最初のコマンドはサンプルを 2 万冊に絞り込み、ページ数で並べ替えてから末尾と先頭を順に選択します。`@catalog:index:0` は現在の並び順で最初の検索結果を選びます。特定の本が検索結果に含まれている場合は `@catalog:select:104` のように ID で指定できます。
+
+```sh
+./rattle-native demo-paging @filter=Rust @catalog:sort:pages @catalog:index:19999 @catalog:index:0
+./rattle-native bench-paging
+```
+
+次のコマンドは検索、隣のページへの移動、Home と End の交互操作を計測します。初期化と描画を除いた処理時間の中央値と 95 パーセンタイル値をマイクロ秒で表示します。隣のページは読み込み済みの行を起点に検索します。遠くのページに移動すると多数の行を走査する場合があります。
+
+### FTS5 で蔵書の索引を作る
+
+FTS5 の trigram トークナイザーに対応した SQLite を使います。ビューアーを閉じてから、先ほどの 8 冊に索引を作ります。最後の 2 行はそれぞれ単独で実行できます。多言語の書名を検索したり、同じ 10 万冊で索引作成前後の性能を比較したりできます。
+
+```sh
+./rattle-native index examples/paged.tsx --data-dir out/library-catalog
+./rattle-native inspect examples/paged.tsx --data-dir out/library-catalog @filter=Rust
+./rattle-native demo-paging --fts @filter=圖書館 @filter=图书馆 @filter=図書館 @filter=도서관 @filter=biblioteca
+./rattle-native bench-paging --fts
+```
+
+出力に `search FTS5 trigram` と表示された場合は索引が使われています。小文字に変換した後で Unicode 文字が 3 文字以上あれば、連続する文字列を索引で検索します。引用符、`*`、`OR` もそのまま照合します。短い語や関連先の項目を含む検索では各行を走査します。
+
+最初に `index` を実行して索引を有効にします。以降、Rattle Native で行を追加、編集、削除すると、同じトランザクション内で索引も更新されます。コレクション全体を置き換える場合は全行を処理します。
+
+外部から書き込むと、対象のコレクションの索引が無効になります。ページ表示のデスクトップビューアーを開き直すと、無効になった索引だけをバックグラウンドで再作成します。再作成中や失敗時も各行を走査して検索できます。`inspect` は修復を行いません。すべての索引を手動で再作成するには `index` を実行します。
+
+次の例では、10 万冊の一時的な蔵書データを外部から変更します。ウィンドウで `Repaired` と入力すると、番号 502 の本だけが表示されます。
+
+```sh
+./rattle-native demo-paging --repair
+```
+
+## 画面を配布する
+
+`cargo build --locked` を実行し、`target/debug/rattle-native` とバンドルを、必要なネイティブライブラリが入った互換性のあるデスクトップ環境にコピーします。両ファイルを置いたディレクトリで `./rattle-native run tailwind.tsx.rshb` を実行してください。
+
+[はじめに](README.md)

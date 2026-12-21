@@ -1,0 +1,589 @@
+//! Lower a bounded UI state machine to a node pool, snapshots and edge patches.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod reactive;
+mod list;
+mod component;
+mod style;
+mod theme;
+mod overlay;
+mod modal;
+mod table;
+
+use std::collections::BTreeMap;
+use std::io::{self, Read, Write};
+
+type Checked<T> = Result<T, &'static str>;
+
+#[derive(Clone, Copy)]
+enum Action {
+    Next,
+    Prev,
+    Jump(usize),
+}
+
+fn index(text: &str, count: usize) -> Checked<usize> {
+    let i = text.parse::<usize>().map_err(|_| "expected a state number")?;
+    if i >= count { return Err("state number out of range"); }
+    Ok(i)
+}
+
+struct Edge {
+    from: usize,
+    slot: usize,
+    to: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Scope {
+    parent: u32,
+    start: usize,
+    end: usize,
+}
+
+struct App {
+    title: String,
+    count: usize,
+    nodes: Vec<String>,
+    views: Vec<Vec<diff::Row>>,
+    stack: Vec<Scope>,
+    names: BTreeMap<String, (u32, u8)>,
+    next_key: u32,
+    pool: BTreeMap<String, u32>,
+    edges: Vec<Edge>,
+    graph: reactive::Graph,
+    writes: String,
+    template: Option<list::Template>,
+    storage: String,
+    members: Vec<String>,
+    has_list: bool,
+    has_query: bool,
+    has_host: bool,
+    has_request: bool,
+    has_crud: bool,
+    has_row_command: bool,
+    theme: theme::Theme,
+}
+
+impl App {
+    fn intern(&mut self, payload: String) -> u32 {
+        if let Some(&id) = self.pool.get(&payload) { return id; }
+        let id = self.nodes.len() as u32;
+        self.nodes.push(payload.clone());
+        self.pool.insert(payload, id);
+        id
+    }
+
+    fn identity(&mut self, name: Option<&str>, kind: u8) -> Checked<u32> {
+        if let Some(text) = name {
+            let label = text.to_string();
+            if let Some(&(key, previous)) = self.names.get(&label) {
+                if previous != kind { return Err("a key cannot change node type"); }
+                return Ok(key);
+            }
+            self.names.insert(label, (self.next_key, kind));
+        }
+        let key = self.next_key;
+        self.next_key += 1;
+        Ok(key)
+    }
+}
+
+fn field(line: &str) -> Checked<(&str, &str)> {
+    let (key, rest) = line.split_once(' ').ok_or("missing argument")?;
+    Ok((key, rest.trim()))
+}
+
+fn word(args: &str) -> (&str, &str) {
+    let (first, rest) = args.split_once(' ').unwrap_or((args, ""));
+    (first, rest.trim())
+}
+
+fn data_fields(app: &App, source: &str) -> Checked<Vec<String>> {
+    let (list, rest) = field(source)?;
+    if !app.graph.is_collection(list) { return Err("expected typed collection"); }
+    let (filter, options) = word(rest);
+    if filter != "-" { app.graph.text(filter)?; }
+    let mut columns = app.graph.row_fields(list)?;
+    if !options.is_empty() {
+        list::query(&app.graph, &app.storage, list, options, &mut columns)?;
+    }
+    Ok(columns)
+}
+
+// Consume just the action. A regular button must have a trailing label,
+// whereas an event argument must contain exactly one action and no label.
+fn action_prefix<'a>(app: &App, args: &'a str) -> Checked<(Option<Action>, Option<String>, &'a str)> {
+    let (target, tail) = word(args);
+    match target {
+        "invoke" | "request" | "requestInsert" => {
+            let (command, tail) = field(tail)?;
+            let (input, tail) = field(tail)?;
+            let (output, tail) = field(tail)?;
+            let (status, rest) = word(tail);
+            if !reactive::identifier(command) { return Err("invalid host command"); }
+            app.graph.text(status)?;
+            if target == "requestInsert" {
+                if !app.graph.is_collection(output) { return Err("insert needs a typed collection"); }
+                let mut signals = vec![status.to_string(), output.to_string()];
+                app.graph.bindings(input, false, &mut signals)?;
+            } else if target == "request" {
+                let mut signals = vec![status.to_string()];
+                app.graph.bindings(input, false, &mut signals)?;
+                signals.retain(|signal| !app.members.contains(signal));
+                app.graph.bindings(output, true, &mut signals)?;
+            } else {
+                app.graph.text(input)?;
+                app.graph.text(output)?;
+                if input == output || input == status || output == status {
+                    return Err("host signals must be distinct");
+                }
+            }
+            Ok((None, Some(format!("{} {} {} {} {}", target, command, input, output, status)), rest))
+        }
+        "clear" => {
+            let (name, rest) = word(tail);
+            app.graph.text(name)?;
+            Ok((None, Some(format!("clear {}", name)), rest))
+        }
+        "push" => {
+            let (list, args) = field(tail)?;
+            let (draft, rest) = word(args);
+            app.graph.list(list)?;
+            app.graph.text(draft)?;
+            Ok((None, Some(format!("push {} {}", list, draft)), rest))
+        }
+        "add" | "set" => {
+            let (name, args) = field(tail)?;
+            let (raw, rest) = word(args);
+            app.graph.number(name, true)?;
+            let n = raw.parse::<i64>().map_err(|_| "invalid write operand")?;
+            Ok((None, Some(format!("{} {} {}", target, name, n)), rest))
+        }
+        _ => {
+            let action = match target {
+                "next" => Action::Next,
+                "prev" => Action::Prev,
+                _ => Action::Jump(index(target, app.count)?),
+            };
+            Ok((Some(action), None, tail))
+        }
+    }
+}
+
+fn key_segment(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|c| c == b'_' || c == b'-' || c.is_ascii_alphanumeric())
+}
+
+fn parse_line(app: &mut App, line: &str, scoped: bool) -> Checked<()> {
+    if line.is_empty() || line.starts_with('#') { return Ok(()); }
+    if line.len() > 512 || line.contains('\r') { return Err("invalid or oversized line"); }
+    if app.title.is_empty() {
+        let (key, title) = field(line)?;
+        if key != "title" { return Err("expected title"); }
+        app.title = title.to_string();
+        return Ok(());
+    }
+    if let Some(template) = &mut app.template {
+        if template.line(line, app.nodes.last_mut().unwrap(), &app.graph)? {
+            if !template.commands.is_empty() { app.has_row_command = true; }
+            app.template = None;
+        }
+        return Ok(());
+    }
+    if line.starts_with("token ") || line.starts_with("style ") {
+        if app.next_key != 1 { return Err("declare styles before nodes"); }
+        return app.theme.declare(line);
+    }
+    if line.starts_with("persist ") || line.starts_with("model ") {
+        if app.next_key != 1 || !app.storage.is_empty() { return Err("persist once before nodes"); }
+        let (kind, args) = field(line)?;
+        let namespace = if kind == "model" {
+            let (namespace, rest) = field(args)?;
+            let (members, relations) = word(rest);
+            app.graph.check_model(members, relations)?;
+            app.members = members.split(',').map(|name| name.to_string()).collect();
+            app.storage = format!("M {}\n", args);
+            namespace
+        } else {
+            let (name, namespace) = field(args)?;
+            if app.graph.is_collection(name) {
+                app.has_crud = true;
+            } else {
+                app.graph.list(name)?;
+            }
+            app.storage = format!("P {} {}\n", name, namespace);
+            namespace
+        };
+        if namespace.is_empty() || namespace.len() > 64 ||
+            !namespace.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
+            return Err("invalid storage namespace");
+        }
+        return Ok(());
+    }
+    let declaration = line.starts_with("aggregate ") || line.starts_with("signal ") || line.starts_with("computed ") || line.starts_with("effect ");
+    if app.count == 0 && (declaration || (!app.theme.code.is_empty() && !line.starts_with("states "))) {
+        app.count = 1;
+        app.views.push(Vec::new());
+    }
+    if app.count == 0 {
+        let (key, raw) = field(line)?;
+        if key != "states" { return Err("expected states"); }
+        let n = raw.parse::<usize>().map_err(|_| "invalid state count")?;
+        if n == 0 || n > 128 { return Err("expected 1..128 states"); }
+        app.count = n;
+        for _ in 0..n { app.views.push(Vec::new()); }
+        return Ok(());
+    }
+
+    if declaration {
+        if app.next_key != 1 { return Err("declare reactive values before the first node"); }
+        return app.graph.declare(line);
+    }
+    if line == "end" {
+        app.stack.pop().ok_or("unmatched end")?;
+        return Ok(());
+    }
+    let scope = app.stack.last().copied().unwrap_or(Scope { parent: 0, start: 0, end: app.count });
+    let (start, end, rest) = if let Some(rest) = line.strip_prefix("at ") {
+        let (raw, child) = field(rest)?;
+        let i = index(raw, app.count)?;
+        if i < scope.start || i >= scope.end { return Err("parent absent in this state"); }
+        (i, i + 1, child)
+    } else {
+        (scope.start, scope.end, line)
+    };
+    let (name, item) = if let Some(raw) = rest.strip_prefix("key ") {
+        let (name, child) = field(raw)?;
+        if !key_segment(name) && !(scoped && name.split('.').all(key_segment)) {
+            return Err("expected an alphanumeric key, dash or underscore");
+        }
+        (Some(name), child)
+    } else {
+        (None, rest)
+    };
+
+    let mut action = None;
+    let mut write = None;
+    let payload = match item {
+        "row" => "R".to_string(),
+        "column" => "C".to_string(),
+        "value" => "V".to_string(),
+        _ => {
+            let (kind, args) = field(item)?;
+            match kind {
+                "text" => format!("T {}", args),
+                "value" => {
+                    app.graph.number(args, false)?;
+                    format!("D {}", args)
+                }
+                "checkbox" => {
+                    let (signal, label) = field(args)?;
+                    app.graph.number(signal, true)?;
+                    if label.is_empty() { return Err("missing checkbox label"); }
+                    format!("X {} {}", signal, label)
+                }
+                "progress" => {
+                    let (current, max) = field(args)?;
+                    for raw in [current, max] {
+                        if raw.parse::<i64>().is_err() { app.graph.number(raw, false)?; }
+                    }
+                    format!("P {} {}", current, max)
+                }
+                "plot" => {
+                    let (shape, rest) = field(args)?;
+                    let (source, rest) = field(rest)?;
+                    let (label, measure) = field(rest)?;
+                    if !matches!(shape, "bar" | "line") { return Err("unknown plot type"); }
+                    app.graph.chart(source, label, measure)?;
+                    format!("Z {} {} {} {}", shape, source, label, measure)
+                }
+                "bind" => {
+                    app.graph.template(args)?;
+                    format!("L {}", args)
+                }
+                "input" => {
+                    let signal = args.split_once(' ').map(|pair| pair.0).unwrap_or(args);
+                    app.graph.text(signal)?;
+                    format!("I {}", args)
+                }
+                "list" => {
+                    let (list, rest) = word(args);
+                    let (filter, options) = word(rest);
+                    let filter = if filter.is_empty() { "-" } else { filter };
+                    if filter != "-" { app.graph.text(filter)?; }
+                    let mut columns = app.graph.row_fields(list)?;
+                    let mut header = format!("U {} {}", list, filter);
+                    if !options.is_empty() {
+                        list::query(&app.graph, &app.storage, list, options, &mut columns)?;
+                        app.has_query = true;
+                        header.push(' ');
+                        header.push_str(options);
+                    }
+                    app.has_list = true;
+                    app.template = Some(list::Template::new(columns, list.to_string()));
+                    header
+                }
+                "checklist" => {
+                    let (list, filter) = field(args)?;
+                    app.graph.list(list)?;
+                    app.graph.text(filter)?;
+                    format!("H {} {}", list, filter)
+                }
+                "dialog" | "tooltip" | "popover" | "select" | "choices" | "combo" => {
+                    let fields = if matches!(kind, "dialog" | "tooltip") {
+                        let (jump, change, fields) = action_prefix(app, args)?;
+                        action = jump;
+                        write = change;
+                        fields
+                    } else { args };
+                    let spec = format!("{} {}", kind, fields);
+                    if let overlay::Overlay::Select { signal, .. } = overlay::Overlay::parse(&spec)? {
+                        app.graph.number(&signal, true)?;
+                    }
+                    format!("O {}", spec)
+                }
+                "table" | "pagedTable" => {
+                    let table = table::Table::parse(args)?;
+                    app.graph.number(&table.signal, true)?;
+                    let fields = data_fields(app, &table.source)?;
+                    let source = word(&table.source).0;
+                    let direct = app.graph.row_fields(source)?;
+                    if table.columns.iter().any(|c| c.editable && (kind != "pagedTable" || !direct.contains(&c.key))) {
+                        return Err("editable columns require direct SQLite fields");
+                    }
+                    if table.columns.iter().any(|col| !fields.contains(&col.key)) {
+                        return Err("unknown table column");
+                    }
+                    for col in &table.columns {
+                        if col.editable {
+                            col.check_rules(app.graph.numeric_column(source, &col.key)?)?;
+                        }
+                    }
+                    format!("{} {}", if kind == "pagedTable" { "G" } else { "J" }, args)
+                }
+                "pick" => {
+                    let spec = format!("pick {}", args);
+                    let overlay::Overlay::Picker(picker) = overlay::Overlay::parse(&spec)? else {
+                        return Err("invalid picker");
+                    };
+                    let columns = data_fields(app, &picker.source)?;
+                    let (list, _) = field(&picker.source)?;
+                    if !columns.contains(&picker.field) || picker.detail.as_ref().is_some_and(|k| !columns.contains(k)) {
+                        return Err("unknown picker field");
+                    }
+                    match &picker.action {
+                        overlay::PickerAction::Bind(signal) => app.graph.number(signal, true)?,
+                        overlay::PickerAction::Row { name, inputs, status } => {
+                            list::Template::new(columns, list.to_string()).row_command(&app.graph, name, inputs, status)?;
+                        }
+                    }
+                    format!("O {}", spec)
+                }
+                "command" => {
+                    overlay::Overlay::command(args)?;
+                    format!("Q {}", args)
+                }
+                "menu" => format!("Y {}", args),
+                "modal" => format!("M {}", args),
+                "close" => format!("K {}", args),
+                "button" | "commit" | "menuitem" | "divided" => {
+                    let (jump, change, label) = action_prefix(app, args)?;
+                    if label.is_empty() { return Err("missing button label"); }
+                    action = jump;
+                    write = change;
+                    let code = match kind {
+                        "commit" => "W",
+                        "menuitem" => "A",
+                        "divided" => "F",
+                        _ => "B",
+                    };
+                    format!("{} {}", code, label)
+                }
+                _ => return Err("expected row, column, text, bind, value, progress, plot, checkbox, input, list, table, pagedTable, checklist, modal, close, commit, dialog, popover, tooltip, select, choices, combo, pick, menu, command, menuitem, divided or button"),
+            }
+        }
+    };
+    let kind = if item.starts_with("bind ") { b'T' } else { payload.as_bytes()[0] };
+    let key = app.identity(name, kind)?;
+    if item == "row" || item == "column" || matches!(kind, b'M' | b'Y' | b'Q') {
+        if app.stack.len() >= 16 { return Err("more than 16 nested containers"); }
+        app.stack.push(Scope { parent: key, start, end });
+    }
+    let shared = if app.template.is_some() || matches!(kind, b'J' | b'G') {
+        // Lists still need their templates. Tables keep independent sort and scroll positions.
+        let id = app.nodes.len() as u32;
+        app.nodes.push(payload);
+        Some(id)
+    } else if item == "value" { None } else { Some(app.intern(payload)) };
+    for i in start..end {
+        let slot = app.views[i].len();
+        if slot >= 64 { return Err("more than 64 nodes in a view"); }
+        if app.views[i].iter().any(|row| row.0 == key) {
+            return Err("duplicate key in this state");
+        }
+        if let Some(op) = &write {
+            if let Some(args) = op.strip_prefix("requestInsert ") {
+                app.has_crud = true;
+                app.writes.push_str(&format!("C {} {} {}\n", i, slot, args));
+            } else if let Some(args) = op.strip_prefix("request ") {
+                app.has_request = true;
+                app.writes.push_str(&format!("T {} {} {}\n", i, slot, args));
+            } else if let Some(args) = op.strip_prefix("invoke ") {
+                app.has_host = true;
+                app.writes.push_str(&format!("H {} {} {}\n", i, slot, args));
+            } else {
+                app.writes.push_str(&format!("A {} {} {}\n", i, slot, op));
+            }
+        }
+        if let Some(op) = action {
+            let to = match op {
+                Action::Next => (i + 1).min(app.count - 1),
+                Action::Prev => i.saturating_sub(1),
+                Action::Jump(dest) => dest,
+            };
+            app.edges.push(Edge { from: i, slot, to });
+        }
+        let node = match shared {
+            Some(id) => id,
+            None => app.intern(format!("V {}", i)),
+        };
+        app.views[i].push((key, scope.parent, node));
+    }
+    Ok(())
+}
+
+fn bundle_version(app: &App) -> u8 {
+    if app.nodes.iter().any(|n| n.starts_with("G ")) { 24 }
+    else if app.nodes.iter().any(|n| n.starts_with("J ")) { 23 }
+    else if app.nodes.iter().any(|n| n.starts_with("O pick ")) { 22 }
+    else if app.nodes.iter().any(|n| n.starts_with("Q ") || n.starts_with("O combo ")) { 21 }
+    else if app.nodes.iter().any(|n| n.starts_with("Y ") || n.starts_with("A ") || n.starts_with("F ") || n.starts_with("O choices ")) { 19 }
+    else if app.nodes.iter().any(|n| n.starts_with("M ") || n.starts_with("K ") || n.starts_with("W ")) { 18 }
+    else if app.nodes.iter().any(|n| n.starts_with("O ")) { 17 }
+    else if app.nodes.iter().any(|n| n.starts_with("X ")) { 16 }
+    else if app.nodes.iter().any(|n| n.starts_with("P ") || n.starts_with("Z ")) { 15 }
+    else if app.graph.aggregates() { 14 }
+    else if app.has_query { 13 }
+    else if app.storage.starts_with("M ") { 12 }
+    else if app.has_crud { 11 }
+    else if app.has_row_command { 10 }
+    else if app.graph.collections() { 9 }
+    else if app.has_request { 8 }
+    else if app.has_host { 7 }
+    else if !app.theme.code.is_empty() { 6 }
+    else if app.has_list || !app.storage.is_empty() { 5 }
+    else if app.graph.extended() { 4 }
+    else if app.graph.is_empty() { 2 }
+    else { 3 }
+}
+
+fn emit(app: &App, version: u8) -> String {
+    let mut out = format!("RSH{} {} {}\n", version, app.count, app.title);
+    out.push_str(&app.graph.code);
+    if version < 14 { out.push_str(&app.storage); }
+    out.push_str(&app.theme.code);
+    for (name, &(key, _)) in &app.names {
+        out.push_str(&format!("K {} {}\n", key, name));
+    }
+    for node in &app.nodes {
+        out.push_str(&format!("N {}\n", node));
+    }
+    for view in &app.views {
+        out.push('S');
+        for &(key, parent, id) in view {
+            out.push_str(&format!(" {}:{}:{}", key, parent, id));
+        }
+        out.push('\n');
+    }
+    out.push_str(&app.writes);
+    for e in &app.edges {
+        out.push_str(&format!("E {} {} {}", e.from, e.slot, e.to));
+        let patch = diff::tree(&app.views[e.from], &app.views[e.to]);
+        for op in patch {
+            match op {
+                diff::Op::Keep => out.push_str(" ."),
+                diff::Op::Move(k, p) => out.push_str(&format!(" M{}:{}", k, p)),
+                diff::Op::Put(k, p, v) => out.push_str(&format!(" P{}:{}:{}", k, p, v)),
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn main() -> u8 {
+    let mut input = String::new();
+    if io::stdin().take(65537).read_to_string(&mut input).is_err() || input.len() > 65536 {
+        eprintln!("rshc expects UTF-8 source up to 64 KiB on stdin");
+        return 2;
+    }
+    let mut app = App {
+        title: String::new(), count: 0, nodes: Vec::new(), views: Vec::new(), edges: Vec::new(),
+        graph: reactive::Graph::new(), writes: String::new(),
+        template: None, storage: String::new(), members: Vec::new(), has_query: false, has_list: false, has_host: false, has_request: false, has_crud: false, has_row_command: false, theme: theme::Theme::default(),
+        stack: Vec::new(), names: BTreeMap::new(), next_key: 1, pool: BTreeMap::new(),
+    };
+    let mut components = component::Registry::new();
+    let mut first_node = 0;
+    for (i, line) in input.lines().enumerate() {
+        if app.next_key == 1 { first_node = i + 1; }
+        if let Err(message) = components.line(&mut app, line.trim()) {
+            eprintln!("line {}: {}", i + 1, message);
+            return 2;
+        }
+    }
+    if components.unclosed() { eprintln!("missing end for a component"); return 2; }
+    if app.template.is_some() || !app.stack.is_empty() {
+        eprintln!("missing end for a container");
+        return 2;
+    }
+    if app.count == 0 || app.views.iter().any(|view| view.is_empty()) {
+        eprintln!("expected a title, state count and at least one node per state");
+        return 2;
+    }
+    if let Err(message) = app.theme.validate(&app.names) {
+        eprintln!("style: {}", message);
+        return 2;
+    }
+    // From RSH14 onward, storage must precede all derived definitions.
+    let mut version = bundle_version(&app);
+    if version >= 18 {
+        for view in &app.views {
+            let rows: Vec<_> = view.iter().map(|&(key, parent, id)| {
+                let node = &app.nodes[id as usize];
+                let kind = if node.starts_with("O select ") || node.starts_with("O choices ") || node.starts_with("O combo ") || node.starts_with("O pick ") {
+                    b'S'
+                } else if node.starts_with("J ") || node.starts_with("G ") { b'U' } else if node.starts_with("Q ") { b'Y' } else { node.as_bytes()[0] };
+                (key as usize, parent as usize, kind)
+            }).collect();
+            match modal::validate(&rows) {
+                Ok(scopes) => {
+                    if scopes.nested_menu && version < 20 { version = 20; }
+                }
+                Err(message) => {
+                    eprintln!("overlay: {}", message);
+                    return 2;
+                }
+            }
+        }
+    }
+    if let Err(message) = app.graph.lower(&app.storage, version >= 14) {
+        eprintln!("line {}: {}", first_node, message);
+        return 2;
+    }
+    let bundle = emit(&app, version);
+    if version >= 24 {
+        if let Err(message) = table::check_paging(&bundle) {
+            eprintln!("paging: {}", message);
+            return 2;
+        }
+    }
+    if bundle.len() > 4194304 {
+        eprintln!("bundle exceeds 4 MiB");
+        return 2;
+    }
+    if io::stdout().write_all(bundle.as_bytes()).is_err() { return 1; }
+    0
+}

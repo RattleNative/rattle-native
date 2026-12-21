@@ -1,0 +1,69 @@
+//! Resolve user tokens before emitting the portable stylesheet.
+use crate::{
+    Checked, field,
+    reactive::identifier,
+    style::{Sheet, color},
+};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub struct Theme {
+    tokens: BTreeMap<String, String>,
+    pub sheet: Sheet,
+    pub code: String,
+}
+
+impl Theme {
+    pub fn declare(&mut self, line: &str) -> Checked<()> {
+        let (kind, args) = field(line)?;
+        let (name, body) = field(args)?;
+        if kind == "token" {
+            if !identifier(name) || self.tokens.len() >= 128 || self.tokens.contains_key(name) {
+                return Err("invalid or duplicate theme token");
+            }
+            if !color(body)
+                && !(body.bytes().all(|b| b.is_ascii_digit()) && body.parse::<u32>().is_ok_and(|v| v <= 4096))
+            {
+                return Err("expected a #RRGGBB color or integer token");
+            }
+            self.tokens.insert(name.to_string(), body.to_string());
+            return Ok(());
+        }
+        let mut resolved = name.to_string();
+        for pair in body.split_whitespace() {
+            let (property, value) = pair.split_once('=').ok_or("expected property=value")?;
+            let value = if let Some(token) = value.strip_prefix('$') {
+                self.tokens.get(token).ok_or("unknown theme token")?.as_str()
+            } else {
+                value
+            };
+            resolved.push_str(&format!(" {}={}", property, value));
+        }
+        self.sheet.add(&resolved)?;
+        self.code.push_str(&format!("Y {}\n", resolved));
+        Ok(())
+    }
+
+    pub fn validate(&mut self, names: &BTreeMap<String, (u32, u8)>) -> Checked<()> {
+        for (name, &(_, kind)) in names {
+            let role = match kind {
+                b'R' => "row",
+                b'C' => "column",
+                b'B' | b'O' | b'M' | b'K' | b'W' | b'Y' | b'Q' => "button",
+                b'A' | b'F' => "menuitem",
+                b'T' => "text",
+                b'V' => "value",
+                b'D' => "number",
+                b'X' => "checkbox",
+                b'P' => "progress",
+                b'Z' => "chart",
+                b'J' | b'G' => "table",
+                b'I' => "input",
+                b'H' | b'U' => "list",
+                _ => return Err("unknown styled node"),
+            };
+            self.sheet.attach(name, role)?;
+        }
+        self.sheet.finish()
+    }
+}

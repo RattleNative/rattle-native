@@ -1,0 +1,17 @@
+{
+  "name": "rattle-native",
+  "description": "A native desktop UI framework with a Rattle compiler, TSX components, and a Rust runtime.",
+  "repository": "github:RattleNative/rattle-native",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && ./rattle-native test-tsx",
+    "bench:tsx": "node bench/tsx.mjs"
+  },
+  "devDependencies": {
+    "culori": "4.0.2",
+    "tailwindcss": "4.3.5",
+    "tsrs": "7.1.0",
+    "typescript": "7.1.2"
+  }
+}
