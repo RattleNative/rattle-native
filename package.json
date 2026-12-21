@@ -3,6 +3,7 @@
   "description": "A native desktop UI framework with a Rattle compiler, TSX components, and a Rust runtime.",
   "repository": "github:RattleNative/rattle-native",
   "private": true,
+  "license": "Apache-2.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "npm run typecheck && ./rattle-native test-tsx",

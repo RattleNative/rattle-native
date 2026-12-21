@@ -66,3 +66,7 @@ npm test
 [트리 업데이트 증명](../../diff/proofs/Lib.antt)은 패치를 적용하면 목표 트리가 복원된다는 것을 보입니다. Rust 이벤트 처리, 화면 그리기, SQLite 쿼리는 별도의 테스트로 확인합니다.
 
 [TSX, 컴포넌트, 데이터](tsx.md)
+
+## 라이선스
+
+Rattle Native는 [Apache License 2.0](../../LICENSE)에 따라 배포됩니다.

@@ -66,3 +66,7 @@ npm test
 [樹狀更新證明](../../diff/proofs/Lib.antt)涵蓋套用差異後能否還原目標樹。Rust 事件處理、繪圖與 SQLite 查詢另有測試。
 
 [TSX、元件與資料](tsx.md)
+
+## 授權條款
+
+Rattle Native 採用 [Apache 授權條款 2.0 版](../../LICENSE)。

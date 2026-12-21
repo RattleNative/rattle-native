@@ -66,3 +66,7 @@ npm test
 La [demostración de las actualizaciones del árbol](../../diff/proofs/Lib.antt) establece que al aplicar los cambios se reconstruye el árbol de destino. El manejo de eventos en Rust, el dibujo y las consultas de SQLite se prueban por separado.
 
 [TSX, componentes y datos](tsx.md)
+
+## Licencia
+
+Rattle Native se distribuye bajo la [licencia Apache, versión 2.0](../../LICENSE).

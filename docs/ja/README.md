@@ -66,3 +66,7 @@ npm test
 [ツリー更新の証明](../../diff/proofs/Lib.antt)は、差分を適用すると目的のツリーが復元されることを示します。Rust のイベント処理、描画、SQLite クエリは個別のテストで確認します。
 
 [TSX、コンポーネント、データ](tsx.md)
+
+## ライセンス
+
+Rattle Native は [Apache License 2.0](../../LICENSE) の下で提供されています。

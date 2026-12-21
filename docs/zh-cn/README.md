@@ -66,3 +66,7 @@ npm test
 [树更新证明](../../diff/proofs/Lib.antt)验证应用补丁后能否还原目标树。Rust 事件处理、绘制和 SQLite 查询另有测试。
 
 [TSX、组件与数据](tsx.md)
+
+## 许可证
+
+Rattle Native 采用 [Apache 许可证 2.0 版](../../LICENSE)。

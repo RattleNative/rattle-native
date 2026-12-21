@@ -66,3 +66,7 @@ npm test
 The [tree update proof](../../diff/proofs/Lib.antt) covers replaying patches to reconstruct a target tree. Rust event handling, drawing, and SQLite queries are tested separately.
 
 [TSX, components, and data](tsx.md)
+
+## License
+
+Rattle Native is licensed under the [Apache License, Version 2.0](../../LICENSE).

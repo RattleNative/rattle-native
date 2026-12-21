@@ -1585,3 +1585,7 @@ The [480 batch results](bench/samples.csv) were collected on an AMD Ryzen AI Max
 | Reverse | 100,000 | 88.9 µs | 111.7 µs |
 
 Both output vectors had a capacity of 1 MiB in every case. Even one change produces an instruction per position. Rattle took longer in all four cases. The compiler pays this cost at build time. A possible optimization is to encode consecutive unchanged positions as ranges while preserving the replay theorem.
+
+## License
+
+Rattle Native is licensed under the [Apache License, Version 2.0](LICENSE).
