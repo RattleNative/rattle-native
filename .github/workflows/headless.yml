@@ -1,0 +1,39 @@
+name: Headless checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: headless-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: Source checks (no Rattle compiler)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: TypeScript, TSX fixture parity and localized guides
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          node --test tsx/conformance.test.mjs tsx/docs.test.mjs
+      - name: Check the recovery report validator with synthetic CSV files
+        run: python3 -I -m unittest discover -b -s tests/conformance
+      - name: Rust runtime, SQLite and external Cargo consumers
+        run: |
+          pkg-config --modversion sqlite3
+          cargo test --locked --no-default-features --features sqlite
+          bash tests/crate-compat.sh
