@@ -73,4 +73,35 @@ fn main() {
             "replaying one unchanged row altered pixels at {pixels:?}"
         );
     }
+
+    // Keep the visible work constant while increasing the offscreen text.
+    let viewport = Viewport {
+        size: (128, 32),
+        pixels: (128, 32),
+    };
+    let mut canvas = Canvas::new(viewport).unwrap();
+    let strip = Pixels {
+        x: 55,
+        y: 0,
+        w: 18,
+        h: 32,
+    };
+    for len in [64, 1024, 8192] {
+        let text = "0123456789abcdef".repeat(len / 16);
+        let run = canvas
+            .text_context()
+            .layout(&text, Font::new("monospace", 16.))
+            .unwrap();
+        let origin = (64. - run.size().0 * 0.5, 0.);
+        canvas
+            .set_layer(Slot::Content(0), Bounds::new(0., 0., 128., 32.), |layer| {
+                layer.text(origin, &run, 0xffffff);
+            })
+            .unwrap();
+        canvas.replay_full().unwrap();
+        let full = canvas.pixels().unwrap().bytes().to_vec();
+        print!("scrolled chars={len} strip=18 ");
+        measure(&mut canvas, &[strip], 100);
+        assert_eq!(canvas.pixels().unwrap().bytes(), full);
+    }
 }
