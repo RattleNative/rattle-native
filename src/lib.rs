@@ -7,6 +7,12 @@ mod chart;
 pub use chart::{Chart, ChartKind, Progress};
 #[cfg(feature = "desktop")]
 pub mod desktop;
+/// Drawing-only build for hosts that supply their own event loop.
+#[cfg(all(feature = "software-drawing", not(feature = "desktop")))]
+pub mod desktop {
+    mod display;
+    pub mod drawing;
+}
 #[cfg(any(feature = "desktop", test))]
 pub mod dev;
 pub use bridge::{Bridge, RowChange};

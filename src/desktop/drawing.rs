@@ -1,5 +1,5 @@
 //! Retained CPU drawing for hosts that manage their own window and event loop.
-//! Enable the `desktop` feature. No SDL initialization is needed for drawing.
+//! Enable `desktop` for Cairo, or only `software-drawing` for a window-independent Rust backend.
 //!
 //! ```
 //! use rattle_native::desktop::drawing::{Bounds, Canvas, Error, Font, Slot, Viewport};
@@ -28,13 +28,23 @@
 //! # }
 //! ```
 
+use super::display::{self, Command, DisplayList};
 pub use super::display::{Bounds, Ink, Pixels, Viewport};
-use super::{
-    cairo_backend::CairoBackend,
-    display::{self, Command, DisplayList},
-    layout,
-};
+#[cfg(feature = "desktop")]
+use super::{cairo_backend::CairoBackend as Renderer, layout};
+#[cfg(feature = "desktop")]
 use pangocairo::{cairo, pango};
+
+#[cfg(not(feature = "desktop"))]
+mod software;
+#[cfg(not(feature = "desktop"))]
+use software::Renderer;
+#[cfg(not(feature = "desktop"))]
+pub use software::{TextContext, TextRun};
+#[cfg(feature = "desktop")]
+type Stored = layout::TextRun;
+#[cfg(not(feature = "desktop"))]
+type Stored = TextRun;
 use std::fmt;
 
 #[derive(Debug)]
@@ -60,7 +70,10 @@ pub enum PixelFormat {
 
 /// Exclusive borrow of the retained pixels. Drop before replaying or resizing.
 pub struct PixelBuffer<'a> {
+    #[cfg(feature = "desktop")]
     data: cairo::ImageSurfaceData<'a>,
+    #[cfg(not(feature = "desktop"))]
+    data: &'a mut [u8],
     /// Distance in bytes between row starts, including any padding.
     pub stride: usize,
     pub format: PixelFormat,
@@ -68,13 +81,13 @@ pub struct PixelBuffer<'a> {
 
 impl PixelBuffer<'_> {
     pub fn bytes(&self) -> &[u8] {
-        &self.data
+        &self.data[..]
     }
 
     /// For presenters such as SDL that require a mutable slice. Writes change
     /// retained pixels until the next replay covering them.
     pub fn bytes_mut(&mut self) -> &mut [u8] {
-        &mut self.data
+        &mut self.data[..]
     }
 }
 
@@ -99,11 +112,14 @@ impl<'a> Font<'a> {
 }
 
 /// A cloneable handle to the canvas's current text metrics.
+#[cfg(feature = "desktop")]
 #[derive(Clone)]
 pub struct TextContext(pango::Context);
 
+#[cfg(feature = "desktop")]
 const SCALE: f64 = pango::SCALE as f64;
 
+#[cfg(feature = "desktop")]
 impl TextContext {
     /// Shape one unwrapped paragraph with automatic direction disabled. Place
     /// separate runs at cell origins to control advances, including wide cells.
@@ -134,9 +150,11 @@ impl TextContext {
 
 /// Immutable, cheaply cloned and reusable across frames on the same target.
 /// Old runs remain measurable after resize but cannot be recorded on the new target.
+#[cfg(feature = "desktop")]
 #[derive(Clone, Debug)]
 pub struct TextRun(pango::Layout);
 
+#[cfg(feature = "desktop")]
 impl TextRun {
     /// Logical width and height before clipping.
     pub fn size(&self) -> (f64, f64) {
@@ -170,7 +188,7 @@ pub enum Slot {
 
 /// A command recorder. Coordinates, radii and line widths are in logical units.
 pub struct Layer<'a> {
-    inner: &'a mut display::Layer<layout::TextRun>,
+    inner: &'a mut display::Layer<Stored>,
     context: &'a TextContext,
     stale: &'a mut bool,
 }
@@ -195,12 +213,16 @@ impl Layer<'_> {
     /// Draw a cached run with its top left at an absolute logical position.
     /// A run from another target causes the entire layer replacement to fail.
     pub fn text(&mut self, origin: (f64, f64), run: &TextRun, ink: impl Into<Ink>) {
-        if run.0.context() != self.context.0 {
+        #[cfg(feature = "desktop")]
+        let captured =
+            (run.0.context() == self.context.0).then(|| layout::TextRun::capture(&run.0));
+        #[cfg(not(feature = "desktop"))]
+        let captured = run.capture(self.context);
+        if let Some(run) = captured {
+            self.inner.text(origin, run, ink);
+        } else {
             *self.stale = true;
-            return;
         }
-        self.inner
-            .text(origin, layout::TextRun::capture(&run.0), ink);
     }
 
     /// Intersect the current clip for the duration of this closure.
@@ -217,8 +239,8 @@ impl Layer<'_> {
 
 /// A retained target. Record changes first, then replay the affected rectangles.
 pub struct Canvas {
-    list: DisplayList<layout::TextRun>,
-    backend: CairoBackend,
+    list: DisplayList<Stored>,
+    backend: Renderer,
     context: TextContext,
 }
 
@@ -234,8 +256,17 @@ impl Canvas {
         list.background.commands.push(Command::Clear(0));
         Ok(Self {
             list,
-            context: TextContext(layout::text_context(viewport).map_err(backend_error)?),
-            backend: CairoBackend::new(viewport.pixels).map_err(backend_error)?,
+            #[cfg(feature = "desktop")]
+            context: {
+                // A weak default direction can still flip an RTL-leading
+                // paragraph even with layout auto-direction disabled.
+                let context = layout::text_context(viewport).map_err(backend_error)?;
+                context.set_base_dir(pango::Direction::Ltr);
+                TextContext(context)
+            },
+            #[cfg(not(feature = "desktop"))]
+            context: TextContext::new(),
+            backend: Renderer::new(viewport.pixels).map_err(backend_error)?,
         })
     }
 
@@ -356,14 +387,20 @@ impl Canvas {
     /// ```
     pub fn pixels(&mut self) -> Result<PixelBuffer<'_>, Error> {
         Ok(PixelBuffer {
+            #[cfg(not(feature = "desktop"))]
+            stride: self.viewport().pixels.0 as usize * 4,
+            #[cfg(feature = "desktop")]
             stride: self.backend.surface.stride() as usize,
             format: PixelFormat::Argb32Premultiplied,
+            #[cfg(feature = "desktop")]
             data: self.backend.surface.data().map_err(backend_error)?,
+            #[cfg(not(feature = "desktop"))]
+            data: self.backend.pixels(),
         })
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::*;
 

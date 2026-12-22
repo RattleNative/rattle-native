@@ -110,6 +110,18 @@ Chinese paste and grapheme deletion have been tested on Linux Wayland. IME candi
 
 ### Offscreen drawing from Rust
 
+The optional `software-drawing` feature provides the same retained canvas API for hosts that supply their own window. Disable default features to select it. When both features are enabled, `desktop` still selects Cairo.
+
+```toml
+rattle_native = { path = "../rattle-native", default-features = false, features = ["software-drawing"] }
+```
+
+This experimental renderer uses cosmic-text and Swash for system fonts and tiny-skia for shapes. It does not link SDL, Pango, or Cairo. It keeps an RGBA scratch surface, a clip mask and a separate native-endian ARGB buffer. Each replay clears the bounding rectangle of the damage on the scratch surface, draws visible layers and publishes only the damaged spans. Fractional clips round out to device pixels. Typography, fallback, bidirectional text and anti-aliasing can differ from Pango. Use system fonts that cover the required scripts.
+
+Run `cargo test --locked --no-default-features --features software-drawing` to check the drawing API. See the [software drawing notes](docs/software-drawing.md) for benchmarks and integration checks.
+
+#### Cairo backend
+
 Use [`rattle_native::desktop::drawing`](src/desktop/drawing.rs) to keep your own window and event loop. Enable only `desktop` in the consumer's Cargo.toml.
 
 ```toml
@@ -119,11 +131,13 @@ rattle_native = { path = "../rattle-native", default-features = false, features 
 
 The existing desktop feature needs the SDL3 and Pango/Cairo development libraries. CPU drawing runs without opening a window, initializing SDL, compiling TSX, or loading SQLite or a GPU backend.
 
+#### Drawing with either backend
+
 - Create a `Canvas` with a logical size and a device pixel size. Record a background, numbered content layers and an overlay. Each layer clips to its logical bounds. Content indices start at zero. Append in order, then replace any index independently.
-- Shape unwrapped text with `canvas.text_context().layout(text, font)`. Cache the immutable runs across frames. Place each run at an explicit cell origin. Cursor indices are UTF-8 byte offsets and measurements use logical units. After `resize` returns `Ok(true)`, refresh the context and runs, record all layers again and call `replay_full()`.
+- Shape unwrapped text with `canvas.text_context().layout(text, font)`. Cache the immutable runs across frames. Place each run at an explicit cell origin. Paragraphs use a left-to-right base direction with embedded bidirectional spans. Cursor indices are UTF-8 byte offsets and measurements use logical units. After `resize` returns `Ok(true)`, refresh the context and runs, record all layers again and call `replay_full()`.
 - For incremental changes, collect the device rectangles returned by `set_layer` and call `replay` once. Read `canvas.pixels()?` using its byte stride. The native-endian premultiplied ARGB32 format uses BGRA byte order on little-endian systems. Drop the buffer before drawing again.
 
-Run `tests/drawing-consumer.sh` to build the [two-row example](examples/drawing.rs) in a temporary Cargo project outside the repository. It compares incremental updates against fresh full renders at 1×, 1.25× and 2×. Run `cargo test --locked --no-default-features --features desktop` for the desktop suite.
+Run `tests/drawing-consumer.sh` to build the [two-row example](examples/drawing.rs) separately for Cairo and software rendering in a temporary Cargo project. Pass `desktop` or `software-drawing` to select just one backend. It compares incremental updates against fresh full renders at 1×, 1.25× and 2×. Run `cargo test --locked --no-default-features --features desktop` for the desktop suite.
 
 ### Display lists and backends
 
