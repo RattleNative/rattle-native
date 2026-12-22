@@ -73,6 +73,8 @@ Cargo 패키지와 Bazel 모듈 이름은 `rattle_native`입니다. 기존 `use 
 npm test
 ```
 
+창을 열지 않고 텍스트 클리핑을 확인하려면 `cargo test --locked --no-default-features --features software-drawing`을 실행합니다. [그리기 벤치마크](../software-drawing.md)는 처음 그린 뒤 스크롤 위치를 고정하고 너비 18픽셀인 영역을 반복해서 그리는 시간을 측정합니다.
+
 [트리 업데이트 증명](../../diff/proofs/Lib.antt)은 패치를 적용하면 목표 트리가 복원된다는 것을 보입니다. Rust 이벤트 처리, 화면 그리기, SQLite 쿼리는 별도의 테스트로 확인합니다.
 
 [TSX, 컴포넌트, 데이터](tsx.md)

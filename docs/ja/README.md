@@ -73,6 +73,8 @@ Cargo パッケージ名と Bazel モジュール名は `rattle_native` です�
 npm test
 ```
 
+ウィンドウを開かずにテキストのクリッピングを確認するには、`cargo test --locked --no-default-features --features software-drawing` を実行します。[描画ベンチマーク](../software-drawing.md) では、初回描画後にスクロール位置を固定し、幅 18 ピクセルの領域を繰り返し再描画する時間を計測します。
+
 [ツリー更新の証明](../../diff/proofs/Lib.antt)は、差分を適用すると目的のツリーが復元されることを示します。Rust のイベント処理、描画、SQLite クエリは個別のテストで確認します。
 
 [TSX、コンポーネント、データ](tsx.md)

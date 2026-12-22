@@ -73,6 +73,8 @@ Cargo 套件與 Bazel 模組名稱為 `rattle_native`。若要沿用 `use rsh::�
 npm test
 ```
 
+執行 `cargo test --locked --no-default-features --features software-drawing` 即可在不開啟視窗的情況下檢查文字裁切。[繪圖基準測試](../software-drawing.md)會在首次繪製後固定捲動位置，量測重複重繪 18 像素寬區域的耗時。
+
 [樹狀更新證明](../../diff/proofs/Lib.antt)涵蓋套用差異後能否還原目標樹。Rust 事件處理、繪圖與 SQLite 查詢另有測試。
 
 [TSX、元件與資料](tsx.md)

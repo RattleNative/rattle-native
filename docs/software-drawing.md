@@ -18,6 +18,10 @@ The [external consumer](../tests/drawing-consumer.sh) runs the same two-row host
 
 The benchmark uses 96 × 26 cached cells of 9 × 21 logical units and reserves 38 units above the grid. It replays either all 26 rows or one unchanged row and checks that their final pixel checksums match. With `desktop` enabled the software benchmark skips timing to avoid reporting Cairo results. It times nine batches after warmup and reports the median per replay. It excludes shaping, command recording, the window system and uploads. Compare checksums only with the same fonts, toolchain and dependencies.
 
+The final three cases redraw an 18-pixel strip of a horizontally scrolled line with 64, 1,024 or 8,192 characters. Each compares the retained pixels with a full redraw. The scroll position stays fixed during timing.
+
+For runs of at least 64 glyphs, the first replay records the horizontal extent of each rasterized glyph. Prefix maxima of the right edges and suffix minima of the left edges let subsequent replays find a conservative range with two binary searches. This preserves drawing order even when marks and negative bearings overlap earlier glyphs. The index stores two 32-bit edges per glyph. Changing the baseline or either device scale rebuilds it, so the strip timings exclude that work.
+
 ## Profiling fractional fills and glyph masks
 
 Use the benchmark to compare full and partial replays at each device scale. Repeated runs help distinguish a change to the renderer from differences in system load. For interactive hosts, measure presentation and input latency separately.

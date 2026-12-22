@@ -73,6 +73,8 @@ The first command checks the compiler and runtime. The second checks TypeScript,
 npm test
 ```
 
+To check clipped text without opening a window, run `cargo test --locked --no-default-features --features software-drawing`. The [drawing benchmark](../software-drawing.md) measures repeated redraws of an 18-pixel strip after the first render at a fixed scroll position.
+
 The [tree update proof](../../diff/proofs/Lib.antt) covers replaying patches to reconstruct a target tree. Rust event handling, drawing, and SQLite queries are tested separately.
 
 [TSX, components, and data](tsx.md)
