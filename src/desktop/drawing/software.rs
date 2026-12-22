@@ -2,8 +2,8 @@
 //! Shape in logical coordinates. Rasterize at the target scale during replay.
 use super::{Bounds, Command, Error, Font, Ink, Pixels, Viewport, display::Backend};
 use cosmic_text::{
-    Attrs, Buffer, Color, Cursor, Family, FontSystem, Metrics, Shaping, Style, SwashCache,
-    SwashContent, SwashImage, Weight, Wrap,
+    Attrs, Buffer, Color, Cursor, Family, FontSystem, LayoutGlyph, Metrics, PhysicalGlyph, Shaping,
+    Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
 };
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
@@ -14,6 +14,30 @@ struct Fonts {
     system: FontSystem,
     names: HashSet<String>,
 }
+
+fn resolve_family<'a>(list: &'a str, names: &HashSet<String>) -> Family<'a> {
+    const GENERICS: [(&str, Family<'static>); 6] = [
+        ("sans", Family::SansSerif),
+        ("sans-serif", Family::SansSerif),
+        ("serif", Family::Serif),
+        ("monospace", Family::Monospace),
+        ("cursive", Family::Cursive),
+        ("fantasy", Family::Fantasy),
+    ];
+    for name in list.split(',').map(str::trim) {
+        if let Some((_, family)) = GENERICS
+            .iter()
+            .find(|(key, _)| name.eq_ignore_ascii_case(key))
+        {
+            return *family;
+        }
+        if names.contains(name) {
+            return Family::Name(name);
+        }
+    }
+    Family::Monospace
+}
+
 thread_local! {
     static FONTS: RefCell<Fonts> = {
         let system = FontSystem::new();
@@ -51,15 +75,8 @@ impl TextContext {
         }
         let metrics = Metrics::new(size, size * 1.35);
         FONTS.with_borrow_mut(|fonts| {
-            let family = font
-                .family
-                .split(',')
-                .map(str::trim)
-                .find(|name| fonts.names.contains(*name))
-                .map(Family::Name)
-                .unwrap_or(Family::Monospace);
             let attrs = Attrs::new()
-                .family(family)
+                .family(resolve_family(font.family, &fonts.names))
                 .weight(if font.bold {
                     Weight::BOLD
                 } else {
@@ -78,7 +95,7 @@ impl TextContext {
             let mut line: String = text
                 .chars()
                 .map(|c| match c {
-                    '\t' | '\n' | '\r' | '\u{1c}'..='\u{1e}' => ' ',
+                    '\n' | '\r' | '\u{1c}'..='\u{1e}' => ' ',
                     '\u{85}' => '\u{a0}',
                     '\u{2028}' | '\u{2029}' => '\u{2002}',
                     _ => c,
@@ -170,16 +187,19 @@ fn outline(b: Bounds, radius: f64) -> Option<Path> {
     if r == 0. {
         return Some(PathBuilder::from_rect(rect));
     }
+    // Quarter-circle cubic control points, measured from the tangents.
+    let k = r * (4. / 3.) * (std::f32::consts::SQRT_2 - 1.);
+    let d = r - k;
     let mut p = PathBuilder::new();
     p.move_to(x + r, y);
     p.line_to(x + w - r, y);
-    p.quad_to(x + w, y, x + w, y + r);
+    p.cubic_to(x + w - d, y, x + w, y + d, x + w, y + r);
     p.line_to(x + w, y + h - r);
-    p.quad_to(x + w, y + h, x + w - r, y + h);
+    p.cubic_to(x + w, y + h - d, x + w - d, y + h, x + w - r, y + h);
     p.line_to(x + r, y + h);
-    p.quad_to(x, y + h, x, y + h - r);
+    p.cubic_to(x + d, y + h, x, y + h - d, x, y + h - r);
     p.line_to(x, y + r);
-    p.quad_to(x, y, x + r, y);
+    p.cubic_to(x, y + d, x + d, y, x + r, y);
     p.close();
     p.finish()
 }
@@ -305,6 +325,12 @@ fn draw_mask(
     }
 }
 
+fn position_glyph(glyph: &LayoutGlyph, origin: (f32, f32), sx: f32, sy: f32) -> PhysicalGlyph {
+    // physical() applies sy to both coordinates and shaping offsets.
+    let x = glyph.x + glyph.font_size * glyph.x_offset;
+    glyph.physical((origin.0 * sx + x * (sx - sy), origin.1 * sy), sy)
+}
+
 impl Renderer {
     pub(super) fn new((w, h): (u32, u32)) -> Result<Self, Error> {
         let invalid = || Error("canvas too large".into());
@@ -339,12 +365,9 @@ impl Renderer {
         }
         FONTS.with_borrow_mut(|fonts| {
             for line in run.buffer.layout_runs() {
+                let baseline = (origin.0 as f32, origin.1 as f32 + line.line_y);
                 for glyph in line.glyphs {
-                    let offset = (
-                        origin.0 as f32 * sx + glyph.x * (sx - sy),
-                        (origin.1 as f32 + line.line_y) * sy,
-                    );
-                    let g = glyph.physical(offset, sy);
+                    let g = position_glyph(glyph, baseline, sx, sy);
                     // The common case needs neither resampling nor per-pixel
                     // clipping. Clip each monochrome glyph in source space.
                     if sx == sy {
@@ -440,6 +463,12 @@ impl Backend<TextRun> for Renderer {
                     continue;
                 }
                 _ if clip.w == 0 || clip.h == 0 => continue,
+                // tiny-skia interprets zero as a device-pixel hairline.
+                Command::Stroke { width, .. } | Command::Polyline { width, .. }
+                    if width as f32 <= 0. =>
+                {
+                    continue;
+                }
                 Command::Text {
                     ref run,
                     origin,
@@ -547,6 +576,77 @@ impl Backend<TextRun> for Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generic_and_installed_fonts_use_list_order() {
+        let names = HashSet::from(["Example".to_owned()]);
+        assert_eq!(
+            resolve_family("missing, Sans, Example", &names),
+            Family::SansSerif
+        );
+        assert_eq!(resolve_family("SERIF", &names), Family::Serif);
+        assert_eq!(
+            resolve_family("Example, serif", &names),
+            Family::Name("Example")
+        );
+    }
+
+    #[test]
+    fn tab_stops_and_nonuniform_glyph_offsets() {
+        let context = TextContext::new();
+        let font = Font::new("monospace", 16.);
+        let run = context.layout("a\tb", font).unwrap();
+        let longer = context.layout("aa\tb", font).unwrap();
+        assert!((run.cursor(2).unwrap().x - longer.cursor(3).unwrap().x).abs() < 0.01);
+
+        let mut glyph = run.buffer.layout_runs().next().unwrap().glyphs[0].clone();
+        glyph.x = 3.;
+        glyph.x_offset = 5. / glyph.font_size;
+        assert_eq!(position_glyph(&glyph, (1., 0.), 2., 1.).x, 18);
+    }
+
+    #[test]
+    fn rounded_corners_follow_circle_and_zero_width_is_invisible() {
+        let vp = Viewport {
+            size: (200, 200),
+            pixels: (200, 200),
+        };
+        let mut renderer = Renderer::new(vp.pixels).unwrap();
+        let bounds = Bounds::new(0., 0., 200., 200.);
+        let commands = [
+            Command::Clear(0),
+            Command::Fill {
+                bounds,
+                radius: 100.,
+                ink: 0xffffff.into(),
+            },
+        ];
+        renderer.draw(vp, &[vp.full()], commands.iter()).unwrap();
+        for y in [26, 173] {
+            for x in [26, 173] {
+                assert_eq!(renderer.image.pixel(x, y).unwrap().red(), 0);
+            }
+        }
+        assert_eq!(renderer.image.pixel(31, 31).unwrap().red(), 255);
+        let before = renderer.image.clone();
+        for width in [0., f64::MIN_POSITIVE] {
+            let strokes = [
+                Command::Stroke {
+                    bounds: Bounds::new(80., 80., 40., 40.),
+                    radius: 0.,
+                    width,
+                    ink: 0.into(),
+                },
+                Command::Polyline {
+                    points: Box::new([(50., 100.), (150., 100.)]),
+                    width,
+                    ink: 0.into(),
+                },
+            ];
+            renderer.draw(vp, &[vp.full()], strokes.iter()).unwrap();
+            assert!(renderer.image.data() == before.data());
+        }
+    }
 
     #[test]
     fn glyph_mask_clips_bearings_and_blends_each_sample_once() {
