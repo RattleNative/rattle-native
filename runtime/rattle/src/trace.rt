@@ -1,0 +1,56 @@
+use crate::{Checked, state};
+
+// Optional adapter arguments replay ordinary actions before the first frame.
+// No fixture bytes or new records are added to the bundle.
+pub fn prepare(ui: &mut state::Runtime, arg: &str) -> Checked<bool> {
+    if let Some(raw) = arg.strip_prefix("--list-limit=") {
+        let limit = raw.parse::<usize>().map_err(|_| "invalid: list limit")?;
+        if limit == 0 || limit > 10000 || ui.form.list_limit.is_some() || ui.form.last_task != 0 {
+            return Err("invalid: list limit");
+        }
+        ui.form.list_limit = Some(limit);
+    } else if let Some(action) = arg.strip_prefix("--prime=") {
+        apply(ui, action)?;
+    } else { return Ok(false); }
+    Ok(true)
+}
+
+pub fn apply(ui: &mut state::Runtime, arg: &str) -> Checked<()> {
+    if let Some((name, value)) = arg.split_once('=') {
+        return ui.form.set(name, value);
+    }
+    if let Some((raw, tail)) = arg.split_once(':') {
+        let (id, action) = tail.split_once(':').ok_or("invalid: row command")?;
+        return ui.task_action(raw.parse::<usize>().map_err(|_| "invalid: slot")?,
+            id.parse::<usize>().map_err(|_| "invalid: task ID")?, action);
+    }
+    ui.click(arg.parse::<usize>().map_err(|_| "invalid: slot")?)
+}
+
+pub fn frame(ui: &state::Runtime) {
+    println!("S\t{}", ui.state);
+    for (slot, row) in ui.mounted.iter().enumerate() {
+        let node = &ui.pool[row.id];
+        if let Some(name) = ui.names.get(&row.key) {
+            println!("K\t{}\t{}", row.key, name);
+        }
+        for (property, value) in &ui.style(row.key, node.kind).values {
+            println!("Y\t{}\t{}\t{}", slot, property, value);
+        }
+        if let Some(key) = ui.form.fields.get(&row.id) {
+            println!("F\t{}\t{}\t{}", slot, key, node.text);
+        }
+        if let Some(template) = ui.form.templates.get(&row.id) {
+            let tasks = &ui.form.lists[&template.source];
+            for index in 0..template.len(tasks) {
+                let task = &tasks.rows[template.source_index(index)];
+                println!("D\t{}\t{}\t{}\t{}", slot, task.id, if task.done { 1 } else { 0 }, task.text);
+                for cell in &template.cells {
+                    let kind = if cell.kind == b'L' { b'T' } else { cell.kind };
+                    println!("W\t{}\t{}\t{}", kind as char, cell.action, cell.render(task));
+                }
+            }
+        }
+        println!("N\t{}\t{}\t{}\t{}\t{}", slot, row.key, row.parent, node.kind as char, ui.form.value(row.id, node));
+    }
+}

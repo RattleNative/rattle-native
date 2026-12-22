@@ -1,0 +1,215 @@
+// Accept only the version-specific records documented in format/README.md.
+use std::collections::BTreeMap;
+use crate::{Checked, form::{Action, Form}, list::Template, style, theme};
+use crate::state::{Edge, Node, Op, Row, Runtime};
+
+pub const MAX_BYTES: usize = 4194304;
+const MAX_ROWS: usize = 64;
+
+fn number(word: &str) -> Checked<usize> {
+    let n = word.parse::<u32>().map_err(|_| "invalid: unsigned integer")?;
+    Ok(n as usize)
+}
+
+fn pair(input: &str) -> Checked<(&str, &str)> {
+    input.split_once(' ').ok_or("invalid: missing field")
+}
+
+fn text(input: &str) -> Checked<String> {
+    if input.len() > 512 || input.trim().is_empty() {
+        return Err("invalid: empty or oversized text");
+    }
+    Ok(input.to_string())
+}
+
+fn node(input: &str, form: &mut Form, id: usize, version: &str) -> Checked<Node> {
+    if input == "R" || input == "C" {
+        return Ok(Node { kind: input.as_bytes()[0], text: String::new() });
+    }
+    let (kind, payload) = pair(input)?;
+    let value = text(payload)?;
+    match kind {
+        "I" if version != "RSH2" => form.bind(id, kind, payload),
+        "X" if version == "RSH16" => form.bind(id, kind, payload),
+        "L" if version != "RSH2" => form.bind(id, kind, payload),
+        "T" => Ok(Node { kind: b'T', text: value }),
+        "B" => Ok(Node { kind: b'B', text: value }),
+        "V" => Ok(Node { kind: b'V', text: number(payload)?.to_string() }),
+        _ => Err("unsupported: node"),
+    }
+}
+
+fn row(word: &str, size: usize) -> Checked<Row> {
+    let (key, rest) = word.split_once(':').ok_or("invalid: missing parent")?;
+    let (parent, id) = rest.split_once(':').ok_or("invalid: missing node")?;
+    let key = number(key)?;
+    let id = number(id)?;
+    if key == 0 || id >= size { return Err("invalid: key or node index"); }
+    Ok(Row { key, parent: number(parent)?, id })
+}
+
+fn edge(input: &str, views: &[Vec<Row>], pool: &[Node]) -> Checked<(usize, usize, Edge)> {
+    let (source, rest) = pair(input)?;
+    let (slot, rest) = pair(rest)?;
+    let (target, ops) = pair(rest)?;
+    let from = number(source)?;
+    let slot = number(slot)?;
+    let to = number(target)?;
+    let old = views.get(from).ok_or("invalid: source state")?;
+    let new = views.get(to).ok_or("invalid: target state")?;
+    let button = old.get(slot).ok_or("invalid: button slot")?;
+    if pool[button.id].kind != b'B' { return Err("invalid: edge on non-button"); }
+    let mut patch = Vec::new();
+    for word in ops.split(' ') {
+        if patch.len() == MAX_ROWS { return Err("invalid: oversized patch"); }
+        if word == "." {
+            patch.push(Op::Keep);
+        } else if let Some(payload) = word.strip_prefix('P') {
+            patch.push(Op::Put(row(payload, pool.len())?));
+        } else if let Some(path) = word.strip_prefix('M') {
+            let (key, parent) = path.split_once(':').ok_or("invalid: move path")?;
+            patch.push(Op::Move(number(key)?, number(parent)?));
+        } else {
+            return Err("invalid: patch operation");
+        }
+    }
+    let edge = Edge { target: to, patch };
+    edge.validate(old, new)?;
+    Ok((from, slot, edge))
+}
+
+pub fn load(input: &str) -> Checked<Runtime> {
+    if input.len() > MAX_BYTES { return Err("invalid: oversized bundle"); }
+    let mut lines = input.lines().peekable();
+    let (version, header) = pair(lines.next().ok_or("invalid: missing header")?)?;
+    if !matches!(version, "RSH2" | "RSH4" | "RSH5" | "RSH6" | "RSH16") { return Err("unsupported: version"); }
+    let (count, title) = pair(header)?;
+    let count = number(count)?;
+    if count == 0 || count > 128 { return Err("invalid: state count"); }
+    let title = text(title)?;
+    let mut form = Form::default();
+    let mut saw_style = false;
+    let mut styles = style::Sheet::default();
+    let mut pool = Vec::new();
+    let mut views = Vec::new();
+    let mut names = BTreeMap::new();
+    let mut used = BTreeMap::new();
+    let mut kinds = BTreeMap::new();
+    let mut buttons = 0usize;
+    let mut edges = BTreeMap::new();
+    while let Some(line) = lines.next() {
+        let (tag, payload) = pair(line)?;
+        match tag {
+            "Q" | "G" | "J" if version != "RSH2" => {
+                if tag == "J" && version != "RSH5" { return Err("unsupported: list version"); }
+                if saw_style || !names.is_empty() || !pool.is_empty() { return Err("invalid: late signal"); }
+                form.define(tag, payload)?;
+            }
+            "Y" if version == "RSH6" || version == "RSH16" => {
+                saw_style = true;
+                if !pool.is_empty() || !names.is_empty() { return Err("invalid: misplaced style"); }
+                theme::add(&mut styles, payload)?;
+            }
+            "K" => {
+                let (raw, name) = pair(payload)?;
+                if !pool.is_empty() || names.len() >= count * MAX_ROWS || name.len() > 512
+                    || !name.split('.').all(|part| !part.is_empty() && part.bytes().all(|b|
+                        b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+                    || names.insert(number(raw)?, name.to_string()).is_some()
+                    || used.insert(name.to_string(), ()).is_some() {
+                    return Err("invalid: key name");
+                }
+            }
+            "N" => {
+                if !views.is_empty() || pool.len() >= count * MAX_ROWS {
+                    return Err("invalid: misplaced or oversized pool");
+                }
+                if let Some(header) = payload.strip_prefix("U ") {
+                    if version != "RSH5" { return Err("unsupported: list version"); }
+                    let mut cells = Vec::new();
+                    while let Some(line) = lines.peek() {
+                        if !line.starts_with("W ") { break; }
+                        if cells.len() >= 32 { return Err("invalid: oversized list template"); }
+                        cells.push(&lines.next().ok_or("invalid: list cell")?[2..]);
+                    }
+                    let template = Template::parse(header, &cells, &form)?;
+                    form.templates.insert(pool.len(), template);
+                    pool.push(Node { kind: b'U', text: header.to_string() });
+                } else {
+                    let item = node(payload, &mut form, pool.len(), version)?;
+                    pool.push(item);
+                }
+            }
+            "S" => {
+                if views.len() >= count { return Err("invalid: extra snapshot"); }
+                let mut view = Vec::new();
+                let mut path = vec![0usize];
+                for word in payload.split(' ') {
+                    if view.len() == MAX_ROWS { return Err("invalid: oversized view"); }
+                    let entry = row(word, pool.len())?;
+                    if view.iter().any(|r: &Row| r.key == entry.key) {
+                        return Err("invalid: duplicate key");
+                    }
+                    let item = &pool[entry.id];
+                    // Parents must still be open in the preorder traversal.
+                    while path.last() != Some(&entry.parent) {
+                        if path.pop().is_none() { return Err("invalid: parent"); }
+                    }
+                    if item.kind == b'R' || item.kind == b'C' {
+                        if path.len() > 16 { return Err("invalid: depth"); }
+                        path.push(entry.key);
+                    }
+                    if let Some(kind) = kinds.insert(entry.key, item.kind) {
+                        if kind != item.kind { return Err("invalid: key changed kind"); }
+                    }
+                    if item.kind == b'V' && item.text != views.len().to_string() {
+                        return Err("invalid: state value");
+                    }
+                    if item.kind == b'B' { buttons += 1; }
+                    view.push(entry);
+                }
+                views.push(view);
+            }
+            "A" if version != "RSH2" => {
+                if views.len() != count { return Err("invalid: missing snapshot"); }
+                let (source, rest) = pair(payload)?;
+                let (slot, action) = pair(rest)?;
+                let operation = if let Some(name) = action.strip_prefix("clear ") {
+                    if !form.strings.contains_key(name) { return Err("invalid: clear action"); }
+                    Action::Clear(name.to_string())
+                } else if let Some(body) = action.strip_prefix("push ") {
+                    let (list, draft) = pair(body)?;
+                    if !form.lists.contains_key(list) || !form.strings.contains_key(draft) {
+                        return Err("invalid: push action");
+                    }
+                    Action::Push(list.to_string(), draft.to_string())
+                } else { return Err("unsupported: action"); };
+                let key = (number(source)?, number(slot)?);
+                let button = views.get(key.0).and_then(|v| v.get(key.1)).ok_or("invalid: action slot")?;
+                if pool[button.id].kind != b'B'
+                    || edges.contains_key(&key) || form.actions.insert(key, operation).is_some() {
+                    return Err("invalid: button action");
+                }
+            }
+            "E" => {
+                if views.len() != count { return Err("invalid: missing snapshot"); }
+                let (from, slot, action) = edge(payload, &views, &pool)?;
+                if form.actions.contains_key(&(from, slot)) || edges.insert((from, slot), action).is_some() {
+                    return Err("invalid: duplicate edge");
+                }
+            }
+            _ => return Err("unsupported: record"),
+        }
+    }
+    if views.len() != count { return Err("invalid: missing snapshot"); }
+    if edges.len() + form.actions.len() != buttons { return Err("invalid: missing edge"); }
+    for (key, name) in &names {
+        let kind = *kinds.get(key).ok_or("invalid: unknown named key")?;
+        let role = theme::role(kind);
+        styles.attach(name, role).map_err(|_| "invalid: named style")?;
+        theme::check(role, styles.get(role, Some(name)))?;
+    }
+    styles.finish().map_err(|_| "invalid: unbound style")?;
+    let mounted = views.swap_remove(0);
+    Ok(Runtime { title, form, styles, count, names, pool, edges, state: 0, focus: None, mounted })
+}

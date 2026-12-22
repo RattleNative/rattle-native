@@ -1,0 +1,236 @@
+// A task ID is allocated once across all sources. A filter only changes the
+// projection. Row actions resolve IDs and neighbors in that projection.
+use crate::{Checked, form::Form, state::Runtime};
+
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub struct Tasks {
+    pub rows: Vec<Task>,
+    pub done: usize,
+    positions: BTreeMap<usize, usize>,
+}
+
+impl Tasks {
+    pub fn get(&self, id: usize) -> Option<&Task> {
+        self.rows.get(*self.positions.get(&id)?)
+    }
+}
+
+pub struct Task {
+    pub id: usize,
+    pub text: String,
+    pub done: bool,
+    folded: String,
+}
+
+pub struct Cell {
+    pub kind: u8,
+    pub action: String,
+    pub label: String,
+}
+
+pub struct Template {
+    pub source: String,
+    pub filter: String,
+    pub cells: Vec<Cell>,
+    pub column: usize,
+    // Empty queries address the source directly. Otherwise the projection
+    // contains sorted source positions shared by layout, focus and dispatch.
+    query: String,
+    matches: Vec<usize>,
+}
+
+fn expand(pattern: &str, text: &str, id: usize, done: bool) -> Checked<String> {
+    let mut rest = pattern;
+    let mut out = String::new();
+    let mut bound = false;
+    while let Some((prefix, tail)) = rest.split_once('{') {
+        if prefix.contains('}') { return Err("invalid: list binding"); }
+        let (name, suffix) = tail.split_once('}').ok_or("invalid: list binding")?;
+        out.push_str(prefix);
+        match name {
+            "item.text" => out.push_str(text),
+            "item.id" => out.push_str(&id.to_string()),
+            "item.done" => out.push_str(if done { "true" } else { "false" }),
+            _ => return Err("invalid: unknown item field"),
+        }
+        rest = suffix;
+        bound = true;
+    }
+    if !bound || rest.contains('}') { return Err("invalid: list binding"); }
+    out.push_str(rest);
+    Ok(out)
+}
+
+impl Cell {
+    pub fn render(&self, task: &Task) -> String {
+        if matches!(self.kind, b'L' | b'X') {
+            return expand(&self.label, &task.text, task.id, task.done).expect("validated list binding");
+        }
+        self.label.clone()
+    }
+
+    fn parse(line: &str) -> Checked<Self> {
+        let (kind, body) = line.split_once(' ').ok_or("invalid: missing cell")?;
+        if body.len() > 512 || body.trim().is_empty() { return Err("invalid: cell label"); }
+        let (action, label) = match kind {
+            "B" => {
+                let (op, label) = body.split_once(' ').ok_or("invalid: row button")?;
+                if !matches!(op, "up" | "down" | "remove" | "toggle") || label.trim().is_empty() {
+                    return Err("invalid: row action");
+                }
+                (op, label)
+            }
+            "L" | "X" => {
+                expand(body, "", 0, false)?;
+                (if kind == "X" { "toggle" } else { "" }, body)
+            }
+            "T" => ("", body),
+            _ => return Err("unsupported: list cell"),
+        };
+        Ok(Cell { kind: kind.as_bytes()[0], action: action.to_string(), label: label.to_string() })
+    }
+}
+
+impl Template {
+    // One row with a leading checkbox, label or label column, then buttons.
+    pub fn parse(header: &str, lines: &[&str], form: &Form) -> Checked<Self> {
+        let (source, filter) = header.split_once(' ').ok_or("invalid: list header")?;
+        if !form.lists.contains_key(source) || (filter != "-" && !form.strings.contains_key(filter)) {
+            return Err("invalid: list source or filter");
+        }
+        if lines.len() < 3 || lines[0] != "R" || lines[lines.len()-1] != "E" {
+            return Err("invalid: list row");
+        }
+        let mut cells = Vec::new();
+        let mut i = 1;
+        let column = lines[i] == "C";
+        if column { i += 1; }
+        while i < lines.len()-1 && lines[i] != "E" {
+            let cell = Cell::parse(lines[i])?;
+            if column && !matches!(cell.kind, b'T' | b'L') { return Err("unsupported: list column"); }
+            cells.push(cell);
+            i += 1;
+            if !column { break; }
+        }
+        if cells.is_empty() { return Err("invalid: empty list cell"); }
+        let labels = if column { cells.len() } else { 0 };
+        if column {
+            if i == lines.len()-1 { return Err("invalid: unclosed list column"); }
+            i += 1;
+        }
+        while i < lines.len()-1 {
+            let button = Cell::parse(lines[i])?;
+            if button.kind != b'B' { return Err("unsupported: list row structure"); }
+            cells.push(button);
+            i += 1;
+        }
+        if labels > 4 || cells.len() > labels.max(1) + 3 {
+            return Err("unsupported: list row width");
+        }
+        let mut template = Template { source: source.to_string(), filter: filter.to_string(), cells,
+            column: labels, query: String::new(), matches: Vec::new() };
+        if filter != "-" { template.search(&form.lists[source], &form.strings[filter]); }
+        Ok(template)
+    }
+
+    pub fn search(&mut self, tasks: &Tasks, input: &str) {
+        let query = input.trim().to_lowercase();
+        if query != self.query {
+            self.query = query;
+            self.rebuild(tasks);
+        }
+    }
+
+    fn rebuild(&mut self, tasks: &Tasks) {
+        self.matches.clear();
+        if self.query.is_empty() { return; }
+        for (pos, task) in tasks.rows.iter().enumerate() {
+            if task.folded.contains(self.query.as_str()) { self.matches.push(pos); }
+        }
+    }
+
+    pub fn len(&self, tasks: &Tasks) -> usize {
+        if self.query.is_empty() { tasks.rows.len() } else { self.matches.len() }
+    }
+
+    pub fn source_index(&self, index: usize) -> usize {
+        if self.query.is_empty() { index } else { self.matches[index] }
+    }
+
+    pub fn position(&self, tasks: &Tasks, id: usize) -> Option<usize> {
+        let pos = *tasks.positions.get(&id)?;
+        if self.query.is_empty() { Some(pos) } else { self.matches.binary_search(&pos).ok() }
+    }
+}
+
+impl Form {
+    pub fn push_task(&mut self, source: &str, draft: &str) -> Checked<()> {
+        let text = self.strings[draft].trim();
+        if text.is_empty() { return Err("invalid: empty task"); }
+        let tasks = self.lists.get_mut(source).ok_or("invalid: task source")?;
+        if tasks.rows.len() >= self.list_limit.unwrap_or(128) { return Err("invalid: list full"); }
+        let id = self.last_task.checked_add(1).ok_or("invalid: task overflow")?;
+        let pos = tasks.rows.len();
+        let folded = text.to_lowercase();
+        for template in self.templates.values_mut() {
+            if template.source == source && !template.query.is_empty() && folded.contains(template.query.as_str()) {
+                template.matches.push(pos);
+            }
+        }
+        tasks.positions.insert(id, pos);
+        tasks.rows.push(Task { id, text: text.to_string(), folded, done: false });
+        self.last_task = id;
+        self.set(draft, "")
+    }
+}
+
+impl Runtime {
+    pub fn task_action(&mut self, slot: usize, id: usize, action: &str) -> Checked<()> {
+        let row = self.mounted.get(slot).ok_or("invalid: list slot")?;
+        let template = self.form.templates.get(&row.id).ok_or("invalid: not a list")?;
+        if action.is_empty() || !template.cells.iter().any(|cell| cell.action == action) {
+            return Err("invalid: undeclared list action");
+        }
+        let source = template.source.clone();
+        let tasks = self.form.lists.get_mut(&source).ok_or("invalid: missing list")?;
+        let index = template.position(tasks, id).ok_or("invalid: hidden or missing task")?;
+        let pos = template.source_index(index);
+        match action {
+            "remove" => {
+                if tasks.rows.remove(pos).done { tasks.done -= 1; }
+                tasks.positions.remove(&id);
+                for i in pos..tasks.rows.len() {
+                    tasks.positions.insert(tasks.rows[i].id, i);
+                }
+            }
+            "toggle" => {
+                let task = &mut tasks.rows[pos];
+                task.done = !task.done;
+                if task.done { tasks.done += 1; } else { tasks.done -= 1; }
+            }
+            "up" | "down" => {
+                let next = if action == "up" { index.saturating_sub(1) } else { (index + 1).min(template.len(tasks)-1) };
+                if next == index { return Ok(()); }
+                let other = template.source_index(next);
+                tasks.rows.swap(pos, other);
+                tasks.positions.insert(tasks.rows[pos].id, pos);
+                tasks.positions.insert(id, other);
+            }
+            _ => return Err("invalid: task action"),
+        }
+        if action != "toggle" {
+            // Other filtered views may contain only one of the swapped rows.
+            for view in self.form.templates.values_mut() {
+                if view.source == source && (action == "remove" || !view.query.is_empty()) {
+                    view.rebuild(tasks);
+                }
+            }
+        }
+        if action == "remove" || action == "toggle" {
+            self.form.revision = self.form.revision.wrapping_add(1);
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,255 @@
+// Equal-width Row children, vertical root and Columns.
+// Static entries retain their mounted slots. Row controls follow the static entries.
+use crate::state::Runtime;
+use crate::Checked;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Bounds {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+pub const WINDOW: Bounds = Bounds { x: 0, y: 0, w: 600, h: 420 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Item {
+    pub bounds: Bounds,
+    pub slot: usize,
+    pub task: usize,
+    pub part: usize,
+    pub key: usize,
+    pub id: usize,
+    pub kind: u8,
+    pub depth: usize,
+    pub focused: bool,
+    pub revision: usize,
+}
+
+fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
+         across: bool, left: i32, top: i32, width: i32, gap: i32) -> Checked<i32> {
+    let count = ui.mounted.iter().filter(|row| row.parent == parent).count() as i32;
+    if count == 0 { return Ok(0); }
+    let w = if across { (width - gap * (count - 1)) / count } else { width };
+    if w < 48 { return Err("unsupported: narrow layout"); }
+    let mut height = 0;
+    let mut x = left;
+    for (slot, row) in ui.mounted.iter().enumerate() {
+        if row.parent != parent { continue; }
+        let kind = ui.pool[row.id].kind;
+        let style = ui.style(row.key, kind);
+        let inner_gap = style.get("gap").and_then(|n| n.parse::<i32>().ok()).unwrap_or(8);
+        let pad = style.get("padding").and_then(|n| n.parse::<i32>().ok()).unwrap_or(14);
+        let y = if across { top } else { top + height };
+        let mut bounds = Bounds { x, y, w, h: 0 };
+        items.push(Item { bounds, slot, task: 0, part: 0, key: row.key, id: row.id, kind, depth, focused: false,
+            revision: ui.form.version(row.id) });
+        bounds.h = match kind {
+            b'R' => place(ui, items, row.key, depth + 1, true, x, y, w, inner_gap)?,
+            b'C' => 2 * pad + place(ui, items, row.key, depth + 1, false, x + pad, y + pad, w - 2 * pad, inner_gap)?,
+            b'U' => {
+                let template = &ui.form.templates[&row.id];
+                let n = template.len(&ui.form.lists[&template.source]) as i32;
+                (n * (row_height(template.column) + 8) - 8).max(0)
+            }
+            b'V' => 72,
+            b'B' | b'I' | b'X' => 44,
+            _ => 32,
+        };
+        items[slot].bounds = bounds;
+        if across {
+            x += w + gap;
+            height = height.max(bounds.h);
+        } else {
+            height += bounds.h + gap;
+        }
+    }
+    Ok(if across { height } else { height - gap })
+}
+
+fn row_height(column: usize) -> i32 { (column as i32 * 28).max(44) }
+
+// The list origin is already in viewport coordinates. Treat both intervals
+// as half-open and exclude the eight-pixel gap between rows.
+fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, bottom: i32, eager: bool) -> Checked<()> {
+    let template = &ui.form.templates[&base.id];
+    let tasks = &ui.form.lists[&template.source];
+    let leading = template.column.max(1);
+    let buttons = (template.cells.len() - leading) as i32;
+    let w = base.bounds.w;
+    let bw = (w / 6).min(88);
+    let first = w - (bw + 8) * buttons;
+    if first < 60 || (buttons > 0 && bw < 40) { return Err("unsupported: narrow list"); }
+    let height = row_height(template.column);
+    let pitch = height + 8;
+    let n = template.len(tasks);
+    let origin = base.bounds.y;
+    let start = if eager { 0 } else { ((72 - origin + 8).max(0) / pitch) as usize };
+    let end = if eager { n } else { (((bottom - origin).max(0) + pitch - 1) / pitch) as usize };
+    for index in start..end.min(n) {
+        let task = &tasks.rows[template.source_index(index)];
+        let y = origin + index as i32 * pitch;
+        for (part, cell) in template.cells.iter().enumerate() {
+            let bounds = if part < leading {
+                let h = height / leading as i32;
+                Bounds { x: base.bounds.x, y: y + part as i32 * h, w: first, h }
+            } else {
+                let x = base.bounds.x + first + 8 + (part - leading) as i32 * (bw + 8);
+                Bounds { x, y, w: bw, h: height }
+            };
+            let kind = if cell.kind == b'L' { b'T' } else { cell.kind };
+            let revision = if matches!(cell.kind, b'L' | b'X') && task.done { 1 } else { 0 };
+            items.push(Item { kind, bounds, task: task.id, part, revision, ..base });
+        }
+    }
+    Ok(())
+}
+
+// Logical focus can be outside the viewport after a wheel event. Only the
+// list slot, stable task ID and cell number participate in activation.
+pub fn focused(ui: &Runtime, items: &[Item], cell: (usize, usize)) -> Option<Item> {
+    let mut item = items[ui.focused_slot()?];
+    if item.kind == b'U' {
+        let template = &ui.form.templates[&item.id];
+        let tasks = &ui.form.lists[&template.source];
+        let index = template.position(tasks, cell.0)?;
+        let height = row_height(template.column);
+        item.task = cell.0;
+        item.part = cell.1;
+        item.bounds.y += index as i32 * (height + 8);
+        item.bounds.h = height;
+    }
+    Some(item)
+}
+
+// Count stops per static slot, then resolve the selected rank. Neither the
+// number of row controls nor the scroll position changes the size of this table.
+pub fn tab(ui: &mut Runtime, items: &[Item], cell: &mut (usize, usize), back: bool) {
+    let mut groups = Vec::new();
+    let mut total = 0usize;
+    let mut current = None;
+    for item in &items[..ui.mounted.len()] {
+        if matches!(item.kind, b'B' | b'X' | b'I') {
+            if ui.focus == Some(item.key) { current = Some(total); }
+            groups.push((item, total, Vec::new()));
+            total += 1;
+        } else if item.kind == b'U' {
+            let template = &ui.form.templates[&item.id];
+            let tasks = &ui.form.lists[&template.source];
+            let mut parts = Vec::new();
+            for (part, c) in template.cells.iter().enumerate() {
+                if !c.action.is_empty() { parts.push(part); }
+            }
+            let count = parts.len() * template.len(tasks);
+            if count == 0 { continue; }
+            if ui.focus == Some(item.key) {
+                if let Some(index) = template.position(tasks, cell.0) {
+                    if let Some(part) = parts.iter().position(|&p| p == cell.1) {
+                        current = Some(total + index * parts.len() + part);
+                    }
+                }
+            }
+            groups.push((item, total, parts));
+            total += count;
+        }
+    }
+    *cell = (0, 0);
+    ui.focus = None;
+    if total == 0 { return; }
+    let rank = match current {
+        Some(i) if back => (i + total - 1) % total,
+        Some(i) => (i + 1) % total,
+        None if back => total - 1,
+        None => 0,
+    };
+    for (item, offset, parts) in groups.iter().rev() {
+        if rank < *offset { continue; }
+        ui.focus = Some(item.key);
+        if !parts.is_empty() {
+            let template = &ui.form.templates[&item.id];
+            let within = rank - *offset;
+            let pos = template.source_index(within / parts.len());
+            *cell = (ui.form.lists[&template.source].rows[pos].id, parts[within % parts.len()]);
+        }
+        break;
+    }
+}
+
+pub fn layout(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usize), scroll: &mut i32,
+              maximum: &mut i32, reveal: bool, eager: bool) -> Checked<Vec<Item>> {
+    let mut items = Vec::new();
+    let margin = (viewport.w * 44 / 600).clamp(16, 44);
+    let width = (viewport.w - 2 * margin).min(760);
+    let left = (viewport.w - width) / 2;
+    let height = place(ui, &mut items, 0, 0, false, left, 82, width, 8)?;
+    let limit = (height + 106 - viewport.h).max(0);
+    *maximum = limit;
+    let center = (viewport.h - WINDOW.h).max(0).min((viewport.h - 106 - height).max(0)) / 2;
+    if reveal {
+        if let Some(target) = focused(ui, &items, cell) {
+            let r = target.bounds;
+            *scroll = (*scroll).clamp(r.y + r.h + 12 - viewport.h, r.y - 82);
+        }
+    }
+    *scroll = (*scroll).clamp(0, limit);
+    for item in &mut items { item.bounds.y += center - *scroll; }
+    for slot in 0..ui.mounted.len() {
+        let base = items[slot];
+        if base.kind == b'U' { add_rows(ui, &mut items, base, viewport.h, eager)?; }
+    }
+    for item in &mut items {
+        item.focused = (keyboard || item.kind == b'I') && ui.focus == Some(item.key)
+            && cell == (item.task, item.part);
+    }
+    Ok(items)
+}
+
+pub fn hit(items: &[Item], x: f32, y: f32) -> Option<usize> {
+    items.iter().position(|item| {
+        let r = item.bounds;
+        y >= 72.0 && matches!(item.kind, b'B' | b'I' | b'X') && x >= r.x as f32 && x < (r.x + r.w) as f32
+            && y >= r.y as f32 && y < (r.y + r.h) as f32
+    })
+}
+
+// Include removed and added bounds. A reparented key can change position.
+pub fn damage(old: &[Item], new: &[Item], height: i32) -> Vec<Bounds> {
+    let mut dirty = Vec::new();
+    for item in old.iter().chain(new.iter()) {
+        if item.bounds.y >= height || item.bounds.y + item.bounds.h <= 72 { continue; }
+        if matches!(item.kind, b'R' | b'U') || dirty.contains(&item.bounds) { continue; }
+        if !old.contains(item) || !new.contains(item) {
+            dirty.push(item.bounds);
+        }
+    }
+    // Drop descendant damage already covered by a changed container.
+    let mut visible = Vec::new();
+    for &r in &dirty {
+        if !dirty.iter().any(|p| *p != r && p.x <= r.x && p.y <= r.y
+                && p.x + p.w >= r.x + r.w && p.y + p.h >= r.y + r.h) {
+            visible.push(r);
+        }
+    }
+    visible
+}
+
+// Report the actual layout, including partially clipped rows. No field text.
+pub fn report(ui: &Runtime, items: &[Item], scroll: i32, maximum: i32, height: i32) {
+    for base in &items[..ui.mounted.len()] {
+        if base.kind != b'U' { continue; }
+        let template = &ui.form.templates[&base.id];
+        let tasks = &ui.form.lists[&template.source];
+        let mut cells = 0;
+        let mut rows = String::new();
+        for item in &items[ui.mounted.len()..] {
+            if item.slot != base.slot { continue; }
+            cells += 1;
+            let y = item.bounds.y;
+            if item.part == 0 && y < height && y + row_height(template.column) > 72 {
+                rows.push_str(&format!(" {}:{}", item.task, y));
+            }
+        }
+        println!("viewport {} {} {} {} {}{}", base.slot, template.len(tasks), scroll, maximum, cells, rows);
+    }
+}

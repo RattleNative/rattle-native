@@ -1,0 +1,144 @@
+// Single-line signals and their pool bindings. Composition belongs to the
+// focused editor, never to the shared value or to a label.
+use crate::{Checked, state::Node, list::{Tasks, Template}};
+
+#[derive(Clone)]
+pub enum Action {
+    Clear(String),
+    Push(String, String),
+}
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub struct Form {
+    pub strings: BTreeMap<String, String>,
+    flags: BTreeMap<String, bool>,
+    pub fields: BTreeMap<usize, String>,
+    labels: BTreeMap<usize, String>,
+    pub actions: BTreeMap<(usize, usize), Action>,
+    pub lists: BTreeMap<String, Tasks>,
+    pub list_limit: Option<usize>,
+    pub templates: BTreeMap<usize, Template>,
+    pub last_task: usize,
+    pub revision: usize,
+    changed: BTreeMap<String, usize>,
+}
+
+pub fn valid(value: &str) -> bool {
+    value.len() <= 512 && !value.chars().any(|c| c.is_control())
+}
+
+impl Form {
+    pub fn define(&mut self, kind: &str, body: &str) -> Checked<()> {
+        let (key, raw) = if kind == "J" { (body, "") }
+            else { body.split_once(' ').ok_or("invalid: signal")? };
+        if body.len() > 510 || self.strings.len() + self.flags.len() + self.lists.len() >= 128
+            || key.is_empty() || key.len() > 64 || key.as_bytes()[0].is_ascii_digit()
+            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || self.strings.contains_key(key) || self.flags.contains_key(key) || self.lists.contains_key(key) {
+            return Err("invalid: signal name or limit");
+        }
+        if kind == "J" {
+            self.lists.insert(key.to_string(), Tasks::default());
+        } else if kind == "Q" {
+            let value = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                .ok_or("invalid: text literal")?;
+            if !valid(value) || value.contains('"') { return Err("invalid: signal text"); }
+            self.strings.insert(key.to_string(), value.to_string());
+        } else {
+            let n = raw.parse::<i64>().map_err(|_| "invalid: number")?;
+            if n != 0 && n != 1 { return Err("unsupported: non-boolean number"); }
+            self.flags.insert(key.to_string(), n == 1);
+        }
+        Ok(())
+    }
+
+    fn expand(&self, template: &str) -> Checked<String> {
+        let mut rest = template;
+        let mut result = String::new();
+        let mut bound = false;
+        while let Some((prefix, tail)) = rest.split_once('{') {
+            let (key, suffix) = tail.split_once('}').ok_or("invalid: template")?;
+            if prefix.contains('}') { return Err("invalid: template"); }
+            result.push_str(prefix);
+            if let Some(value) = self.strings.get(key) {
+                result.push_str(value);
+            } else if let Some(flag) = self.flags.get(key) {
+                result.push_str(if *flag { "1" } else { "0" });
+            } else if let Some((name, prop)) = key.split_once('.') {
+                let tasks = self.lists.get(name).ok_or("invalid: list count")?;
+                if prop != "done" && prop != "open" { return Err("invalid: list count"); }
+                let count = if prop == "done" { tasks.done } else { tasks.rows.len() - tasks.done };
+                result.push_str(&count.to_string());
+            } else { return Err("invalid: unknown signal"); }
+            rest = suffix;
+            bound = true;
+        }
+        if !bound || rest.contains('}') { return Err("invalid: template"); }
+        result.push_str(rest);
+        Ok(result)
+    }
+
+    pub fn bind(&mut self, id: usize, kind: &str, payload: &str) -> Checked<Node> {
+        if kind == "L" {
+            self.expand(payload)?;
+            self.labels.insert(id, payload.to_string());
+            return Ok(Node { kind: b'T', text: String::new() });
+        }
+        let (key, label) = payload.split_once(' ').unwrap_or((payload, ""));
+        let node = if kind == "I" {
+            if !self.strings.contains_key(key) { return Err("invalid: input signal"); }
+            Node { kind: b'I', text: label.trim().to_string() }
+        } else {
+            if !self.flags.contains_key(key) || label.trim().is_empty() {
+                return Err("invalid: checkbox binding");
+            }
+            Node { kind: b'X', text: label.to_string() }
+        };
+        self.fields.insert(id, key.to_string());
+        Ok(node)
+    }
+
+    pub fn version(&self, id: usize) -> usize {
+        if let Some(key) = self.fields.get(&id) {
+            return self.changed.get(key).copied().unwrap_or(0);
+        }
+        if self.labels.contains_key(&id) { self.revision } else { 0 }
+    }
+
+    pub fn value(&self, id: usize, node: &Node) -> String {
+        if let Some(key) = self.fields.get(&id) {
+            if let Some(value) = self.strings.get(key) { return value.clone(); }
+            return if self.flags[key] { "1".to_string() } else { "0".to_string() };
+        }
+        if let Some(template) = self.labels.get(&id) {
+            return self.expand(template).expect("validated binding");
+        }
+        node.text.clone()
+    }
+
+    pub fn set(&mut self, name: &str, value: &str) -> Checked<()> {
+        if !valid(value) { return Err("invalid: single-line text"); }
+        let field = self.strings.get_mut(name).ok_or("invalid: unknown input")?;
+        if field != value {
+            *field = value.to_string();
+            self.revision = self.revision.wrapping_add(1);
+            self.changed.insert(name.to_string(), self.revision);
+            for template in self.templates.values_mut() {
+                if template.filter == name {
+                    template.search(&self.lists[&template.source], value);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn toggle(&mut self, id: usize) -> Checked<()> {
+        let key = self.fields.get(&id).ok_or("invalid: checkbox")?;
+        let field = self.flags.get_mut(key).ok_or("invalid: flag")?;
+        *field = !*field;
+        self.revision = self.revision.wrapping_add(1);
+        self.changed.insert(key.clone(), self.revision);
+        Ok(())
+    }
+}

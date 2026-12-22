@@ -1,0 +1,38 @@
+// Validate the common style language first, then restrict it to what this painter uses.
+use crate::Checked;
+use crate::style::{Sheet, Style};
+
+pub fn role(kind: u8) -> &'static str {
+    match kind {
+        b'I' => "input",
+        b'U' => "list",
+        b'X' => "checkbox",
+        b'B' => "button",
+        b'T' => "text",
+        b'V' => "value",
+        b'R' => "row",
+        _ => "column",
+    }
+}
+
+pub fn check(role: &str, rule: &Style) -> Checked<()> {
+    for key in rule.values.keys() {
+        let supported = match role {
+            "canvas" | "marker" => key == "bg",
+            "title" => matches!(key.as_str(), "color" | "weight" | "size"),
+            "column" => matches!(key.as_str(), "padding" | "gap" | "bg" | "radius"),
+            "row" => key == "gap",
+            "button" | "text" | "value" => matches!(key.as_str(), "bg" | "color" | "radius" | "size" | "weight"),
+            _ => false,
+        };
+        if !supported { return Err("unsupported: style property"); }
+    }
+    Ok(())
+}
+
+pub fn add(sheet: &mut Sheet, input: &str) -> Checked<()> {
+    sheet.add(input).map_err(|_| "invalid: style rule")?;
+    let (name, _) = input.split_once(' ').ok_or("invalid: selector")?;
+    if !name.starts_with('@') { check(name, sheet.get(name, None))?; }
+    Ok(())
+}

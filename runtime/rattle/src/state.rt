@@ -1,0 +1,114 @@
+// A slot is a position, a key is an identity,
+// and a node index refers to an immutable payload in the bundle.
+use std::collections::BTreeMap;
+use crate::{Checked, style, theme, form::Action};
+
+pub struct Node {
+    pub kind: u8,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    pub key: usize,
+    pub parent: usize,
+    pub id: usize,
+}
+
+pub enum Op {
+    Keep,
+    Move(usize, usize),
+    Put(Row),
+}
+
+pub struct Edge {
+    pub target: usize,
+    pub patch: Vec<Op>,
+}
+
+pub struct Runtime {
+    pub title: String,
+    pub form: crate::form::Form,
+    pub styles: style::Sheet,
+    pub count: usize,
+    pub names: BTreeMap<usize, String>,
+    pub pool: Vec<Node>,
+    pub edges: BTreeMap<(usize, usize), Edge>,
+    pub state: usize,
+    pub focus: Option<usize>,
+    pub mounted: Vec<Row>,
+}
+
+// Only the patch length determines the new view length. Every Keep reads
+// from the original view, including on transitions that remove a suffix.
+fn apply(old: &[Row], patch: &[Op]) -> Checked<Vec<Row>> {
+    let mut next = Vec::new();
+    for (slot, op) in patch.iter().enumerate() {
+        let row = match op {
+            Op::Keep => *old.get(slot).ok_or("invalid: keep past end")?,
+            Op::Move(key, parent) => {
+                let source = old.iter().find(|r| r.key == *key).ok_or("invalid: move source")?;
+                Row { key: *key, parent: *parent, id: source.id }
+            }
+            Op::Put(row) => *row,
+        };
+        next.push(row);
+    }
+    Ok(next)
+}
+
+impl Edge {
+    pub fn validate(&self, old: &[Row], target: &[Row]) -> Checked<()> {
+        if apply(old, &self.patch)?.as_slice() != target {
+            return Err("invalid: patch disagrees with snapshot");
+        }
+        // A Put cannot replace either a Keep or a Move.
+        for (slot, op) in self.patch.iter().enumerate() {
+            if let Op::Move(_, _) = op {
+                if old.get(slot) == target.get(slot) {
+                    return Err("invalid: redundant move");
+                }
+            }
+            if let Op::Put(row) = op {
+                if old.iter().any(|prior| prior.key == row.key && prior.id == row.id) {
+                    return Err("invalid: noncanonical put");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Runtime {
+    pub fn style(&self, key: usize, kind: u8) -> &style::Style {
+        self.styles.get(theme::role(kind), self.names.get(&key).map(|s| s.as_str()))
+    }
+
+    pub fn focused_slot(&self) -> Option<usize> {
+        self.mounted.iter().position(|row| Some(row.key) == self.focus)
+    }
+
+    pub fn click(&mut self, slot: usize) -> Checked<()> {
+        let row = *self.mounted.get(slot).ok_or("invalid: slot")?;
+        if self.pool[row.id].kind == b'X' {
+            self.form.toggle(row.id)?;
+            self.focus = Some(row.key);
+            return Ok(());
+        }
+        if let Some(action) = self.form.actions.get(&(self.state, slot)).cloned() {
+            match action {
+                Action::Clear(name) => self.form.set(&name, "")?,
+                Action::Push(source, draft) => self.form.push_task(&source, &draft)?,
+            }
+            self.focus = Some(row.key);
+            return Ok(());
+        }
+        let edge = self.edges.get(&(self.state, slot)).ok_or("invalid: not a button")?;
+        let next = apply(&self.mounted, &edge.patch)?;
+        let key = self.mounted[slot].key;
+        self.focus = if next.iter().any(|r| r.key == key) { Some(key) } else { None };
+        self.state = edge.target;
+        self.mounted = next;
+        Ok(())
+    }
+}

@@ -1,0 +1,44 @@
+//! Headless trace adapter. Read a bundle on stdin and replay slots or name=value edits from argv.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod bundle;
+mod form;
+mod list;
+mod state;
+mod style;
+mod theme;
+mod trace;
+
+use std::io::{self, Read};
+type Checked<T> = Result<T, &'static str>;
+
+fn replay() -> Checked<()> {
+    let mut input = String::new();
+    io::stdin().take((bundle::MAX_BYTES + 1) as u64).read_to_string(&mut input)
+        .map_err(|_| "invalid: expected UTF-8")?;
+    let mut ui = bundle::load(&input)?;
+    let mut args = std::env::args().skip(1).peekable();
+    while let Some(arg) = args.peek() {
+        if !trace::prepare(&mut ui, arg)? { break; }
+        args.next();
+    }
+    ui.focus = None;
+    println!("H\t{}\t{}", ui.count, ui.title);
+    trace::frame(&ui);
+    for arg in args {
+        trace::apply(&mut ui, &arg)?;
+        trace::frame(&ui);
+    }
+    Ok(())
+}
+
+fn main() -> u8 {
+    match replay() {
+        Ok(()) => 0,
+        Err(message) => {
+            eprintln!("{}", message);
+            2
+        }
+    }
+}
