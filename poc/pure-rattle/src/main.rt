@@ -1,0 +1,163 @@
+mod ffi;
+use ffi::*;
+
+const WINDOW: Rect = Rect { x: 0, y: 0, w: 600, h: 420 };
+const COUNT: Rect = Rect { x: 74, y: 168, w: 452, h: 114 };
+const BUTTON: Rect = Rect { x: 204, y: 300, w: 192, h: 56 };
+
+fn inside(x: f32, y: f32) -> bool {
+    x >= BUTTON.x as f32 && x < (BUTTON.x + BUTTON.w) as f32
+        && y >= BUTTON.y as f32 && y < (BUTTON.y + BUTTON.h) as f32
+}
+
+unsafe fn panel(cr: Handle, rect: Rect, radius: f64) {
+    let x = rect.x as f64;
+    let y = rect.y as f64;
+    let right = x + rect.w as f64;
+    let bottom = y + rect.h as f64;
+    let q = 1.5707963267948966;
+    unsafe {
+        cairo_new_path(cr);
+        cairo_arc(cr, right - radius, y + radius, radius, -q, 0.0);
+        cairo_arc(cr, right - radius, bottom - radius, radius, 0.0, q);
+        cairo_arc(cr, x + radius, bottom - radius, radius, q, 2.0 * q);
+        cairo_arc(cr, x + radius, y + radius, radius, 2.0 * q, 3.0 * q);
+        cairo_fill(cr);
+    }
+}
+
+// The font description is a C string. Text has an explicit UTF-8 byte length.
+unsafe fn label(cr: Handle, x: i32, y: i32, font: &str, text: &str) {
+    unsafe {
+        let layout = pango_cairo_create_layout(cr);
+        let desc = pango_font_description_from_string(font.as_ptr());
+        pango_layout_set_font_description(layout, desc);
+        pango_font_description_free(desc);
+        pango_layout_set_text(layout, text.as_ptr(), text.len() as i32);
+        let mut width = 0;
+        let mut height = 0;
+        pango_layout_get_pixel_size(layout, &mut width, &mut height);
+        if pango_layout_get_unknown_glyphs_count(layout) != 0 {
+            println!("missing glyphs: {}", text);
+        }
+        cairo_move_to(cr, (x - width / 2) as f64, (y - height / 2) as f64);
+        pango_cairo_show_layout(cr, layout);
+        g_object_unref(layout);
+    }
+}
+
+unsafe fn frame(cr: Handle) {
+    unsafe {
+        cairo_set_source_rgb(cr, 0.942, 0.946, 0.977);
+        cairo_paint(cr);
+        cairo_set_source_rgb(cr, 0.33, 0.25, 0.87);
+        panel(cr, Rect { x: 36, y: 36, w: 7, h: 16 }, 3.5);
+        panel(cr, Rect { x: 47, y: 28, w: 7, h: 32 }, 3.5);
+        panel(cr, Rect { x: 58, y: 32, w: 7, h: 24 }, 3.5);
+        cairo_set_source_rgb(cr, 0.11, 0.12, 0.23);
+        label(cr, 152, 44, "Sans Bold 21px\0", "Rattle Native");
+        cairo_set_source_rgb(cr, 0.34, 0.31, 0.62);
+        label(cr, 512, 44, "Monospace Bold 14px\0", "PURE RATTLE");
+        cairo_set_source_rgb(cr, 0.88, 0.89, 0.94);
+        panel(cr, Rect { x: 32, y: 87, w: 536, h: 304 }, 24.0);
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        panel(cr, Rect { x: 32, y: 84, w: 536, h: 304 }, 24.0);
+        cairo_set_source_rgb(cr, 0.35, 0.37, 0.49);
+        label(cr, 300, 133, "Noto Sans CJK TC 17px\0", "Hello   ·   你好   ·   こんにちは   ·   안녕하세요   ·   ¡Hola!");
+        cairo_set_source_rgb(cr, 0.33, 0.25, 0.87);
+        panel(cr, BUTTON, 15.0);
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        label(cr, 300, 328, "Sans Bold 19px\0", "＋  Add one");
+    }
+}
+
+unsafe fn draw(window: Handle, image: Handle, pixels: Handle, count: u32, full: bool) -> bool {
+    let area = if full { WINDOW } else { COUNT };
+    unsafe {
+        let cr = cairo_create(image);
+        if full {
+            frame(cr);
+        }
+        cairo_rectangle(cr, COUNT.x as f64, COUNT.y as f64, COUNT.w as f64, COUNT.h as f64);
+        cairo_clip(cr);
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+        cairo_paint(cr);
+        cairo_set_source_rgb(cr, 0.11, 0.12, 0.23);
+        let number = format!("{}", count);
+        let font = if count > 999999 { "Sans Bold 64px\0" } else { "Sans Bold 92px\0" };
+        label(cr, 300, 222, font, &number);
+        let ok = cairo_status(cr) == 0;
+        cairo_destroy(cr);
+        cairo_surface_flush(image);
+        let target = SDL_GetWindowSurface(window);
+        if !ok || target.is_null() || !SDL_BlitSurface(pixels, &area, target, &area)
+            || !SDL_UpdateWindowSurfaceRects(window, &area, 1) {
+            return false;
+        }
+    }
+    println!("present {} {} {} {} count={}", area.x, area.y, area.w, area.h, count);
+    true
+}
+
+unsafe fn run(window: Handle, image: Handle, pixels: Handle) -> u8 {
+    let mut count = 0u32;
+    let mut pressed = false;
+    if !unsafe { draw(window, image, pixels, count, true) } {
+        return 2;
+    }
+    loop {
+        let mut x = 0.0f32;
+        let mut y = 0.0f32;
+        let event = unsafe { desktop_wait(&mut x, &mut y) };
+        match event {
+            ffi::OTHER => continue,
+            ffi::CLOSE => return 0,
+            ffi::REPAINT => (),
+            ffi::PRESS => {
+                pressed = inside(x, y);
+                continue;
+            }
+            ffi::RELEASE => {
+                let click = pressed && inside(x, y);
+                pressed = false;
+                if !click {
+                    println!("ignored");
+                    continue;
+                }
+                count = count.saturating_add(1);
+            }
+            _ => return 3,
+        }
+        if !unsafe { draw(window, image, pixels, count, event == REPAINT) } {
+            return 2;
+        }
+    }
+}
+
+fn main() -> u8 {
+    unsafe {
+        if !SDL_Init(VIDEO) {
+            return 1;
+        }
+        let title = "Rattle Native — Pure Rattle\0";
+        let window = SDL_CreateWindow(title.as_ptr(), WINDOW.w, WINDOW.h, 0);
+        let mut status = 1;
+        if !window.is_null() {
+            let image = cairo_image_surface_create(ARGB32, WINDOW.w, WINDOW.h);
+            if cairo_surface_status(image) == 0 {
+                // SDL borrows the Cairo buffer until SDL_DestroySurface.
+                let pixels = SDL_CreateSurfaceFrom(WINDOW.w, WINDOW.h, ARGB8888,
+                    cairo_image_surface_get_data(image), cairo_image_surface_get_stride(image));
+                if !pixels.is_null() {
+                    status = run(window, image, pixels);
+                    SDL_DestroySurface(pixels);
+                }
+            }
+            cairo_surface_destroy(image);
+            SDL_DestroyWindow(window);
+        }
+        SDL_Quit();
+        println!("exit {}", status);
+        status
+    }
+}
