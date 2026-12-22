@@ -304,9 +304,8 @@ def measure(h, orders=None, *, profile="", clock=ticks, pauses=gaps, delay=.025)
     h.save(prefix + "summary.csv", summary)
 
 
-def exercise(h):
+def check_cases(h):
     boundary(h)
     contention(h)
     h.save("recovery.csv", [shutdown(h, f) for f in (None, "veto", "before", "after")])
     uninterrupted(h)
-    measure(h)

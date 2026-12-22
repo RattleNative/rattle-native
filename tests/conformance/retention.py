@@ -198,8 +198,7 @@ def measure(h):
     h.save("summary.csv", summary)
 
 
-def exercise(h):
+def check_cases(h):
     boundaries(h)
     h.save("recovery.csv", [interruption(h, rule, fault) for rule in ("count", "age")
                             for fault in ("veto", "before", "after", "hold")])
-    measure(h)

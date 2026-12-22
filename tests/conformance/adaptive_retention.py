@@ -64,9 +64,12 @@ def transition(h, fault):
     return dict(fault=fault, retired_at_exit=retired, resumed=len(restarted.sweeps), final_head=193)
 
 
-def exercise(h):
+def check_cases(h):
     transition(h, "hold")
     h.save("recovery.csv", [transition(h, fault) for fault in ("veto", "before", "after")])
+
+
+def benchmark(h):
     # Both profiles use identical logical time. Only client pacing changes.
     clock = (0, 5, 10, 15, 80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 180)
     orders = list(permutations(("whole192", "segment64", "adaptive192")))

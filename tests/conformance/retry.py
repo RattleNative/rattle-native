@@ -12,9 +12,17 @@ import subprocess
 import sys
 import time
 import uuid
+from functools import partial
 
 sys.path.insert(0, str(Path(__file__).parent))
+import adaptive_retention
+import retention
+import schedule
+import segments
 from limit_recovery import expected_state, fingerprint
+
+if not __debug__:
+    raise SystemExit("Run without -O to enable assertions")
 
 fixtures, run = map(Path, sys.argv[1:3])
 source = fixtures / "viewer/table/books.sqlite3"
@@ -28,14 +36,14 @@ results = []
 
 
 def save(name, rows):
-    with (run / name).open("w", newline="") as f:
+    with (output / name).open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
 
 def fresh(name, receipts=True):
-    root = run / name
+    root = output / name
     root.mkdir()
     (root / "table").mkdir()
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src, \
@@ -264,27 +272,42 @@ def measure():
     save("summary.csv", summary)
 
 
+def check_cases():
+    history()
+    race()
+    for n in (1, 2, 3):
+        for fault in ("veto", "before", "after"):
+            interrupt(n, fault)
+
+
+# One worker binary and one independent pair of FTS5 reference states per
+# invocation. Keep case names and recovery.csv private to each suite.
+h = sys.modules[__name__]
+suites = {
+    "retry": (check_cases, measure),
+    "retention": (partial(retention.check_cases, h), partial(retention.measure, h)),
+    "schedule": (partial(schedule.check_cases, h), partial(schedule.measure, h)),
+    "segment": (partial(segments.check_cases, h), partial(segments.benchmark, h)),
+    "adaptive-retention": (partial(adaptive_retention.check_cases, h), partial(adaptive_retention.benchmark, h)),
+}
+options = {f"--{name}-check": name for name in suites}
+mode = sys.argv[3] if len(sys.argv) > 3 else "--retry-check"
+if len(sys.argv) > 4 or mode not in (*options, "--regression-check"):
+    raise SystemExit("Unknown receipt check")
+
 try:
-    states = {changed: expected_state(sys.modules[__name__], changed) for changed in (False, True)}
-    if sys.argv[3:] == ["--adaptive-retention-check"]:
-        from adaptive_retention import exercise
-        exercise(sys.modules[__name__])
-    elif sys.argv[3:] == ["--segment-check"]:
-        from segments import exercise
-        exercise(sys.modules[__name__])
-    elif sys.argv[3:] == ["--schedule-check"]:
-        from schedule import exercise
-        exercise(sys.modules[__name__])
-    elif sys.argv[3:] == ["--retention-check"]:
-        from retention import exercise
-        exercise(sys.modules[__name__])
+    states = {changed: expected_state(h, changed) for changed in (False, True)}
+    if mode == "--regression-check":
+        for name, (check_suite, _) in suites.items():
+            output = run / name
+            output.mkdir()
+            print(f"Checking {name}", flush=True)
+            check_suite()
+            print(f"PASS suite {name}", flush=True)
     else:
-        assert sys.argv[3:] in ([], ["--retry-check"])
-        history()
-        race()
-        for n in (1, 2, 3):
-            for fault in ("veto", "before", "after"):
-                interrupt(n, fault)
-        measure()
+        output = run
+        check_suite, benchmark = suites[options[mode]]
+        check_suite()
+        benchmark()
 finally:
     assert hashlib.sha256(source.read_bytes()).digest() == original

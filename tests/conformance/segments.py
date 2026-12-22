@@ -89,10 +89,13 @@ def burst(h, size):
     print("PASS segment", size, "continuous input, bounded growth and partial tail", flush=True)
 
 
-def exercise(h):
+def check_cases(h):
     for size in (32, 64):
         priority(h, size)
         burst(h, size)
     h.save("recovery.csv", [interruption(h, size, f) for size in (32, 64)
                             for f in ("veto", "before", "after")])
+
+
+def benchmark(h):
     measure(h, list(permutations(["deferred", *segments])))
