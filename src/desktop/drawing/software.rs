@@ -606,6 +606,73 @@ mod tests {
     }
 
     #[test]
+    fn nonuniform_glyph_replay_clips_resampled_columns_and_preserves_neighbors() {
+        let vp = Viewport {
+            size: (6, 3),
+            pixels: (9, 3),
+        };
+        let mut renderer = Renderer::new(vp.pixels).unwrap();
+        let run = TextContext::new()
+            .layout("M", Font::new("monospace", 12.))
+            .unwrap();
+        let line = run.buffer.layout_runs().next().unwrap();
+        let glyph = position_glyph(&line.glyphs[0], (-2., line.line_y), 1.5, 1.);
+        assert_eq!(glyph.x, -3);
+        // Supply known coverage instead of depending on the system font's bitmap.
+        let mut mask = SwashImage::new();
+        mask.placement.top = glyph.y - 1;
+        mask.placement.width = 7;
+        mask.placement.height = 1;
+        mask.data = vec![7, 9, 40, 80, 120, 160, 200];
+        renderer
+            .cache
+            .image_cache
+            .insert(glyph.cache_key, Some(mask));
+        let commands = [
+            Command::Clear(0),
+            Command::PushClip(Bounds::new(1., 0., 2., 3.)),
+            Command::Text {
+                run,
+                origin: (-2., 0.),
+                ink: 0xff0000.into(),
+            },
+            Command::PopClip,
+        ];
+        renderer.draw(vp, &[vp.full()], commands.iter()).unwrap();
+        let full = renderer.retained.clone();
+        // Before the logical clip, row 1 is [40,40,80,120,120,160,200,200,0].
+        for (y, row) in full.chunks_exact(9 * 4).enumerate() {
+            for (x, pixel) in row.chunks_exact(4).enumerate() {
+                let red = if y == 1 {
+                    [0, 40, 80, 120, 120, 0, 0, 0, 0][x]
+                } else {
+                    0
+                };
+                assert_eq!(
+                    pixel,
+                    (0xff000000u32 | red << 16).to_ne_bytes(),
+                    "({x}, {y})"
+                );
+            }
+        }
+
+        renderer.retained.fill(0xa5);
+        let strip = |x, w| Pixels { x, y: 0, w, h: 3 };
+        renderer.draw(vp, &[strip(2, 2)], commands.iter()).unwrap();
+        for (i, pixel) in renderer.retained.chunks_exact(4).enumerate() {
+            if (2..4).contains(&(i % 9)) {
+                assert_eq!(pixel, &full[i * 4..i * 4 + 4]);
+            } else {
+                assert_eq!(pixel, [0xa5; 4]);
+            }
+        }
+        renderer
+            .draw(vp, &[strip(0, 2), strip(4, 5)], commands.iter())
+            .unwrap();
+        assert_eq!(renderer.retained, full);
+    }
+
+    #[test]
     fn rounded_corners_follow_circle_and_zero_width_is_invisible() {
         let vp = Viewport {
             size: (200, 200),
