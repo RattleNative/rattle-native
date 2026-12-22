@@ -1628,6 +1628,8 @@ Tree key lookup uses a linear scan. Given M old nodes and N target nodes, genera
 
 Run `nice -n 15 ./tests/conformance/run.sh --regression` on x86-64 Linux for the [headless Rust and Rattle regression suite](format/README.md#reproduce). It compares bundle replay, paging, edits, WAL recovery and receipt cleanup on synthetic data without running benchmarks. The first output directory contains `results.txt` with the paths to the individual runs.
 
+[GitHub Actions](.github/workflows/headless.yml) runs source checks and the full headless suite on pushes and pull requests. The regression job verifies the [Linux CI preview toolchain](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1) by SHA-256 before extraction and also runs the compiler-dependent Rust and TSX tests. Local builds keep using your own Rattle checkout.
+
 ```sh
 cargo test --locked --no-default-features
 ./rattle-native test

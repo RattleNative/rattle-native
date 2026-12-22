@@ -184,6 +184,8 @@ Linux でウィンドウテストの依存関係を用意し、`nice -n 15 ./tes
 
 ヘッドレス回帰テストは `nice -n 15 ./tests/conformance/run.sh --regression` で実行します。バンドルの再生と仮想リストを検証し、続いて `./tests/conformance/paged.sh --regression-check` で合成データのコピーを使ってページング、編集、WAL 復旧、再送、操作記録の整理を確認します。後者は単独でも実行できます。どちらも失敗時に停止し、ウィンドウの起動、ホスト負荷の低下待ち、レイテンシー計測は行いません。
 
+プッシュとプルリクエストのたびに、[GitHub Actions](../.github/workflows/headless.yml) がソースの検査とウィンドウを開かない回帰テストを別々のジョブで実行します。回帰テストのジョブでは、[プレビュー版ツールチェーン](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1) の SHA-256 を確認してから展開し、上記の一連のテスト、コンパイラが必要な Rust テスト、TSX の統合テストを実行します。性能測定は手動で実行します。
+
 全体の実行時に最初に表示されるディレクトリの `results.txt` に各段階の出力先を記録します。`Retry evidence` に表示されるディレクトリには 5 つの `recovery.csv` があり、成功時には復旧 30 ケースと対照 3 種類をまとめた `regression.json` が生成されます。性能を計測する場合は、ホストの負荷が低いときに `./tests/conformance/paged.sh --adaptive-retention-check` などの個別コマンドを実行します。
 
 [ビルド手順](../README.md#quick-start)と [POC 手順](../poc/pure-rattle/docs/ja.md)に従い x86-64 Linux、Node.js の依存パッケージ、Python 3、オフライン用 Cargo キャッシュを用意します。ルートで `./tests/conformance/run.sh --window` を実行します。画面が不要なら `--window` を省略します。最初の出力先を `run` に設定し、`./tests/conformance/window.sh "$run"` で再試験するか、次の手順で起動します。
