@@ -3,7 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 modes=(--window --edit --bench --bench-journals --bench-io --bench-wal --bench-passive
        --bench-hybrid --bench-async-hybrid --bench-backpressure --bench-adaptive --bench-soak
-       --bench-reclaim --bench-limits --recover-limit --retry-check --retention-check --schedule-check --segment-check --wal-check)
+       --bench-reclaim --bench-limits --recover-limit --retry-check --retention-check --schedule-check --segment-check
+       --adaptive-retention-check --wal-check)
 valid=false
 for option in "${modes[@]}"; do
     if [[ ${1:-} == "$option" ]]; then valid=true; break; fi
@@ -32,7 +33,7 @@ rustc --edition 2024 tests/conformance/page_reference.rs \
 # build has replaced build/rattle. Honor an explicit toolchain root.
 mode=${1:-}
 editable=false
-if [[ $mode == --edit || $mode == --bench* || $mode == --recover-limit || $mode == --retry-check || $mode == --retention-check || $mode == --schedule-check || $mode == --segment-check || $mode == --wal-check ]]; then editable=true; fi
+if [[ $mode == --edit || $mode == --bench* || $mode == --recover-limit || $mode == --*-check ]]; then editable=true; fi
 if [[ $editable == true && -z ${RATTLE_ROOT:-} && -x ../rattle/rattle/build/stage5/rattle ]]; then
     stage=$(realpath ../rattle/rattle/build/stage5)
     export RATTLE_ROOT="$run/toolchain"
@@ -67,7 +68,7 @@ if [[ $mode == --bench* || $mode == --recover-limit ]]; then
     if [[ $mode == --bench-wal ]]; then tests/conformance/wal-recovery.sh "$run"; fi
 elif [[ $mode == --wal-check ]]; then
     tests/conformance/wal-recovery.sh "$run"
-elif [[ $mode == --retry-check || $mode == --retention-check || $mode == --schedule-check || $mode == --segment-check ]]; then
+elif [[ $mode == --*-check ]]; then
     tests/conformance/retry.sh "$run" "$mode"
 elif [[ ${1:-} == --window ]]; then
     tests/conformance/paged-window.sh "$run"

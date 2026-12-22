@@ -266,7 +266,10 @@ def measure():
 
 try:
     states = {changed: expected_state(sys.modules[__name__], changed) for changed in (False, True)}
-    if sys.argv[3:] == ["--segment-check"]:
+    if sys.argv[3:] == ["--adaptive-retention-check"]:
+        from adaptive_retention import exercise
+        exercise(sys.modules[__name__])
+    elif sys.argv[3:] == ["--segment-check"]:
         from segments import exercise
         exercise(sys.modules[__name__])
     elif sys.argv[3:] == ["--schedule-check"]:

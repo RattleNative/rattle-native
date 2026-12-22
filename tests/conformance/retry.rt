@@ -96,8 +96,11 @@ pub fn run() -> Checked<()> {
     let fixture = crate::fixture::load(&args.next().ok_or("missing bundle")?, true)?;
     let format = args.next().ok_or("missing format")?;
     let mode = args.next().ok_or("missing test mode")?;
+    let scheduled = matches!(mode.as_str(), "inline" | "deferred" | "segment32" | "segment64" |
+                             "whole192" | "adaptive192");
     let (enabled, now) = match mode.as_str() {
-        "receipts" | "inline" | "deferred" | "segment32" | "segment64" => (true, None),
+        "receipts" => (true, None),
+        _ if scheduled => (true, None),
         "control" => (false, None),
         "retention" => {
             let tick = args.next().ok_or("missing time")?.parse::<i64>().map_err(|_| "invalid time")?;
@@ -119,7 +122,7 @@ pub fn run() -> Checked<()> {
     let mut page = Cache::new(books, fixture.spec.visible)?;
     page.update("", 0)?;
     let mut history = History::new();
-    if matches!(mode.as_str(), "inline" | "deferred" | "segment32" | "segment64") {
+    if scheduled {
         return super::schedule::run(&mut page, &fixture.spec, &mut history, args.collect(), &mode);
     }
     let wait = unsafe { retry_scheduler() };

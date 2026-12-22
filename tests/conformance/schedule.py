@@ -164,9 +164,9 @@ def uninterrupted(h):
     print("PASS bounded deferral in a continuous burst and partial close drain", flush=True)
 
 
-def trial(h, name, mode, commands):
+def trial(h, name, mode, commands, *, clock=ticks, pauses=gaps, delay=.025):
     root = fresh(h, name)
-    times = [t for t in ticks for _ in range(32)]
+    times = [t for t in clock for _ in range(32)]
     steps = [f"{t}:{cmd}" for t, cmd in zip(times, commands, strict=True)] + ["240:timer"]
     events = []
     with writer(h, root, steps, mode) as client:
@@ -176,8 +176,8 @@ def trial(h, name, mode, commands):
             events.append(dict(trial=name, mode=mode, head=head, ack_ns=latency, write_ns=service))
             # All modes see the same real input gaps. Never wait for a cleanup
             # response here. Any unfinished work delays the next measured ack.
-            if head in gaps:
-                time.sleep(.025)
+            if head in pauses:
+                time.sleep(delay)
         timer, _ = client.send(0, "timer")
         close, wait = client.close()
         idle, pressure = h.load(before, h.host())
@@ -193,7 +193,13 @@ def trial(h, name, mode, commands):
         if tick != 240:
             assert tick == times[head - 1]
         target = max(head - 128, sum(t <= tick - 60 for t in times[:head]))
-        if size:
+        if mode in ("whole192", "adaptive192"):
+            assert head - retired <= 192
+            forced = s["reason"] == "limit"
+            if forced:
+                assert head - retired == 192
+            retired = min(retired + 64, target) if forced and mode == "adaptive192" else target
+        elif size:
             assert head - retired <= 128 + size
             if s["reason"] == "limit":
                 assert head - retired == 128 + size
@@ -218,11 +224,12 @@ def trial(h, name, mode, commands):
 
 
 def horizon(events, timer, close):
-    # Sum client-observed intervals excluding the four deliberate input gaps.
+    # Sum client-observed intervals excluding deliberate input gaps.
     return sum(e["ack_ns"] for e in events) + timer + close
 
 
-def measure(h, orders=None):
+def measure(h, orders=None, *, profile="", clock=ticks, pauses=gaps, delay=.025):
+    prefix = profile + "-" if profile else ""
     segmented = orders is not None
     if not segmented:
         orders = [("inline", "deferred"), ("deferred", "inline")] * 2
@@ -241,29 +248,32 @@ def measure(h, orders=None):
             continue
         attempt += 1
         commands = [request(h, i, a) for i, a in enumerate([h.paste, "undo", "redo", "undo"] * 128)]
-        group = [trial(h, f"{attempt}-{mode}", mode, commands) for mode in orders[accepted]]
+        group = [trial(h, f"{prefix}{attempt}-{mode}", mode, commands,
+                       clock=clock, pauses=pauses, delay=delay) for mode in orders[accepted]]
         ok = all(t["idle_pct"] >= 50 and t["pressure_pct"] <= 10 and t["wait_pct"] <= 5
                  for t, _, _ in group)
         # Compare the same foreground positions even if a policy moves
         # the stall elsewhere. Exclude deliberate gaps from this subset.
         limits = {info["mode"]: {s["head"] + 1 for s in passes
-                                 if s["reason"] == "limit" and s["head"] not in gaps}
+                                 if s["reason"] == "limit" and s["head"] not in pauses}
                   for info, _, passes in group}
         for info, samples, passes in group:
             if segmented:
                 for e in samples:
                     e["after_limit"] = e["head"] in limits[info["mode"]]
-                    e["after_control_limit"] = e["head"] in limits["deferred"]
+                    e["after_control_limit"] = e["head"] in limits[orders[0][0]]
                     e["after_any_limit"] = any(e["head"] in heads for heads in limits.values())
+                    if profile:
+                        e["after_pause"] = e["head"] - 1 in pauses
             for row in [info, *samples, *passes]:
                 row["accepted"] = ok
             trials.append(info)
             events.extend(samples)
             sweeps.extend(passes)
-        h.save("trials.csv", trials)
-        h.save("events.csv", events)
-        h.save("sweeps.csv", sweeps)
-        print(f"Group {attempt}, accepted={ok}", flush=True)
+        h.save(prefix + "trials.csv", trials)
+        h.save(prefix + "events.csv", events)
+        h.save(prefix + "sweeps.csv", sweeps)
+        print(f"{prefix}Group {attempt}, accepted={ok}", flush=True)
         accepted += int(ok)
     summary = []
     for mode in orders[0]:
@@ -282,6 +292,8 @@ def measure(h, orders=None):
                 samples = [e["ack_ns"] for e in valid if e[label]]
                 if samples:
                     metrics.append((label, samples))
+        if profile and pauses:
+            metrics.append(("after_pause", [e["ack_ns"] for e in valid if e["after_pause"]]))
         for kind, ns in metrics:
             values = sorted(n / 1e6 for n in ns)
             n = len(values)
@@ -289,7 +301,7 @@ def measure(h, orders=None):
                                 p95_ms=values[math.ceil(.95 * n) - 1], p99_ms=values[math.ceil(.99 * n) - 1],
                                 max_ms=values[-1]))
             print("PASS", summary[-1], flush=True)
-    h.save("summary.csv", summary)
+    h.save(prefix + "summary.csv", summary)
 
 
 def exercise(h):
