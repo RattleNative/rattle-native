@@ -1,5 +1,32 @@
 //! Retained CPU drawing for hosts that manage their own window and event loop.
 //! Enable the `desktop` feature. No SDL initialization is needed for drawing.
+//!
+//! ```
+//! use rattle_native::desktop::drawing::{Bounds, Canvas, Error, Font, Slot, Viewport};
+//! # fn main() -> Result<(), Error> {
+//! let mut canvas = Canvas::new(Viewport { size: (180, 42), pixels: (360, 84) })?;
+//! canvas.set_background(0x151822);
+//! let text = canvas.text_context();
+//! let font = Font::new("Monospace", 15.);
+//! let row = |i: usize| Bounds::new(0., i as f64 * 21., 180., 21.);
+//! for (i, label) in ["first", "second"].iter().enumerate() {
+//!     let run = text.layout(label, font)?;
+//!     canvas.set_layer(Slot::Content(i), row(i), |l| {
+//!         l.text((0., row(i).y), &run, 0xffffff);
+//!     })?;
+//! }
+//! canvas.replay_full()?;
+//!
+//! let edited = text.layout("updated", font)?;
+//! let damage = canvas.set_layer(Slot::Content(1), row(1), |l| {
+//!     l.text((0., row(1).y), &edited, 0xffffff);
+//! })?;
+//! canvas.replay(damage.as_slice())?;
+//! let pixels = canvas.pixels()?;
+//! assert_eq!(pixels.bytes().len(), pixels.stride * 84);
+//! # Ok(())
+//! # }
+//! ```
 
 pub use super::display::{Bounds, Ink, Pixels, Viewport};
 use super::{
@@ -216,7 +243,7 @@ impl Canvas {
         self.list.viewport
     }
 
-    /// Cache this handle and its runs until the next successful resize.
+    /// Cache this handle and its runs until [Self::resize] returns `Ok(true)`.
     pub fn text_context(&self) -> TextContext {
         self.context.clone()
     }
@@ -238,7 +265,8 @@ impl Canvas {
 
     /// Replace one layer, clipping its commands to `bounds`. The returned device
     /// rectangle covers both the old and new locations. Offscreen layers still
-    /// occupy their slot. Content indices start at zero and may append without gaps.
+    /// occupy their slot and skip the recording closure. Content indices start
+    /// at zero and may append without gaps.
     pub fn set_layer(
         &mut self,
         slot: Slot,
@@ -315,6 +343,17 @@ impl Canvas {
         self.replay(&[self.viewport().full()])
     }
 
+    /// Borrow the device buffer for presentation. The canvas cannot be
+    /// modified while the buffer is in use.
+    ///
+    /// ```compile_fail
+    /// # use rattle_native::desktop::drawing::Canvas;
+    /// # fn present(canvas: &mut Canvas) {
+    /// let pixels = canvas.pixels().unwrap();
+    /// canvas.replay_full().unwrap();
+    /// let _ = pixels.bytes();
+    /// # }
+    /// ```
     pub fn pixels(&mut self) -> Result<PixelBuffer<'_>, Error> {
         Ok(PixelBuffer {
             stride: self.backend.surface.stride() as usize,

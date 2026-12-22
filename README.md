@@ -108,6 +108,23 @@ If any screen contains a text input, the desktop keeps the panel aligned to the 
 
 Chinese paste and grapheme deletion have been tested on Linux Wayland. IME candidate windows and other platforms still need testing. The runtime does not yet expose an OS accessibility tree.
 
+### Offscreen drawing from Rust
+
+Use [`rattle_native::desktop::drawing`](src/desktop/drawing.rs) to keep your own window and event loop. Enable only `desktop` in the consumer's Cargo.toml.
+
+```toml
+[dependencies]
+rattle_native = { path = "../rattle-native", default-features = false, features = ["desktop"] }
+```
+
+The existing desktop feature needs the SDL3 and Pango/Cairo development libraries. CPU drawing runs without opening a window, initializing SDL, compiling TSX, or loading SQLite or a GPU backend.
+
+- Create a `Canvas` with a logical size and a device pixel size. Record a background, numbered content layers and an overlay. Each layer clips to its logical bounds. Content indices start at zero. Append in order, then replace any index independently.
+- Shape unwrapped text with `canvas.text_context().layout(text, font)`. Cache the immutable runs across frames. Place each run at an explicit cell origin. Cursor indices are UTF-8 byte offsets and measurements use logical units. After `resize` returns `Ok(true)`, refresh the context and runs, record all layers again and call `replay_full()`.
+- For incremental changes, collect the device rectangles returned by `set_layer` and call `replay` once. Read `canvas.pixels()?` using its byte stride. The native-endian premultiplied ARGB32 format uses BGRA byte order on little-endian systems. Drop the buffer before drawing again.
+
+Run `tests/drawing-consumer.sh` to build the [two-row example](examples/drawing.rs) in a temporary Cargo project outside the repository. It compares incremental updates against fresh full renders at 1×, 1.25× and 2×. Run `cargo test --locked --no-default-features --features desktop` for the desktop suite.
+
 ### Display lists and backends
 
 Each window retains a `DisplayList<TextRun>` with a background, ordered node layers, and an overlay for scrollbars and diagnostics. Commands cover clearing, fills, strokes, polylines, text, and clipping. Geometry uses logical coordinates. Damage uses physical pixels.
