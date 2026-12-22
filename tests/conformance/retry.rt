@@ -1,0 +1,139 @@
+// Test-only child of sqlite::write. The production writer has no receipt table.
+use super::{Books, Cache, Table, Checked, Connection, History, INVALID, null_mut, retention,
+            sqlite3_open_v2, sqlite3_bind_text, sqlite3_get_autocommit, Source};
+
+unsafe extern "C" {
+    fn retry_clock() -> i64;
+    fn retry_scheduler() -> i64;
+}
+
+fn apply(page: &mut Cache<Books>, spec: &Table, history: &mut History, action: &str) -> Checked<bool> {
+    if action == "undo" || action == "redo" {
+        history.replay(page, action == "undo")?.ok_or("empty history")?;
+        return Ok(true);
+    }
+    let input = action.strip_prefix("paste=").ok_or("invalid action")?;
+    let (id, text) = input.split_once(':').ok_or("invalid paste")?;
+    history.paste(page, spec, id.parse::<u64>().map_err(|_| "invalid row")?, text).map_err(|e| e.reason)
+}
+
+// Bind the exact request bytes, including the base sequence, stable anchor,
+// tabs and line endings. Both borrowed strings outlive the statement.
+fn check_or_insert(db: &Connection, key: &str, request: &str, base: usize, now: Option<i64>) -> Checked<Option<bool>> {
+    let lookup = "SELECT CASE WHEN request=?2 THEN changed+1 ELSE 0 END FROM retry_receipts WHERE op=?1";
+    let insert = if now.is_some() {
+        "INSERT INTO retry_receipts(seq,op,request,changed,recorded) SELECT head,?1,?2,1,tick FROM retry_state"
+    } else { "INSERT INTO retry_receipts(op,request,changed) VALUES(?1,?2,1)" };
+    for sql in [lookup, insert] {
+        let stmt = db.prepare(sql, Some(key))?;
+        if unsafe { sqlite3_bind_text(stmt.raw, 2, request.as_ptr(), request.len() as i32, null_mut()) } != 0 {
+            return Err(INVALID);
+        }
+        if sql == lookup {
+            if stmt.next()? {
+                return match stmt.integer(0)? {
+                    1 => Ok(Some(false)),
+                    2 => Ok(Some(true)),
+                    _ => Err("operation conflict"),
+                };
+            }
+            if let Some(tick) = now {
+                retention::reserve(db, base, tick)?;
+            } else if db.scalar("SELECT COALESCE(MAX(seq),0) FROM retry_receipts", None)? != base {
+                return Err("stale request");
+            }
+        } else {
+            stmt.done()?;
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn dispatch(page: &mut Cache<Books>, spec: &Table, history: &mut History, input: &str, enabled: bool, now: Option<i64>)
+    -> Checked<&'static str> {
+    if let Some(tick) = now {
+        if let Some(rule) = input.strip_prefix("sweep=") {
+            return retention::sweep(&page.source().db, rule, tick);
+        }
+    }
+    let (key, request) = input.split_once('|').ok_or("missing operation")?;
+    if key.is_empty() || key.len() > 64 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("invalid operation");
+    }
+    let (base, action) = request.split_once('|').ok_or("missing sequence")?;
+    if now.is_some() && !key.split_once('-').is_some_and(|(prefix, id)| prefix == base && !id.is_empty()) {
+        return Err("operation conflict");
+    }
+    let base = base.parse::<usize>().map_err(|_| "invalid sequence")?;
+    if !enabled {
+        return Ok(if apply(page, spec, history, action)? { "applied" } else { "unchanged" });
+    }
+    page.source().db.execute("BEGIN IMMEDIATE", None)?;
+    let result = (|| {
+        if let Some(changed) = check_or_insert(&page.source().db, key, request, base, now)? {
+            return Ok(if changed { "duplicate" } else { "duplicate unchanged" });
+        }
+        page.source().check()?;
+        if !apply(page, spec, history, action)? {
+            // An unchanged paste must not become a future write on retry.
+            let db = &page.source().db;
+            db.execute("UPDATE retry_receipts SET changed=0 WHERE op=?1", Some(key))?;
+            db.execute("COMMIT", None)?;
+            return Ok("unchanged");
+        }
+        Ok("applied")
+    })();
+    let db = &page.source().db;
+    if unsafe { sqlite3_get_autocommit(db.0) } == 0 {
+        db.execute("ROLLBACK", None).map_err(|_| "rollback failed")?;
+        if matches!(result, Ok("applied") | Ok("unchanged")) { return Err("missing commit"); }
+    }
+    result
+}
+
+pub fn run() -> Checked<()> {
+    let mut args = std::env::args().skip(1);
+    let fixture = crate::fixture::load(&args.next().ok_or("missing bundle")?, true)?;
+    let format = args.next().ok_or("missing format")?;
+    let mode = args.next().ok_or("missing test mode")?;
+    let (enabled, now) = match mode.as_str() {
+        "receipts" => (true, None),
+        "control" => (false, None),
+        "retention" => {
+            let tick = args.next().ok_or("missing time")?.parse::<i64>().map_err(|_| "invalid time")?;
+            if tick < 0 { return Err("invalid time"); }
+            (true, Some(tick))
+        }
+        _ => return Err("missing test mode"),
+    };
+    let mut raw = null_mut();
+    let status = unsafe { sqlite3_open_v2("table/books.sqlite3\0".as_ptr(), &mut raw, 2, std::ptr::null()) };
+    let db = Connection(raw);
+    if status != 0 || db.scalar("SELECT synthetic FROM retry_fixture", None)? != 1 {
+        return Err("expected retry fixture");
+    }
+    db.execute("PRAGMA synchronous=FULL", None)?;
+    if db.scalar("PRAGMA journal_size_limit=33554432", None)? != 33554432 ||
+        db.scalar("PRAGMA synchronous", None)? != 2 { return Err("unexpected settings"); }
+    let books = Books::validate(db, &format, true)?;
+    let mut page = Cache::new(books, fixture.spec.visible)?;
+    page.update("", 0)?;
+    let mut history = History::new();
+    let wait = unsafe { retry_scheduler() };
+    let started = unsafe { retry_clock() };
+    for input in args {
+        let start = unsafe { retry_clock() };
+        let outcome = dispatch(&mut page, &fixture.spec, &mut history, &input, enabled, now);
+        let elapsed = unsafe { retry_clock() } - start;
+        let status = match outcome {
+            Ok(s) => s,
+            Err("rollback failed") => return Err("rollback failed"),
+            Err(s) => s,
+        };
+        let first = &page.window()[0].data;
+        println!("{}\t{}\t{}\t{}\t{}\t{}", status, history.cursor, history.entries.len(),
+                 first.title, first.pages, elapsed);
+    }
+    eprintln!("scheduler {} {}", unsafe { retry_scheduler() } - wait, unsafe { retry_clock() } - started);
+    Ok(())
+}

@@ -1,0 +1,15 @@
+//! Isolated headless Book retry adapter. Only opens a prepared test copy.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+mod cache;
+mod sqlite;
+mod table;
+mod fixture;
+type Checked<T> = Result<T, &'static str>;
+
+fn main() -> u8 {
+    match sqlite::write::retry::run() {
+        Ok(()) => 0,
+        Err(reason) => { eprintln!("{}", reason); 2 }
+    }
+}

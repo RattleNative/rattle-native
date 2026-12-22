@@ -1,0 +1,78 @@
+// Test-only logical seconds supplied by the driver. All changes below share
+// the same BEGIN IMMEDIATE as the command or the explicit maintenance pass.
+use super::{Checked, Connection, sqlite3_get_autocommit};
+
+fn advance(db: &Connection, tick: i64) -> Checked<()> {
+    if tick < db.scalar("SELECT tick FROM retry_state", None)? as i64 {
+        return Err("clock regression");
+    }
+    let stmt = db.prepare("UPDATE retry_state SET tick=?1", None)?;
+    stmt.bind_int(1, tick)?;
+    stmt.done()
+}
+
+pub fn reserve(db: &Connection, base: usize, tick: i64) -> Checked<()> {
+    // A retained ID has already been checked. Missing IDs below the
+    // retired prefix must never re-enter the editor, even with no rows left.
+    if base < db.scalar("SELECT retired FROM retry_state", None)? { return Err("expired request"); }
+    if base != db.scalar("SELECT head FROM retry_state", None)? { return Err("stale request"); }
+    advance(db, tick)?;
+    db.execute("UPDATE retry_state SET head=head+1", None)
+}
+
+pub fn sweep(db: &Connection, rule: &str, tick: i64) -> Checked<&'static str> {
+    remove(db, rule, tick, None)?;
+    Ok("swept")
+}
+
+// Return whether a further segment is due at this tick. Never publish a
+// retirement watermark beyond the prefix removed by this transaction.
+pub fn segment(db: &Connection, tick: i64, size: usize) -> Checked<bool> {
+    if size != 32 && size != 64 { return Err("invalid segment"); }
+    remove(db, "both:128:60", tick, Some(size))
+}
+
+fn remove(db: &Connection, rule: &str, tick: i64, size: Option<usize>) -> Checked<bool> {
+    let (kind, value) = rule.split_once(':').ok_or("invalid sweep")?;
+    let (value, age) = if kind == "both" {
+        let (count, age) = value.split_once(':').ok_or("invalid sweep")?;
+        let seconds = age.parse::<i64>().map_err(|_| "invalid sweep")?;
+        if seconds <= 0 { return Err("invalid sweep"); }
+        (count, Some(seconds))
+    } else { (value, None) };
+    let n = value.parse::<i64>().map_err(|_| "invalid sweep")?;
+    if n <= 0 { return Err("invalid sweep"); }
+    let sql = match kind {
+        "count" => "UPDATE retry_state SET retired=max(retired,head-?1)",
+        "age" => "UPDATE retry_state SET retired=coalesce((SELECT max(seq) FROM retry_receipts WHERE recorded<=?1),retired)",
+        "both" if size.is_some() => "SELECT max(retired,head-?1,coalesce((SELECT max(seq) FROM retry_receipts WHERE recorded<=?2),0))-retired FROM retry_state",
+        "both" => "UPDATE retry_state SET retired=max(retired,head-?1,coalesce((SELECT max(seq) FROM retry_receipts WHERE recorded<=?2),0))",
+        _ => return Err("invalid sweep"),
+    };
+    db.execute("BEGIN IMMEDIATE", None)?;
+    let result = (|| {
+        advance(db, tick)?;
+        let stmt = db.prepare(sql, None)?;
+        stmt.bind_int(1, if kind == "age" { tick - n } else { n })?;
+        if let Some(seconds) = age { stmt.bind_int(2, tick - seconds)?; }
+        let more = if let Some(limit) = size {
+            if !stmt.next()? { return Err("missing retry state"); }
+            let due = stmt.integer(0)?;
+            stmt.done()?;
+            let update = db.prepare("UPDATE retry_state SET retired=retired+?1", None)?;
+            update.bind_int(1, due.min(limit) as i64)?;
+            update.done()?;
+            due > limit
+        } else {
+            stmt.done()?;
+            false
+        };
+        db.execute("DELETE FROM retry_receipts WHERE seq<=(SELECT retired FROM retry_state)", None)?;
+        db.execute("COMMIT", None)?;
+        Ok(more)
+    })();
+    if unsafe { sqlite3_get_autocommit(db.0) } == 0 {
+        db.execute("ROLLBACK", None).map_err(|_| "rollback failed")?;
+    }
+    result
+}
