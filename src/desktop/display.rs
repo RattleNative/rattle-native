@@ -1,8 +1,9 @@
 //! Backend contract. Commands use logical coordinates. Damage and layer
 //! coverage are integer device pixels. The host supplies a shaped text resource.
 //! No dependency on a window, a layout engine, or a particular rasterizer.
+/// A rectangle in logical coordinates.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Bounds {
+pub struct Bounds {
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -18,8 +19,9 @@ impl Bounds {
     }
 }
 
+/// A rectangle in device pixels. The right and bottom edges are exclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Pixels {
+pub struct Pixels {
     pub x: u32,
     pub y: u32,
     pub w: u32,
@@ -27,10 +29,10 @@ pub(super) struct Pixels {
 }
 
 impl Pixels {
-    pub fn intersects(self, b: Self) -> bool {
+    pub(super) fn intersects(self, b: Self) -> bool {
         self.x < b.x + b.w && b.x < self.x + self.w && self.y < b.y + b.h && b.y < self.y + self.h
     }
-    pub fn union(self, b: Self) -> Self {
+    pub(super) fn union(self, b: Self) -> Self {
         let x = self.x.min(b.x);
         let y = self.y.min(b.y);
         Self {
@@ -42,8 +44,9 @@ impl Pixels {
     }
 }
 
+/// Logical size and device pixel size, each given as (width, height).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Viewport {
+pub struct Viewport {
     pub size: (u32, u32),
     pub pixels: (u32, u32),
 }
@@ -63,7 +66,11 @@ impl Viewport {
             self.pixels.1 as f64 / self.size.1 as f64,
         )
     }
+    /// Pad in logical units, round outwards and clip to the target.
     pub fn rect(self, b: Bounds, pad: f64) -> Option<Pixels> {
+        if b.w <= 0. || b.h <= 0. {
+            return None;
+        }
         let (sx, sy) = self.scale();
         let x = ((b.x - pad) * sx).floor() as u32;
         let y = ((b.y - pad) * sy).floor() as u32;

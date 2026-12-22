@@ -1,0 +1,129 @@
+#![cfg(feature = "desktop")]
+
+use rattle_native::desktop::drawing::{Bounds, Canvas, PixelFormat, Pixels, Viewport};
+
+const VP: Viewport = Viewport {
+    size: (8, 4),
+    pixels: (10, 8),
+};
+
+fn pixel(canvas: &mut Canvas, x: usize, y: usize) -> u32 {
+    let buf = canvas.pixels().unwrap();
+    assert_eq!(buf.format, PixelFormat::Argb32Premultiplied);
+    let offset = y * buf.stride + x * 4;
+    u32::from_ne_bytes(buf.bytes()[offset..offset + 4].try_into().unwrap())
+}
+
+#[test]
+fn logical_damage_rounds_out_and_clips() {
+    assert_eq!(VP.scale(), (1.25, 2.));
+    assert_eq!(
+        VP.rect(Bounds::new(1., -1., 2., 3.), 0.),
+        Some(Pixels {
+            x: 1,
+            y: 0,
+            w: 3,
+            h: 4
+        })
+    );
+    assert_eq!(
+        VP.rect(Bounds::new(7., 3., 2., 2.), 1.),
+        Some(Pixels {
+            x: 7,
+            y: 4,
+            w: 3,
+            h: 4
+        })
+    );
+    for b in [
+        Bounds::new(-4., 0., 4., 1.),
+        Bounds::new(1., 1., 0., 1.),
+        Bounds::new(8., 0., 4., 1.),
+    ] {
+        assert_eq!(VP.rect(b, 0.), None);
+    }
+}
+
+#[test]
+fn replay_only_touches_clipped_device_pixels() {
+    let mut canvas = Canvas::new(VP).unwrap();
+    canvas.set_background(0x123456);
+    canvas.replay_full().unwrap();
+    canvas.set_background(0xabcdef);
+    canvas.replay(&[]).unwrap();
+    canvas
+        .replay(&[
+            Pixels {
+                x: u32::MAX,
+                y: 0,
+                w: 2,
+                h: 8,
+            },
+            Pixels {
+                x: 0,
+                y: 1,
+                w: 0,
+                h: 5,
+            },
+            Pixels {
+                x: 9,
+                y: 7,
+                w: u32::MAX,
+                h: u32::MAX,
+            },
+        ])
+        .unwrap();
+    for y in 0..8 {
+        for x in 0..10 {
+            assert_eq!(
+                pixel(&mut canvas, x, y),
+                if (x, y) == (9, 7) {
+                    0xffabcdef
+                } else {
+                    0xff123456
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn resize_is_atomic_and_checks_both_sizes() {
+    let mut canvas = Canvas::new(VP).unwrap();
+    canvas.set_background(0xabcdef);
+    canvas.replay_full().unwrap();
+    assert!(!canvas.resize(VP).unwrap());
+    for vp in [
+        Viewport { size: (0, 1), ..VP },
+        Viewport {
+            pixels: (1, 0),
+            ..VP
+        },
+        Viewport {
+            pixels: (u32::MAX, 1),
+            ..VP
+        },
+    ] {
+        assert!(canvas.resize(vp).is_err());
+        assert_eq!(canvas.viewport(), VP);
+        assert_eq!(pixel(&mut canvas, 0, 0), 0xffabcdef);
+    }
+    assert!(
+        canvas
+            .resize(Viewport {
+                size: (16, 8),
+                ..VP
+            })
+            .unwrap()
+    );
+    canvas.replay_full().unwrap();
+    assert_eq!(pixel(&mut canvas, 0, 0), 0xff000000);
+    assert!(
+        canvas
+            .resize(Viewport {
+                size: (16, 8),
+                pixels: (20, 16)
+            })
+            .unwrap()
+    );
+}

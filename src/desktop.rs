@@ -5,6 +5,7 @@ mod cairo_backend;
 mod cell;
 mod dialog;
 mod display;
+pub mod drawing;
 mod edit;
 mod floating;
 mod layout;
