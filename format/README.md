@@ -231,6 +231,10 @@ Each profile runs all six policy orders, with 512 writes per trial and the same 
 
 ## Reproduce
 
+For a headless regression run, use `nice -n 15 ./tests/conformance/run.sh --regression`. It checks bundle replay and virtual lists, then runs `./tests/conformance/paged.sh --regression-check` for paging, edits, WAL recovery, retries and receipt cleanup on synthetic copies. The second command also works on its own. Both stop on failure. Neither opens a window, waits for host load to drop or runs latency trials.
+
+The first directory printed by the full run contains `results.txt` with the paths to the individual runs. The directory printed after `Retry evidence` contains five separate `recovery.csv` files and, on success, `regression.json` covering 30 recovery cases and three controls. For timings, use the individual commands above, such as `./tests/conformance/paged.sh --adaptive-retention-check`, on an idle host.
+
 Use the [repository toolchain](../README.md#quick-start) on x86-64 Linux, Node.js with `npm ci` dependencies, Python 3 and a populated Cargo cache for offline builds. Run from the repository root.
 
 ```sh

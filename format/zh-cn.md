@@ -182,6 +182,10 @@ Ctrl+Z 撤销一批，Ctrl+Shift+Z 或 Ctrl+Y 重做。单元格保存和批量�
 
 ## 重放
 
+运行 `nice -n 15 ./tests/conformance/run.sh --regression` 可执行无窗口回归测试。流程先检查包重放与虚拟列表，再运行 `./tests/conformance/paged.sh --regression-check`，用合成数据副本检查分页、编辑、WAL 恢复、重试和操作记录清理。第二条命令也可以单独运行。两者遇到失败就停止，均不打开窗口，不等待主机负载降低，也不执行延迟测量。
+
+完整流程输出的第一个目录中有 `results.txt`，记录各阶段的输出路径。`Retry evidence` 指向的目录中有五份独立的 `recovery.csv`，成功后会生成 `regression.json`，涵盖 30 个恢复用例和三种对照。若需测量性能，请在主机空闲时另行执行上面的各项命令，例如 `./tests/conformance/paged.sh --adaptive-retention-check`。
+
 按[构建说明](../README.md#quick-start)与 [POC 说明](../poc/pure-rattle/docs/zh-cn.md)准备 x86-64 Linux、Node.js 依赖、Python 3 和离线 Cargo 缓存。在根目录执行 `./tests/conformance/run.sh --window`，省略 `--window` 可只运行无窗口测试。将第一个输出目录设为 `run`，可用 `./tests/conformance/window.sh "$run"` 重放，或自行打开窗口。
 
 ```sh

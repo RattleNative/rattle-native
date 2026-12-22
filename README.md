@@ -1626,6 +1626,8 @@ Tree key lookup uses a linear scan. Given M old nodes and N target nodes, genera
 
 ## Tests and performance
 
+Run `nice -n 15 ./tests/conformance/run.sh --regression` on x86-64 Linux for the [headless Rust and Rattle regression suite](format/README.md#reproduce). It compares bundle replay, paging, edits, WAL recovery and receipt cleanup on synthetic data without running benchmarks. The first output directory contains `results.txt` with the paths to the individual runs.
+
 ```sh
 cargo test --locked --no-default-features
 ./rattle-native test

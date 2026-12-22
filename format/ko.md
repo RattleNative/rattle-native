@@ -182,6 +182,10 @@ Linux에서 창 테스트에 필요한 도구를 설치한 후 `nice -n 15 ./tes
 
 ## 재생
 
+창 없이 회귀 테스트를 실행하려면 `nice -n 15 ./tests/conformance/run.sh --regression`을 사용합니다. 번들 재생과 가상 목록을 확인한 뒤 `./tests/conformance/paged.sh --regression-check`로 합성 데이터 사본에서 페이징, 편집, WAL 복구, 재시도, 작업 기록 정리를 검증합니다. 두 번째 명령은 따로 실행할 수도 있습니다. 두 명령 모두 실패하면 중단하며 창을 열거나 호스트 부하가 낮아지기를 기다리거나 지연 시간을 측정하지 않습니다.
+
+전체 실행에서 처음 표시되는 디렉터리의 `results.txt`에 각 단계의 출력 경로가 기록됩니다. `Retry evidence`에 표시되는 디렉터리에는 별도의 `recovery.csv` 파일 다섯 개가 있으며, 성공하면 복구 사례 30건과 대조 조건 세 가지를 요약한 `regression.json`이 생성됩니다. 성능 측정은 호스트 부하가 낮을 때 `./tests/conformance/paged.sh --adaptive-retention-check` 같은 개별 명령으로 실행합니다.
+
 [빌드 안내](../README.md#quick-start)와 [POC 안내](../poc/pure-rattle/docs/ko.md)에 따라 x86-64 Linux, Node.js 의존성, Python 3, 오프라인 Cargo 캐시를 준비하세요. 루트에서 `./tests/conformance/run.sh --window`를 실행합니다. 창 없이 테스트할 때는 `--window`를 생략합니다. 첫 출력 경로를 `run`에 설정하고 `./tests/conformance/window.sh "$run"`로 다시 테스트하거나 다음 명령으로 실행하세요.
 
 ```sh

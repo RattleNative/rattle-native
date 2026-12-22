@@ -182,6 +182,10 @@ Cada perfil recorre los seis órdenes posibles con 512 escrituras por prueba y e
 
 ## Reproducir
 
+Ejecuta `nice -n 15 ./tests/conformance/run.sh --regression` para comprobar la reproducción de paquetes y las listas virtuales sin ventana. A continuación, el script ejecuta `./tests/conformance/paged.sh --regression-check` para validar la paginación, la edición, la recuperación del WAL, los reintentos y la limpieza de registros en copias de datos sintéticos. El segundo comando también funciona por separado. Ambos se detienen si hay un error. Ninguno abre ventanas, espera a que baje la carga del equipo ni ejecuta pruebas de latencia.
+
+El archivo `results.txt` del primer directorio que muestra la ejecución completa contiene las rutas de cada etapa. El directorio indicado por `Retry evidence` contiene cinco archivos `recovery.csv` separados. Si las pruebas pasan, se genera `regression.json` con 30 casos de recuperación y tres controles. Para medir el rendimiento, ejecuta los comandos individuales anteriores, como `./tests/conformance/paged.sh --adaptive-retention-check`, cuando el equipo tenga poca carga.
+
 Prepara [las herramientas](../README.md#quick-start) y [las dependencias del POC](../poc/pure-rattle/docs/es.md) en Linux x86-64, las dependencias de Node.js, Python 3 y la caché de Cargo para uso sin conexión. Ejecuta `./tests/conformance/run.sh --window` desde la raíz. Omite `--window` para las pruebas sin ventana. Asigna a `run` el primer directorio de salida y usa `./tests/conformance/window.sh "$run"` para repetir la prueba o abre las ventanas manualmente.
 
 ```sh
