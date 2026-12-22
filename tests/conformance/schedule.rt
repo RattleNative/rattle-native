@@ -1,0 +1,119 @@
+// Test-only single writer. Maintenance shares the editor's connection, so a
+// cleanup cannot invalidate its own data_version or discard the undo stack.
+use super::{Books, Cache, Checked, History, Table, retention, retry};
+use std::io::{self, Write};
+
+unsafe extern "C" {
+    fn retry_clock() -> i64;
+    fn retry_scheduler() -> i64;
+    fn retry_next(timeout_ms: i32) -> i32;
+}
+
+fn flush() -> Checked<()> {
+    io::stdout().flush().map_err(|_| "worker output failed")
+}
+
+fn clean(page: &Cache<Books>, tick: i64, reason: &str, size: Option<usize>) -> Checked<(usize, bool)> {
+    let db = &page.source().db;
+    let start = unsafe { retry_clock() };
+    let more = if let Some(limit) = size {
+        retention::segment(db, tick, limit)?
+    } else {
+        retention::sweep(db, "both:128:60", tick)?;
+        false
+    };
+    let elapsed = unsafe { retry_clock() } - start;
+    let head = db.scalar("SELECT head FROM retry_state", None)?;
+    let retired = db.scalar("SELECT retired FROM retry_state", None)?;
+    println!("sweep {} {} {} {} {}", reason, tick, head, retired, elapsed);
+    flush()?;
+    Ok((head - retired, more))
+}
+
+pub fn run(page: &mut Cache<Books>, spec: &Table, history: &mut History,
+           steps: Vec<String>, mode: &str) -> Checked<()> {
+    let mut steps = steps.into_iter();
+    let size = match mode {
+        "segment32" => Some(32),
+        "segment64" => Some(64),
+        "inline" | "deferred" => None,
+        _ => return Err("invalid schedule"),
+    };
+    let db = &page.source().db;
+    let mut tick = db.scalar("SELECT tick FROM retry_state", None)? as i64;
+    let mut retained = db.scalar("SELECT head-retired FROM retry_state", None)?;
+    let mut writes = 0;
+    // A crash between segments can leave fewer than 128 rows, some of
+    // which already expired at the last durable tick. Resume on idle/EOF.
+    let mut pending = size.is_some() && (retained > 128 || db.scalar(
+        "SELECT EXISTS(SELECT 1 FROM retry_receipts WHERE recorded <= (SELECT tick-60 FROM retry_state))",
+        None)? != 0);
+    let mut continuing = false;
+    println!("ready");
+    flush()?;
+    let wait = unsafe { retry_scheduler() };
+    let started = unsafe { retry_clock() };
+    loop {
+        // One pending job, always using the newest committed time. Check for
+        // foreground input before starting an idle sweep. Never preempt COMMIT.
+        // Bound growth even under a continuous burst. The old deferred
+        // control still flushes after 128 writes regardless of occupancy.
+        if (mode == "deferred" && writes >= 128) || size.is_some_and(|n| retained >= 128 + n) {
+            let (left, more) = clean(page, tick, "limit", size)?;
+            retained = left;
+            writes = 0;
+            pending = more;
+            continuing = more;
+            continue;
+        }
+        // Between segments poll without sleeping. An input byte wins over
+        // further maintenance, and starts a fresh idle interval.
+        let timeout = if continuing { 0 } else if pending { 5 } else { -1 };
+        match unsafe { retry_next(timeout) } {
+            0 => {
+                let (left, more) = clean(page, tick, "idle", size)?;
+                retained = left;
+                writes = 0;
+                pending = more;
+                continuing = more;
+                continue;
+            }
+            1 => continuing = false,
+            2 => {
+                if pending || writes > 0 {
+                    while clean(page, tick, "close", size)?.1 {}
+                }
+                break;
+            }
+            _ => return Err("worker input failed"),
+        }
+        let input = steps.next().ok_or("missing step")?;
+        let (time, action) = input.split_once(':').ok_or("invalid step")?;
+        let now = time.parse::<i64>().map_err(|_| "invalid time")?;
+        if now < tick { return Err("clock regression"); }
+        tick = now;
+        let start = unsafe { retry_clock() };
+        let status = if action == "timer" {
+            pending = true;
+            "timer"
+        } else {
+            let result = retry::dispatch(page, spec, history, action, true, Some(tick))?;
+            if result == "applied" || result == "unchanged" {
+                retained += 1;
+                writes += 1;
+                if writes >= 32 { pending = true; }
+            }
+            result
+        };
+        let elapsed = unsafe { retry_clock() } - start;
+        if pending && mode == "inline" {
+            retained = clean(page, tick, "inline", None)?.0;
+            writes = 0;
+            pending = false;
+        }
+        println!("ack {} {} {} {}", status, history.cursor, history.entries.len(), elapsed);
+        flush()?;
+    }
+    eprintln!("scheduler {} {}", unsafe { retry_scheduler() } - wait, unsafe { retry_clock() } - started);
+    Ok(())
+}
