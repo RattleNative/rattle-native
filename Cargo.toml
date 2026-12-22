@@ -19,7 +19,11 @@ sqlite = ["dep:rusqlite"]
 gpu = ["desktop", "dep:vello", "dep:wgpu", "dep:pollster", "sdl3/raw-window-handle"]
 desktop = ["dep:sdl3", "dep:taffy", "dep:pangocairo", "dep:unicode-segmentation"]
 
+software-drawing = ["dep:cosmic-text", "dep:tiny-skia"]
+
 [dependencies]
+cosmic-text = { version = "0.19", optional = true }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"], optional = true }
 rusqlite = { version = "0.40.2", features = ["functions", "hooks"], default-features = false, optional = true }
 vello = { version = "0.12.1", default-features = false, features = ["wgpu"], optional = true }
 wgpu = { version = "30", default-features = false, features = ["vulkan"], optional = true }
@@ -40,3 +44,8 @@ required-features = ["desktop"]
 name = "drawing"
 required-features = ["desktop"]
 test = true
+
+[[bench]]
+name = "drawing"
+harness = false
+required-features = ["software-drawing"]

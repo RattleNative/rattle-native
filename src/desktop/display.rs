@@ -210,6 +210,7 @@ impl<T> DisplayList<T> {
             .flat_map(|layer| layer.commands.iter());
         backend.draw(self.viewport, damage, commands)
     }
+    #[cfg(feature = "desktop")]
     pub fn stats(&self, damage: &[Pixels]) -> (usize, usize) {
         if damage.is_empty() {
             return (0, 0);

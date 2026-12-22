@@ -37,6 +37,10 @@ jobs:
           pkg-config --modversion sqlite3
           cargo test --locked --no-default-features --features sqlite
           bash tests/crate-compat.sh
+      - name: Offscreen software drawing without SDL or Cairo
+        run: |
+          cargo test --locked --no-default-features --features software-drawing
+          bash tests/drawing-consumer.sh software-drawing
 
   regression:
     name: Rust and Rattle regression

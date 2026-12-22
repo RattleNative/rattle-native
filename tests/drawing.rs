@@ -1,4 +1,10 @@
-#![cfg(feature = "desktop")]
+#![cfg(any(feature = "desktop", feature = "software-drawing"))]
+
+// Cargo's drawing example requires desktop. Run its same three-scale
+// regression here when testing only the software backend.
+#[cfg(not(feature = "desktop"))]
+#[path = "../examples/drawing.rs"]
+mod example;
 
 use rattle_native::desktop::drawing::{
     Bounds, Canvas, Font, Ink, PixelFormat, Pixels, Slot, Viewport,
@@ -279,4 +285,143 @@ fn stale_runs_cannot_replace_or_append_layers() {
     canvas.replay_full().unwrap();
     assert_eq!(pixel(&mut canvas, 2, 2), 0xffff0000);
     assert_eq!(old.size(), size);
+}
+
+#[test]
+#[cfg(not(feature = "desktop"))]
+fn partial_replay_matches_full_inside_sparse_damage_only() {
+    for pixels in [(32, 16), (40, 20), (64, 32)] {
+        let vp = Viewport {
+            size: (32, 16),
+            pixels,
+        };
+        let mut canvas = Canvas::new(vp).unwrap();
+        canvas.set_background(0x102030);
+        canvas.replay_full().unwrap();
+        canvas.set_background(0x432112);
+        let bounds = Bounds::new(0., 0., 32., 16.);
+        let run = canvas
+            .text_context()
+            .layout("Aa", Font::new("monospace", 9.))
+            .unwrap();
+        canvas
+            .set_layer(Slot::Content(0), bounds, |layer| {
+                layer.clipped(Bounds::new(4., 0., 24., 16.), |l| {
+                    l.fill(Bounds::new(-4., 4., 40., 8.), 0., 0x1289ea);
+                    l.fill(Bounds::new(6.25, 2., 14.5, 11.), 0., 0xd2ac15);
+                    l.fill(bounds, 3., Ink::new(0x0088ff, 0.25));
+                    l.text((7., 1.), &run, 0xffffff);
+                });
+            })
+            .unwrap();
+        let damage = [
+            Pixels {
+                x: 2,
+                y: 1,
+                w: pixels.0 - 5,
+                h: 4,
+            },
+            Pixels {
+                x: 6,
+                y: 7,
+                w: pixels.0 - 8,
+                h: pixels.1 - 9,
+            },
+        ];
+        canvas.replay(&damage).unwrap();
+        let partial = canvas.pixels().unwrap().bytes().to_owned();
+        canvas.replay_full().unwrap();
+        let full = canvas.pixels().unwrap();
+        for y in 0..pixels.1 {
+            for x in 0..pixels.0 {
+                let i = y as usize * full.stride + x as usize * 4;
+                let inside = damage
+                    .iter()
+                    .any(|r| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y));
+                let expected = if inside {
+                    &full.bytes()[i..i + 4]
+                } else {
+                    &0xff102030u32.to_ne_bytes()
+                };
+                assert_eq!(&partial[i..i + 4], expected, "at ({x}, {y}) in {pixels:?}");
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "desktop"))]
+#[test]
+fn software_rejects_font_sizes_that_underflow_the_shaper() {
+    let text = Canvas::new(VP).unwrap().text_context();
+    for size in [f64::MIN_POSITIVE, 0., -1., f64::INFINITY, 4097.] {
+        assert!(text.layout("test", Font::new("Monospace", size)).is_err());
+    }
+}
+
+#[cfg(not(feature = "desktop"))]
+#[test]
+fn software_keeps_paragraph_separators_on_one_line_with_original_byte_offsets() {
+    let text = Canvas::new(VP).unwrap().text_context();
+    let font = Font::new("Monospace", 15.);
+    for separator in [
+        '\u{2029}', '\u{85}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{2028}', '\n', '\r', '\t',
+    ] {
+        let label = format!("a{separator}אב");
+        let run = text.layout(&label, font).unwrap();
+        for byte in 0..=label.len() {
+            assert_eq!(
+                run.cursor(byte).is_some(),
+                label.is_char_boundary(byte),
+                "{label:?} at {byte}"
+            );
+        }
+        assert_eq!(run.cursor(label.len()).unwrap().y, 0.);
+    }
+}
+
+#[test]
+fn strong_carets_keep_a_left_to_right_paragraph_with_embedded_rtl() {
+    let context = Canvas::new(VP).unwrap().text_context();
+    let layout = |s| context.layout(s, Font::new("Monospace", 15.)).unwrap();
+    for label in ["", " ", "אבג", "אבג abc", "abc אבג", "123 אבג", "مرحبا"] {
+        let run = layout(label);
+        assert_eq!(run.cursor(0).unwrap().x, 0., "{label:?}");
+        assert!(
+            (run.cursor(label.len()).unwrap().x - run.size().0).abs() < 0.01,
+            "{label:?}"
+        );
+        for byte in 0..=label.len() {
+            assert_eq!(run.cursor(byte).is_some(), label.is_char_boundary(byte));
+        }
+    }
+
+    // A number before the first strong RTL character must stay visible.
+    let digits = layout("123 אבג");
+    let first = digits.cursor(1).unwrap().x;
+    let second = digits.cursor(2).unwrap().x;
+    assert!(0. < first && first < second && second < digits.size().0);
+
+    let arabic = layout("ا ب");
+    let before_last = arabic.cursor("ا ".len()).unwrap().x;
+    assert!(before_last > 0. && before_last < arabic.cursor("ا".len()).unwrap().x);
+
+    // Strong positions on both sides of the embedded Hebrew span follow
+    // the LTR host. Inside the span the logical offsets move right to left.
+    let s = "abc אבג def";
+    let run = layout(s);
+    let x = |prefix: &str| run.cursor(prefix.len()).unwrap().x;
+    assert!(x("abc ") < x("abc אב"));
+    assert!(x("abc אב") < x("abc א"));
+    assert!(x("abc א") < x("abc אבג"));
+}
+
+#[test]
+fn leading_rtl_does_not_reverse_the_paragraph() {
+    let context = Canvas::new(VP).unwrap().text_context();
+    let run = context
+        .layout("אבג abc", Font::new("Monospace", 15.))
+        .unwrap();
+    let start_latin = run.cursor("אבג ".len()).unwrap().x;
+    assert!(start_latin > run.cursor("א".len()).unwrap().x);
+    assert!(start_latin < run.cursor("אבג a".len()).unwrap().x);
 }
