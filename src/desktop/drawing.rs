@@ -323,3 +323,45 @@ impl Canvas {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_and_borrow_preserve_source_row_padding() {
+        let vp = Viewport {
+            size: (3, 2),
+            pixels: (3, 2),
+        };
+        let mut canvas = Canvas::new(vp).unwrap();
+        // A normal ARGB32 allocation often has no padding. Force four extra bytes.
+        canvas.backend.surface =
+            cairo::ImageSurface::create_for_data(vec![0xa5u8; 32], cairo::Format::ARgb32, 3, 2, 16)
+                .unwrap();
+        canvas.set_background(0x123456);
+        canvas.replay_full().unwrap();
+        {
+            let mut buf = canvas.pixels().unwrap();
+            assert_eq!(buf.stride, 16);
+            for row in buf.bytes().chunks_exact(buf.stride) {
+                assert_eq!(&row[..12], 0xff123456u32.to_ne_bytes().repeat(3));
+                assert_eq!(&row[12..], &[0xa5; 4]);
+            }
+            buf.bytes_mut()[..4].copy_from_slice(&0xff000000u32.to_ne_bytes());
+        }
+        canvas.set_background(0xabcdef);
+        canvas
+            .replay(&[Pixels {
+                x: 0,
+                y: 1,
+                w: 3,
+                h: 1,
+            }])
+            .unwrap();
+        let buf = canvas.pixels().unwrap();
+        assert_eq!(&buf.bytes()[..4], &0xff000000u32.to_ne_bytes());
+        assert_eq!(&buf.bytes()[16..28], 0xffabcdefu32.to_ne_bytes().repeat(3));
+        assert_eq!(&buf.bytes()[28..], &[0xa5; 4]);
+    }
+}
