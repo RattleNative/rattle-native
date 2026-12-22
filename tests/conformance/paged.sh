@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 modes=(--window --edit --bench --bench-journals --bench-io --bench-wal --bench-passive
        --bench-hybrid --bench-async-hybrid --bench-backpressure --bench-adaptive --bench-soak
        --bench-reclaim --bench-limits --recover-limit --retry-check --retention-check --schedule-check --segment-check
-       --adaptive-retention-check --wal-check)
+       --adaptive-retention-check --wal-check --regression-check)
 valid=false
 for option in "${modes[@]}"; do
     if [[ ${1:-} == "$option" ]]; then valid=true; break; fi
@@ -60,10 +60,14 @@ if [[ $editable == true ]]; then
     set -- --window
 fi
 python3 -I tests/conformance/paged.py "$run" "$@" | tee -a "$run/results.txt"
-if [[ $mode == --edit ]]; then
+if [[ $mode == --edit || $mode == --regression-check ]]; then
     python3 -I tests/conformance/editable.py "$run" | tee -a "$run/results.txt"
 fi
-if [[ $mode == --bench* || $mode == --recover-limit ]]; then
+if [[ $mode == --regression-check ]]; then
+    # Build one synthetic viewer, then give both suites private edit copies.
+    tests/conformance/wal-recovery.sh "$run" | tee -a "$run/results.txt"
+    tests/conformance/retry.sh "$run" "$mode" | tee -a "$run/results.txt"
+elif [[ $mode == --bench* || $mode == --recover-limit ]]; then
     tests/conformance/paged-bench.sh "$run" "$mode"
     if [[ $mode == --bench-wal ]]; then tests/conformance/wal-recovery.sh "$run"; fi
 elif [[ $mode == --wal-check ]]; then

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-if (( $# > 1 )) || [[ -n ${1:-} && $1 != --window ]]; then
-    echo "usage: $0 [--window]" >&2
+if (( $# > 1 )) || [[ -n ${1:-} && $1 != --window && $1 != --regression ]]; then
+    echo "usage: $0 [--window|--regression]" >&2
     exit 2
 fi
 mkdir -p out
@@ -42,4 +42,7 @@ python3 -I tests/conformance/check.py "$run" | tee "$run/results.txt"
 python3 -I tests/conformance/virtual.py "$run" | tee -a "$run/results.txt"
 if [[ ${1:-} == --window ]]; then
     tests/conformance/window.sh "$run"
+elif [[ ${1:-} == --regression ]]; then
+    tests/conformance/paged.sh --regression-check 2>&1 | tee -a "$run/results.txt"
+    echo "PASS headless regression" | tee -a "$run/results.txt"
 fi
