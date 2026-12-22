@@ -53,6 +53,7 @@ pub struct TextContext(Rc<()>);
 pub struct TextRun {
     context: Rc<()>,
     buffer: Rc<Buffer>,
+    ink_index: Option<Rc<RefCell<InkIndex>>>,
     prefix: usize,
     width: f64,
     height: f64,
@@ -113,10 +114,15 @@ impl TextContext {
                 buffer.set_text(&line, &attrs, Shaping::Advanced, None);
                 buffer.shape_until_scroll(&mut fonts.system, false);
             }
-            let width = buffer.layout_runs().next().map_or(0., |line| line.line_w);
+            let (width, count) = buffer
+                .layout_runs()
+                .next()
+                .map_or((0., 0), |line| (line.line_w, line.glyphs.len()));
             Ok(TextRun {
                 context: self.0.clone(),
                 buffer: Rc::new(buffer),
+                // Short labels and terminal cells don't need an index.
+                ink_index: (count >= 64).then(Default::default),
                 prefix,
                 width: width as f64,
                 height: metrics.line_height as f64,
@@ -331,6 +337,59 @@ fn position_glyph(glyph: &LayoutGlyph, origin: (f32, f32), sx: f32, sy: f32) -> 
     glyph.physical((origin.0 * sx + x * (sx - sy), origin.1 * sy), sy)
 }
 
+fn resampled_edge(x: i32, offset: i32, sx: f32, sy: f32) -> u32 {
+    (x as f32 + (offset as f32 * sx / sy)).round() as u32
+}
+
+// Bounds in draw order, not text order. A later glyph can reach back across
+// several earlier ones (negative bearings, marks, or bidirectional shaping).
+#[derive(Debug, Default)]
+struct InkIndex {
+    placement: ((f32, f32), f32, f32),
+    spans: Vec<(u32, u32)>,
+}
+
+impl InkIndex {
+    fn record(&mut self, x: i32, image: Option<&SwashImage>, sx: f32, sy: f32) {
+        let mut span = (u32::MAX, 0);
+        if let Some(image) = image.filter(|i| i.placement.width > 0 && i.placement.height > 0) {
+            let p = image.placement;
+            let edge = |offset| {
+                if sx == sy {
+                    x.saturating_add(offset).max(0) as u32
+                } else {
+                    resampled_edge(x, offset, sx, sy)
+                }
+            };
+            span = (edge(p.left), edge(p.left.saturating_add_unsigned(p.width)));
+        }
+        self.spans.push(span);
+    }
+
+    fn finish(&mut self) {
+        // Prefix maxima and suffix minima make both searches monotonic without
+        // sorting, dropping overlapping glyphs, or changing their blend order.
+        let mut right = 0;
+        for (_, end) in &mut self.spans {
+            right = right.max(*end);
+            *end = right;
+        }
+        let mut left = u32::MAX;
+        for (start, _) in self.spans.iter_mut().rev() {
+            left = left.min(*start);
+            *start = left;
+        }
+    }
+
+    fn visible(&self, clip: Pixels) -> std::ops::Range<usize> {
+        let start = self.spans.partition_point(|&(_, right)| right <= clip.x);
+        let end = self
+            .spans
+            .partition_point(|&(left, _)| left < clip.x + clip.w);
+        start..end.max(start)
+    }
+}
+
 impl Renderer {
     pub(super) fn new((w, h): (u32, u32)) -> Result<Self, Error> {
         let invalid = || Error("canvas too large".into());
@@ -366,16 +425,35 @@ impl Renderer {
         FONTS.with_borrow_mut(|fonts| {
             for line in run.buffer.layout_runs() {
                 let baseline = (origin.0 as f32, origin.1 as f32 + line.line_y);
-                for glyph in line.glyphs {
+                let mut index = run.ink_index.as_ref().map(|index| index.borrow_mut());
+                let placement = (baseline, sx, sy);
+                let mut recording = None;
+                let glyphs = match index.as_deref_mut() {
+                    Some(index) if index.placement == placement => {
+                        &line.glyphs[index.visible(clip)]
+                    }
+                    Some(index) => {
+                        index.spans.clear();
+                        index.spans.reserve(line.glyphs.len());
+                        recording = Some(index);
+                        line.glyphs
+                    }
+                    None => line.glyphs,
+                };
+                for glyph in glyphs {
                     let g = position_glyph(glyph, baseline, sx, sy);
                     // The common case needs neither resampling nor per-pixel
                     // clipping. Clip each monochrome glyph in source space.
-                    if sx == sy {
-                        let Some(image) = self.cache.get_image(&mut fonts.system, g.cache_key)
-                        else {
-                            continue;
-                        };
-                        if image.content == SwashContent::Mask {
+                    if sx == sy || recording.is_some() {
+                        let image = self
+                            .cache
+                            .get_image(&mut fonts.system, g.cache_key)
+                            .as_ref();
+                        if let Some(index) = recording.as_deref_mut() {
+                            index.record(g.x, image, sx, sy);
+                        }
+                        let Some(image) = image else { continue };
+                        if sx == sy && image.content == SwashContent::Mask {
                             draw_mask(
                                 &mut self.image,
                                 image,
@@ -407,8 +485,7 @@ impl Renderer {
                                 }
                                 (col, col + 1)
                             } else {
-                                let edge =
-                                    |v: i32| (g.x as f32 + (v as f32 * sx / sy)).round() as u32;
+                                let edge = |v| resampled_edge(g.x, v, sx, sy);
                                 (edge(x).max(clip.x), edge(x + 1).min(clip.x + clip.w))
                             };
                             let alpha = (u32::from(color.a()) * opacity + 127) / 255;
@@ -419,6 +496,10 @@ impl Renderer {
                             }
                         },
                     );
+                }
+                if let Some(index) = recording {
+                    index.finish();
+                    index.placement = placement;
                 }
             }
         });
@@ -603,6 +684,88 @@ mod tests {
         glyph.x = 3.;
         glyph.x_offset = 5. / glyph.font_size;
         assert_eq!(position_glyph(&glyph, (1., 0.), 2., 1.).x, 18);
+    }
+
+    #[test]
+    fn ink_index_keeps_overhangs_and_marks_in_draw_order() {
+        let mut index = InkIndex::default();
+        let mut image = SwashImage::new();
+        image.placement.height = 1;
+        // A base extends past the next glyph. A later mark with a negative
+        // bearing reaches back over both. The empty glyph has no image.
+        for (x, left, width) in [(0, 0, 3), (5, 0, 12), (12, 0, 3), (17, -10, 2)] {
+            image.placement.left = left;
+            image.placement.width = width;
+            index.record(x, Some(&image), 1., 1.);
+        }
+        index.record(18, None, 1., 1.);
+        index.finish();
+        let strip = |x| Pixels {
+            x,
+            y: 0,
+            w: 1,
+            h: 1,
+        };
+        assert_eq!(index.visible(strip(7)), 1..4);
+        assert!(index.visible(strip(16)).contains(&1));
+        assert!(index.visible(strip(3)).is_empty());
+        assert!(index.visible(strip(17)).is_empty());
+    }
+
+    #[test]
+    fn narrow_replay_of_scrolled_text_fetches_only_visible_glyphs() {
+        let context = TextContext::new();
+        let text = "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 a\u{301} אבג "
+            .repeat(12);
+        let run = context.layout(&text, Font::new("monospace", 16.)).unwrap();
+        let mut unindexed = run.clone();
+        unindexed.ink_index = None;
+        let mut renderer = Renderer::new((96, 32)).unwrap();
+        let full = Pixels {
+            x: 0,
+            y: 0,
+            w: 96,
+            h: 32,
+        };
+        let strip = Pixels {
+            x: 27,
+            w: 18,
+            ..full
+        };
+        for (scroll, scale) in [
+            (-300., (1., 1.)),
+            (-617.5, (1., 1.)),
+            (-617.5, (1.5, 1.)),
+            (-617.5, (1., 1.5)),
+        ] {
+            let origin = (scroll, 0.);
+            let ink = Ink::from(0xffffff);
+            renderer.image.fill(tiny_skia::Color::BLACK);
+            renderer.text(&unindexed, origin, ink, full, scale);
+            let reference = renderer.image.clone();
+            renderer.image.fill(tiny_skia::Color::BLACK);
+            renderer.text(&run, origin, ink, full, scale);
+            assert_eq!(renderer.image.data(), reference.data());
+            // An empty image cache makes even ordinary lookups observable.
+            renderer.cache.image_cache.clear();
+            renderer.image.fill(tiny_skia::Color::BLACK);
+            renderer.text(&run, origin, ink, strip, scale);
+            let lookups = renderer.cache.image_cache.len();
+            assert!(
+                (1..=8).contains(&lookups),
+                "fetched {lookups} distinct glyphs"
+            );
+            for y in 0..full.h {
+                for x in 0..full.w {
+                    let expected = if (strip.x..strip.x + strip.w).contains(&x) {
+                        reference.pixel(x, y).unwrap().red()
+                    } else {
+                        0
+                    };
+                    assert_eq!(renderer.image.pixel(x, y).unwrap().red(), expected);
+                }
+            }
+        }
     }
 
     #[test]
