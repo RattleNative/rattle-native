@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-modes=(--window --edit --wal-check)
+modes=(--window --edit --bench --bench-journals --bench-io --bench-wal --bench-passive
+       --bench-hybrid --bench-async-hybrid --bench-backpressure --bench-adaptive --bench-soak
+       --bench-reclaim --bench-limits --recover-limit --wal-check)
 valid=false
 for option in "${modes[@]}"; do
     if [[ ${1:-} == "$option" ]]; then valid=true; break; fi
@@ -30,7 +32,7 @@ rustc --edition 2024 tests/conformance/page_reference.rs \
 # build has replaced build/rattle. Honor an explicit toolchain root.
 mode=${1:-}
 editable=false
-if [[ $mode == --edit || $mode == --wal-check ]]; then editable=true; fi
+if [[ $mode == --edit || $mode == --bench* || $mode == --recover-limit || $mode == --wal-check ]]; then editable=true; fi
 if [[ $editable == true && -z ${RATTLE_ROOT:-} && -x ../rattle/rattle/build/stage5/rattle ]]; then
     stage=$(realpath ../rattle/rattle/build/stage5)
     export RATTLE_ROOT="$run/toolchain"
@@ -60,7 +62,10 @@ python3 -I tests/conformance/paged.py "$run" "$@" | tee -a "$run/results.txt"
 if [[ $mode == --edit ]]; then
     python3 -I tests/conformance/editable.py "$run" | tee -a "$run/results.txt"
 fi
-if [[ $mode == --wal-check ]]; then
+if [[ $mode == --bench* || $mode == --recover-limit ]]; then
+    tests/conformance/paged-bench.sh "$run" "$mode"
+    if [[ $mode == --bench-wal ]]; then tests/conformance/wal-recovery.sh "$run"; fi
+elif [[ $mode == --wal-check ]]; then
     tests/conformance/wal-recovery.sh "$run"
 elif [[ ${1:-} == --window ]]; then
     tests/conformance/paged-window.sh "$run"
