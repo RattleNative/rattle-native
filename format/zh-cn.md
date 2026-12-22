@@ -184,7 +184,7 @@ Ctrl+Z 撤销一批，Ctrl+Shift+Z 或 Ctrl+Y 重做。单元格保存和批量�
 
 运行 `nice -n 15 ./tests/conformance/run.sh --regression` 可执行无窗口回归测试。流程先检查包重放与虚拟列表，再运行 `./tests/conformance/paged.sh --regression-check`，用合成数据副本检查分页、编辑、WAL 恢复、重试和操作记录清理。第二条命令也可以单独运行。两者遇到失败就停止，均不打开窗口，不等待主机负载降低，也不执行延迟测量。
 
-每次推送和提交拉取请求时，[GitHub Actions](../.github/workflows/headless.yml) 会分开执行源码检查和完整的无窗口回归测试。回归任务先校验[预览版工具链](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1)的 SHA-256，再解压并运行上述测试、依赖编译器的 Rust 测试和 TSX 集成测试。性能测试仍需手动运行。
+每次推送和提交拉取请求时，[GitHub Actions](../.github/workflows/headless.yml) 会分开执行源码检查和完整的无窗口回归测试。回归任务先校验[预览版工具链](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1)的 SHA-256，再解压并运行上述测试、依赖编译器的 Rust 测试和 TSX 集成测试。性能测试仍需手动运行。Bazel 可以复用推送到 `main` 并通过测试的构建产物。拉取请求只能读取缓存。命中缓存后仍会运行全部测试。
 
 完整流程输出的第一个目录中有 `results.txt`，记录各阶段的输出路径。`Retry evidence` 指向的目录中有五份独立的 `recovery.csv`，成功后会生成 `regression.json`，涵盖 30 个恢复用例和三种对照。若需测量性能，请在主机空闲时另行执行上面的各项命令，例如 `./tests/conformance/paged.sh --adaptive-retention-check`。
 
