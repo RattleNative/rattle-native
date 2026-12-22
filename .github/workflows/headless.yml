@@ -37,3 +37,50 @@ jobs:
           pkg-config --modversion sqlite3
           cargo test --locked --no-default-features --features sqlite
           bash tests/crate-compat.sh
+
+  regression:
+    name: Rust and Rattle regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: native
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: RattleNative/rattle
+          ref: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+          path: rattle
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Verify the preview compiler, library inputs and Bazel
+        working-directory: rattle/rattle
+        run: |
+          grep -qw avx2 /proc/cpuinfo
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/rattle.tar.gz" \
+            https://github.com/RattleNative/rattle-native/releases/download/ci-rattle-3237c1496bb7-1/rattle-ci-3237c1496bb7-linux-x86_64.tar.gz
+          echo "b6799b90e4229a73c066beb30dbe370b49495d7e2e8eb8a2dbd7f0b24bb63656  $RUNNER_TEMP/rattle.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/rattle.tar.gz"
+          (cd build/stage5 && sha256sum -c ../SHA256SUMS)
+          curl -fsSL --retry 3 -o build/bazel \
+            https://releases.bazel.build/9.3.1/release/bazel-9.3.1-linux-x86_64
+          echo '7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c  build/bazel' | sha256sum -c -
+          chmod +x build/bazel
+      - name: Prepare dependencies for the offline reference builds
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          cargo build --locked --target-dir target/headless --no-default-features --features sqlite
+      - name: Bundle replay, paging, edits, WAL and receipt recovery
+        run: ./tests/conformance/run.sh --regression
+      - name: Compiler-dependent Rust pipeline and TSX integration
+        run: |
+          RTNC="$PWD/bazel-bin/compiler/rtnc" cargo test --locked --target-dir target/headless \
+            --no-default-features --features sqlite --test pipeline -- --ignored
+          ./rattle-native test-tsx
