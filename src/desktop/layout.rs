@@ -1,4 +1,4 @@
-//! Map the checked rsh tree to flex boxes. Layout, painting and pointer
+//! Map the checked Rattle Native tree to flex boxes. Layout, painting and pointer
 //! dispatch all use these same boxes, including generated list controls.
 use super::{Target, View, display::Viewport};
 use crate::{Cell, ListAction, Node, Runtime};

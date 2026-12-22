@@ -22,7 +22,14 @@ for (const page of ["README.md", "tsx.md"]) {
       const text = read(path);
       const targets = links(text);
       for (const target of targets) {
-        assert.ok(statSync(join(dirname(path), target)).isFile(), `${path} → ${target}`);
+        const [relative, anchor] = target.split("#");
+        const file = relative ? join(dirname(path), relative) : path;
+        assert.ok(statSync(file).isFile(), `${path} → ${target}`);
+        if (anchor) {
+          const headings = Array.from(read(file).matchAll(/^#{1,6} (.+)$/gm), match =>
+            match[1].trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, "").replaceAll(" ", "-"));
+          assert.ok(headings.includes(anchor), `${path} → ${target}`);
+        }
       }
       const examples = text.match(/```[\s\S]*?```/g);
       const structure = { targets, examples, sections: text.match(/^## /gm).length };

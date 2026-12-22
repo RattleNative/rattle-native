@@ -31,11 +31,11 @@ export default (
 
 ## 編譯 TSX 與 Tailwind
 
-預設型別檢查器為 `tsgo`。設定 `RSH_TS_ENGINE=tsrs` 即可試用 Rust 移植版。兩者都會在建置時使用 Node.js。以下依序檢視產生的 DSL、編譯並開啟編譯檔。
+預設型別檢查器為 `tsgo`。設定 `RTN_TS_ENGINE=tsrs` 即可試用 Rust 移植版。兩者都會在建置時使用 Node.js。以下依序檢視產生的 DSL、編譯並開啟編譯檔。
 
 ```sh
 ./rattle-native transpile examples/tailwind.tsx
-RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 ./rattle-native run out/tailwind.tsx.rshb
 ```
 
@@ -115,7 +115,7 @@ Tab 與 Shift+Tab 可切換焦點。用方向鍵移到選項，按 Enter 確認�
 
 執行 `./rattle-native bench-paging --edits`，比較十萬筆書目在啟用與停用 FTS5 時貼上、復原與重做的延遲。每種情境都使用 `out/` 下的獨立暫存資料庫。暖機 4 次後取樣 40 次，CSV 以毫秒列出中位數與第 95 百分位數，不含初始化與繪圖。在 Linux 上，RSS 是各批次之間取樣的整個程序常駐記憶體量，單位為 KiB。執行佇列百分比則估算等待 CPU 排程的時間占比。
 
-**桌面寫入佇列（實驗功能）**。執行 `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` 即可用暫存資料試用。預設仍為同步儲存。使用 `run` 開啟 SQLite 分頁表格時，佇列最多容納 8 筆操作，包含處理中的一筆，額滿時會提示。編輯、貼上、復原和重做依序執行，每次提交成功後才更新表格。其他輸入可能需要等到佇列清空。
+**桌面寫入佇列（實驗功能）**。執行 `RTN_TABLE_WRITES=queued ./rattle-native demo-paging --fts` 即可用暫存資料試用。預設仍為同步儲存。使用 `run` 開啟 SQLite 分頁表格時，佇列最多容納 8 筆操作，包含處理中的一筆，額滿時會提示。編輯、貼上、復原和重做依序執行，每次提交成功後才更新表格。其他輸入可能需要等到佇列清空。
 
 關閉視窗時會等待已接受的寫入完成。寫入失敗時，視窗會保持開啟並取消後續排隊的操作。按 Ctrl+S 只重試失敗的那一筆，或按 Esc 確認錯誤後回到草稿。處理完畢後可再次關閉視窗。
 

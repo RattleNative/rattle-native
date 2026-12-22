@@ -4,6 +4,8 @@
 
 Rattle Native is an experimental framework for native desktop apps. Write your UI in TSX, compile it with Rattle, and run the resulting `.rshb` bundle with Rust. The compiler resolves `@rattlenative/core` and `@rattlenative/ui` locally. Existing projects can keep using `./rsh`, `rsh`, and `rsh/ui`.
 
+Use `./rtn` as a shortcut for `./rattle-native`. Both launchers accept the same arguments. Settings such as `RTN_RENDERER` take precedence over their `RSH_*` equivalents. The launcher and runtime use the old value only when the new variable is unset.
+
 [TSX, components, and data](tsx.md)
 
 ## Set up the toolchain
@@ -22,7 +24,7 @@ The launcher prefers `../rattle/rattle/build/bazel`. Set `BAZEL` to override it.
 Use `./rattle-native` to run the local launcher. On a machine without a display, run just the first command. It prints the initial state and the result of each action.
 
 ```sh
-./rattle-native inspect examples/board.rsh @toggle @toggle
+./rtn inspect examples/board.rsh @toggle @toggle
 ./rattle-native run examples/board.rsh
 ```
 
@@ -53,6 +55,14 @@ With Python 3 installed, run either command. Each creates a separate temporary S
 Focus the table and press End. The last eight rows appear. In the terminal, look for `page 99992..100000 of 100000 (8 resident)`. Sorting by page count keeps ID 100000 selected. Searching for `099999` then leaves one matching title.
 
 ![The last eight books with ID 100000 selected](../paged.png)
+
+## Cargo and Bazel dependencies
+
+The Cargo package and Bazel module are named `rattle_native`. To keep existing `use rsh::…` imports, add `package = "rattle_native"` to the `rsh` dependency in `Cargo.toml`. To keep `@rsh//…` labels, use `bazel_dep(name = "rattle_native", repo_name = "rsh")` and update the module name in overrides.
+
+The launcher uses `//compiler:rtnc`. Building `//compiler:rshc` still produces the same compiler at `bazel-bin/compiler/rshc` for existing scripts.
+
+[Dependency examples](../../README.md#cargo-and-bazel-dependencies)
 
 ## Verify your changes
 

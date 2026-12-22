@@ -16,8 +16,13 @@ require_tsx() {
     fi
 }
 
+# Also materialize the original binary path used by existing scripts.
+build_compiler() {
+    "$bazel" build //compiler:rtnc //compiler:rshc
+}
+
 renderer_flags=()
-if [[ ${RSH_RENDERER:-} == vello ]]; then
+if [[ ${RTN_RENDERER-${RSH_RENDERER:-}} == vello ]]; then
     renderer_flags=(--features gpu)
 fi
 
@@ -39,13 +44,14 @@ case ${1:-} in
         ;;
     test-tsx)
         require_tsx
-        "$bazel" build //compiler:rshc
+        build_compiler
         cargo build --locked --target-dir target/headless --no-default-features --features sqlite
         node --test tsx/*.test.mjs
         ;;
     test)
-        "$bazel" build //compiler:rshc
-        RSHC="$PWD/bazel-bin/compiler/rshc" cargo test --locked --target-dir target/headless --no-default-features --features sqlite -- --include-ignored
+        build_compiler
+        RTNC="$PWD/bazel-bin/compiler/rtnc" cargo test --locked --target-dir target/headless --no-default-features --features sqlite -- --include-ignored
+        bash tests/crate-compat.sh
         ;;
     demo-paging)
         shift
@@ -69,18 +75,18 @@ case ${1:-} in
         cargo build --locked --release --target-dir target/headless --no-default-features --features sqlite
         if [[ ${1:-} == --edits ]]; then
             rustc --edition 2024 -O bench/edits.rs -L dependency=target/headless/release/deps \
-                --extern rsh=target/headless/release/librsh.rlib -o out/edits-bench
+                --extern rattle_native=target/headless/release/librattle_native.rlib -o out/edits-bench
             python3 bench/paged.py target/headless/release/rattle-native "$bundle" --bench-edits out/edits-bench
             exit 0
         fi
         rustc --edition 2024 -O bench/paging.rs -L dependency=target/headless/release/deps \
-            --extern rsh=target/headless/release/librsh.rlib -o out/paging-bench
+            --extern rattle_native=target/headless/release/librattle_native.rlib -o out/paging-bench
         python3 bench/paged.py target/headless/release/rattle-native "$bundle" --bench "$@"
         ;;
     bench-data)
         bundle=$(./rattle-native build examples/todo.rsh)
         cargo build --locked --release --target-dir target/headless --no-default-features --lib
-        rustc --edition 2024 -O bench/data.rs --extern rsh=target/headless/release/librsh.rlib -o out/list-bench
+        rustc --edition 2024 -O bench/data.rs --extern rattle_native=target/headless/release/librattle_native.rlib -o out/list-bench
         python3 bench/data.py "$bundle" memory sync background
         ;;
     bench-scroll)
@@ -121,7 +127,7 @@ case ${1:-} in
             *.rsh) ;;
             *) echo "usage: ./rattle-native dev FILE.tsx|FILE.rsh [--data-dir DIR]" >&2; exit 2 ;;
         esac
-        "$bazel" build //compiler:rshc
+        build_compiler
         exec cargo run --locked --quiet "${renderer_flags[@]}" -- dev "$source" "$@"
         ;;
     build|run|inspect|index)
@@ -132,15 +138,15 @@ case ${1:-} in
         if [[ "$source" == *.rshb || "$source" == *.pshb ]]; then
             bundle=$source
         else
-            "$bazel" build //compiler:rshc
+            build_compiler
             bundle="out/$(basename "$source" .rsh).rshb"
             tmp=$(mktemp out/bundle.XXXXXX)
             trap 'rm -f "$tmp"' EXIT
             if [[ "$source" == *.tsx ]]; then
                 require_tsx
-                node tsx/cli.mjs "$source" bazel-bin/compiler/rshc > "$tmp"
+                node tsx/cli.mjs "$source" bazel-bin/compiler/rtnc > "$tmp"
             else
-                bazel-bin/compiler/rshc < "$source" > "$tmp"
+                bazel-bin/compiler/rtnc < "$source" > "$tmp"
             fi
             mv "$tmp" "$bundle"
         fi

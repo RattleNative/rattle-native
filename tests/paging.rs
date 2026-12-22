@@ -1,5 +1,5 @@
 #![cfg(feature = "sqlite")]
-use rsh::{Runtime, bridge::Field};
+use rattle_native::{Runtime, bridge::Field};
 use rusqlite::Connection;
 use std::path::PathBuf;
 

@@ -1,22 +1,22 @@
-use rsh::RowChange;
+use rattle_native::RowChange;
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct SearchInput { query: String, limit: i64 }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct SearchResult { matches: i64, summary: String, titles: Vec<String> }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Book { id: i64, title: String, author: String, pages: i64 }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct BrowseInput { order: i64 }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Shelf { books: Vec<Book>, summary: String }
 }
 
@@ -80,23 +80,23 @@ fn search(input: SearchInput) -> Result<SearchResult, String> {
     })
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Reading { id: i64, title: String, author: String, star: String }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Sample { limit: i64 }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct ReadingList { entries: Vec<Reading> }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Rename { title: String }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct BookForm { title: String, author: String }
 }
 
@@ -146,8 +146,8 @@ fn load_reading(input: Sample) -> Result<ReadingList, String> {
     Ok(ReadingList { entries })
 }
 
-pub fn bridge() -> Result<rsh::Bridge, &'static str> {
-    let mut bridge = rsh::Bridge::default();
+pub fn bridge() -> Result<rattle_native::Bridge, &'static str> {
+    let mut bridge = rattle_native::Bridge::default();
     crate::planner::register(&mut bridge)?;
     crate::study::register(&mut bridge)?;
     bridge.register("search", search)?;

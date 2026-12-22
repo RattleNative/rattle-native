@@ -1,12 +1,15 @@
 // Invoked by ./rattle-native test after Bazel produces a verified executable.
-use rsh::{Node, Runtime};
+use rattle_native::{Node, Runtime};
 use std::{
     io::Write,
     process::{Command, Output, Stdio},
 };
 
 fn compile(source: &str) -> Output {
-    let mut proc = Command::new(std::env::var("RSHC").expect("use ./rattle-native test"))
+    let compiler = std::env::var_os("RTNC")
+        .or_else(|| std::env::var_os("RSHC"))
+        .expect("use ./rattle-native test");
+    let mut proc = Command::new(compiler)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -224,7 +227,7 @@ fn focus_uses_one_screen_for_arbitrary_session_counts() {
     let mut ui = Runtime::load(&data).unwrap();
     assert_eq!(
         ui.take_effects(),
-        [rsh::Effect {
+        [rattle_native::Effect {
             name: "hours".into(),
             previous: None,
             value: 0
@@ -249,7 +252,7 @@ fn focus_uses_one_screen_for_arbitrary_session_counts() {
         if hours != previous {
             assert_eq!(
                 events,
-                [rsh::Effect {
+                [rattle_native::Effect {
                     name: "hours".into(),
                     previous: Some(previous),
                     value: hours
@@ -294,12 +297,12 @@ bind 總計 {total}（{left} + {right}）
     assert_eq!(
         ui.take_effects(),
         [
-            rsh::Effect {
+            rattle_native::Effect {
                 name: "total".into(),
                 previous: Some(5),
                 value: 43
             },
-            rsh::Effect {
+            rattle_native::Effect {
                 name: "x".into(),
                 previous: Some(2),
                 value: 8
@@ -435,7 +438,7 @@ key clear button clear name Reset
     assert!(matches!(ui.nodes().nth(2), Some(Node::Input{value,..}) if value == text));
     assert_eq!(
         ui.take_text_effects(),
-        [rsh::Effect {
+        [rattle_native::Effect {
             name: "name".into(),
             previous: Some("  你好 world  ".into()),
             value: text.into()
@@ -578,7 +581,7 @@ bind {one.open} {two.open}
 #[test]
 #[ignore]
 fn keyed_rows_survive_reorder_filter_and_unrelated_edits() {
-    use rsh::ListAction;
+    use rattle_native::ListAction;
     use std::sync::Arc;
     let mut ui = Runtime::load(&bundle(include_str!("../examples/todo.rsh"))).unwrap();
     for title in ["duplicate", "hidden", "duplicate"] {
@@ -613,7 +616,7 @@ fn keyed_rows_survive_reorder_filter_and_unrelated_edits() {
 #[test]
 #[ignore]
 fn nested_templates_render_fields_as_data_and_scope_actions() {
-    use rsh::{Cell, ListAction};
+    use rattle_native::{Cell, ListAction};
     let mut ui = Runtime::load(&bundle(include_str!("../examples/queue.rsh"))).unwrap();
     let title = "A {item.id} 🦀";
     ui.set_text("title", title).unwrap();
@@ -639,7 +642,7 @@ fn nested_templates_render_fields_as_data_and_scope_actions() {
 #[test]
 #[ignore]
 fn two_templates_for_one_source_keep_their_own_controls() {
-    use rsh::Cell;
+    use rattle_native::Cell;
     let data = bundle(
         r#"title Shared
 states 2
@@ -1744,7 +1747,7 @@ fn paged_tables_limit_edits_to_explicit_columns_of_persisted_records() {
 }
 
 #[test]
-fn both_cli_names_inspect_the_same_legacy_bundle() {
+fn all_cli_names_inspect_the_same_legacy_bundle() {
     let dir = std::env::temp_dir().join(format!("rattle-native-cli-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let file = dir.join("legacy.rshb");
@@ -1760,6 +1763,7 @@ fn both_cli_names_inspect_the_same_legacy_bundle() {
     };
     let current = inspect(env!("CARGO_BIN_EXE_rattle-native"));
     assert!(current.contains("Hello"));
+    assert_eq!(current, inspect(env!("CARGO_BIN_EXE_rtn")));
     assert_eq!(current, inspect(env!("CARGO_BIN_EXE_rsh")));
     std::fs::remove_file(file).unwrap();
     std::fs::remove_dir(dir).unwrap();

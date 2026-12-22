@@ -4,6 +4,8 @@
 
 Rattle Native はネイティブデスクトップアプリ向けの実験的なフレームワークです。TSX で書いた UI を Rattle でコンパイルし、生成された `.rshb` を Rust で実行します。コンパイラは `@rattlenative/core` と `@rattlenative/ui` をローカルで解決します。既存のプロジェクトでは引き続き `./rsh`、`rsh`、`rsh/ui` を使用できます。
 
+`./rattle-native` は `./rtn` と省略できます。どちらも同じ引数を受け取ります。環境変数は `RTN_*` を優先します。たとえば、`RTN_RENDERER` が未設定の場合に限り `RSH_RENDERER` を読み取ります。
+
 [TSX、コンポーネント、データ](tsx.md)
 
 ## 開発環境の準備
@@ -22,7 +24,7 @@ npm ci
 プロジェクト内のスクリプトを `./rattle-native` で呼び出します。画面のない環境でも、最初のコマンドで初期状態と各操作の結果を確認できます。
 
 ```sh
-./rattle-native inspect examples/board.rsh @toggle @toggle
+./rtn inspect examples/board.rsh @toggle @toggle
 ./rattle-native run examples/board.rsh
 ```
 
@@ -53,6 +55,14 @@ Python 3 をインストールして、どちらかのコマンドを実行し�
 表にフォーカスを移して End キーを押すと、最後の 8 件が表示されます。端末では `page 99992..100000 of 100000 (8 resident)` を確認してください。ページ数で並べ替えても ID 100000 の選択は維持されます。続けて `099999` を検索すると 1 冊だけが残ります。
 
 ![最後の 8 冊と選択中の ID 100000](../paged.png)
+
+## Cargo と Bazel の依存関係
+
+Cargo パッケージ名と Bazel モジュール名は `rattle_native` です。`use rsh::…` を引き続き使うには、`Cargo.toml` の `rsh` 依存関係に `package = "rattle_native"` を追加してください。`@rsh//…` ラベルを維持するには、`bazel_dep(name = "rattle_native", repo_name = "rsh")` を使い、オーバーライドのモジュール名も更新してください。
+
+起動スクリプトは `//compiler:rtnc` を使います。既存のスクリプトでは引き続き `//compiler:rshc` をビルドして、同じコンパイラを `bazel-bin/compiler/rshc` から実行できます。
+
+[設定例](../../README.md#cargo-and-bazel-dependencies)
 
 ## 変更を検証する
 

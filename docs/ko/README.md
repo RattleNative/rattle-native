@@ -4,6 +4,8 @@
 
 Rattle Native는 네이티브 데스크톱 앱을 위한 실험적 프레임워크입니다. TSX로 UI를 작성하고 Rattle로 컴파일한 다음 생성된 `.rshb` 파일을 Rust로 실행합니다. 컴파일러는 `@rattlenative/core`와 `@rattlenative/ui`를 로컬에서 찾습니다. 기존 프로젝트에서는 `./rsh`, `rsh`, `rsh/ui`를 계속 사용할 수 있습니다.
 
+`./rattle-native` 대신 짧은 명령어 `./rtn`을 사용할 수 있습니다. 두 명령어는 같은 인수를 받습니다. 환경 변수는 `RTN_*`을 우선합니다. 예를 들어 `RTN_RENDERER`가 설정되지 않은 경우에만 `RSH_RENDERER`를 읽습니다.
+
 [TSX, 컴포넌트, 데이터](tsx.md)
 
 ## 개발 환경 준비
@@ -22,7 +24,7 @@ npm ci
 `./rattle-native`로 프로젝트의 실행 스크립트를 호출합니다. 화면이 없는 환경에서도 첫 번째 명령으로 초기 상태와 각 동작의 결과를 확인할 수 있습니다.
 
 ```sh
-./rattle-native inspect examples/board.rsh @toggle @toggle
+./rtn inspect examples/board.rsh @toggle @toggle
 ./rattle-native run examples/board.rsh
 ```
 
@@ -53,6 +55,14 @@ Python 3을 설치한 뒤 둘 중 하나를 실행하세요. 명령을 실행할
 표에 포커스를 두고 End 키를 누르면 마지막 8개 행이 나타납니다. 터미널에서 `page 99992..100000 of 100000 (8 resident)`을 확인하세요. 쪽수로 정렬해도 ID 100000이 선택된 상태로 유지됩니다. 이어서 `099999`를 검색하면 한 권만 표시됩니다.
 
 ![마지막 도서 8권과 선택된 ID 100000](../paged.png)
+
+## Cargo 및 Bazel 의존성
+
+Cargo 패키지와 Bazel 모듈 이름은 `rattle_native`입니다. 기존 `use rsh::…` 구문을 유지하려면 `Cargo.toml`의 `rsh` 의존성에 `package = "rattle_native"`를 추가하세요. `@rsh//…` 레이블을 유지하려면 `bazel_dep(name = "rattle_native", repo_name = "rsh")`를 사용하고 재정의 설정의 모듈 이름도 변경하세요.
+
+실행 스크립트는 `//compiler:rtnc`를 사용합니다. 기존 스크립트에서는 계속 `//compiler:rshc`를 빌드해 `bazel-bin/compiler/rshc`에서 동일한 컴파일러를 실행할 수 있습니다.
+
+[설정 예시](../../README.md#cargo-and-bazel-dependencies)
 
 ## 변경 사항 검증
 

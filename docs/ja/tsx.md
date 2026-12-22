@@ -31,11 +31,11 @@ export default (
 
 ## TSX と Tailwind をコンパイルする
 
-標準の型チェッカーは `tsgo` です。`RSH_TS_ENGINE=tsrs` で Rust 移植版を試せます。どちらもビルド時に Node.js を使います。生成された DSL を確認し、バンドルをビルドしてから直接開いてみましょう。
+標準の型チェッカーは `tsgo` です。`RTN_TS_ENGINE=tsrs` で Rust 移植版を試せます。どちらもビルド時に Node.js を使います。生成された DSL を確認し、バンドルをビルドしてから直接開いてみましょう。
 
 ```sh
 ./rattle-native transpile examples/tailwind.tsx
-RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 ./rattle-native run out/tailwind.tsx.rshb
 ```
 
@@ -115,7 +115,7 @@ Tab と Shift+Tab でフォーカスを移動します。矢印キーで候補�
 
 `./rattle-native bench-paging --edits` で 10 万冊のデータを使い、FTS5 の有無による貼り付け、元に戻す操作、やり直しの所要時間を比較できます。各ケースで `out/` 内に個別の一時データベースを作成します。4 回の予備実行後に 40 回計測し、中央値と 95 パーセンタイルをミリ秒単位で CSV に出力します。初期化と描画は含みません。Linux ではバッチ間でプロセス全体の常駐メモリ量（RSS）を KiB 単位で取得し、CPU の実行待ち時間の割合も推定します。
 
-**デスクトップの書き込みキュー（試験機能）**。`RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` で一時データを使って試せます。既定では同期保存です。`run` で開いた SQLite のページ分割テーブルでは、実行中の操作を含めて最大 8 件まで受け付け、上限に達すると通知します。編集、貼り付け、元に戻す操作、やり直しを順に処理し、コミットが成功するたびに表を更新します。ほかの入力はキューが空になるまで待つことがあります。
+**デスクトップの書き込みキュー（試験機能）**。`RTN_TABLE_WRITES=queued ./rattle-native demo-paging --fts` で一時データを使って試せます。既定では同期保存です。`run` で開いた SQLite のページ分割テーブルでは、実行中の操作を含めて最大 8 件まで受け付け、上限に達すると通知します。編集、貼り付け、元に戻す操作、やり直しを順に処理し、コミットが成功するたびに表を更新します。ほかの入力はキューが空になるまで待つことがあります。
 
 ウィンドウを閉じる際は、受け付けた書き込みの完了を待ちます。失敗するとウィンドウを開いたまま後続の操作を取り消します。Ctrl+S で失敗した操作だけを再試行するか、Esc でエラーを確認して下書きに戻ります。処理後にもう一度ウィンドウを閉じてください。
 

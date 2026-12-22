@@ -1,4 +1,4 @@
-use rsh::{Bridge, Runtime, bridge_record};
+use rattle_native::{Bridge, Runtime, bridge_record};
 
 bridge_record! {
     struct Lookup { query: String, limit: i64, books: Vec<String> }
@@ -252,7 +252,7 @@ fn generated_overloads_are_deterministic_and_reuse_record_declarations() {
 #[test]
 fn declarations_reject_conflicting_record_names_across_modules() {
     mod other {
-        rsh::bridge_record! {
+        rattle_native::bridge_record! {
             pub struct Lookup { id: i64 }
         }
     }

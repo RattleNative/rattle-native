@@ -1,4 +1,4 @@
-use rsh::{Overlay, Runtime};
+use rattle_native::{Overlay, Runtime};
 
 const DATA: &str = r#"RSH17 1 Demo
 G channel 1

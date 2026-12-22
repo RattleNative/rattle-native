@@ -141,8 +141,11 @@ impl Targets {
             })
         };
         Ok(Self {
-            frame: texture("rsh frame", Usage::COPY_DST | Usage::TEXTURE_BINDING),
-            scratch: texture("rsh patch", Usage::empty()),
+            frame: texture(
+                "Rattle Native frame",
+                Usage::COPY_DST | Usage::TEXTURE_BINDING,
+            ),
+            scratch: texture("Rattle Native patch", Usage::empty()),
         })
     }
 }
@@ -187,7 +190,7 @@ impl<'w> VelloBackend<'w> {
         if info.device_type == wgpu::DeviceType::Cpu {
             return Err("Vello requires a hardware Vulkan adapter".into());
         }
-        eprintln!("rsh vello: {} ({:?})", info.name, info.backend);
+        eprintln!("rattle-native vello: {} ({:?})", info.name, info.backend);
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 required_features: adapter.features() & wgpu::Features::CLEAR_TEXTURE,
@@ -450,7 +453,7 @@ impl VelloBackend<'_> {
         let row = frame.width() * 4;
         let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rsh readback"),
+            label: Some("Rattle Native readback"),
             size: u64::from(stride) * u64::from(frame.height()),
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,

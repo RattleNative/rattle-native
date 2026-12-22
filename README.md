@@ -31,7 +31,24 @@ npm ci
 ./rattle-native demo-paging --fts
 ```
 
-The TSX compiler resolves `@rattlenative/core` and `@rattlenative/ui` from this checkout. These imports do not require separate npm packages. Existing apps can keep using `./rsh`, `rsh`, and `rsh/ui`. The Rust crate remains `rsh`. Source files, bundles, and storage paths keep their existing formats and names.
+Use `./rtn` as a shortcut for `./rattle-native` in any launcher command. For example, try `./rtn inspect examples/board.rsh @toggle @toggle` without opening a window. Cargo also builds a native `rtn` binary with the same runtime commands as `rattle-native`. Use the repository launcher to compile source files.
+
+The TSX compiler resolves `@rattlenative/core` and `@rattlenative/ui` from this checkout. These imports do not require separate npm packages. Existing apps can keep using `./rsh`, `rsh`, and `rsh/ui`. The [Cargo package and Bazel module](#cargo-and-bazel-dependencies) are now named `rattle_native`. Source files, bundles, and storage paths keep their existing formats and names.
+
+### Environment settings
+
+Each `RTN_*` setting takes precedence over its `RSH_*` equivalent. For example, `RSH_RENDERER` applies only when `RTN_RENDERER` is unset. An empty value still counts as set.
+
+| Setting | Default | Other values |
+| --- | --- | --- |
+| `RTN_TS_ENGINE` | `tsgo` | `tsrs` |
+| `RTN_RENDERER` | `cairo` | `vello` |
+| `RTN_RENDER_STATS` | Unset | Any value enables tracing |
+| `RTN_LIST_LIMIT` | `128` | Integers from 1 through 10,000 |
+| `RTN_SAVE_MODE` | `sync` | `background` for plain lists |
+| `RTN_TABLE_WRITES` | `sync` | Experimental `queued` for paged SQLite tables with `run` |
+
+Scripts that parse trace output should match the `rattle-native render`, `rattle-native write`, and `rattle-native vello` prefixes. The metric names are unchanged.
 
 ### More examples
 
@@ -102,15 +119,15 @@ Each window retains a `DisplayList<TextRun>` with a background, ordered node lay
 ### Experimental GPU backend
 
 ```sh
-RSH_RENDERER=vello ./rattle-native run examples/tailwind.tsx
-RSH_RENDERER=vello ./rattle-native dev examples/tailwind.tsx
-RSH_RENDERER=cairo ./rattle-native run examples/board.rsh
+RTN_RENDERER=vello ./rattle-native run examples/tailwind.tsx
+RTN_RENDERER=vello ./rattle-native dev examples/tailwind.tsx
+RTN_RENDERER=cairo ./rattle-native run examples/board.rsh
 ./rattle-native bench-render
 ./rattle-native bench-render examples/board.rsh toggle
 cargo test --locked --features gpu --lib -- --include-ignored
 ```
 
-The launcher enables the Cargo `gpu` feature when you select Vello. With Cargo, build with `--features gpu` and set `RSH_RENDERER=vello` at runtime. The current GPU backend requires a hardware Vulkan driver and a compatible window surface. It reports an error if no suitable device is available. Offscreen benchmarks and GPU tests can run without a window server.
+The launcher enables the Cargo `gpu` feature when you select Vello. With Cargo, build with `--features gpu` and set `RTN_RENDERER=vello` at runtime. The current GPU backend requires a hardware Vulkan driver and a compatible window surface. It reports an error if no suitable device is available. Offscreen benchmarks and GPU tests can run without a window server.
 
 Both backends use Pango. Vello extracts outlines with Cairo and rasterizes them on the GPU. Glyph edges and translucent shadows can differ. Color or bitmap glyphs may be missing. For partial updates, Vello renders the bounding box of the damage into a scratch texture and copies only the damaged rectangles to the retained frame. Presentation uses the full texture and requires no CPU readback.
 
@@ -132,8 +149,8 @@ Cairo had lower first-frame latency, partial replay time, and RSS on both small 
 ### Incremental layout and repainting
 
 ```sh
-RSH_RENDER_STATS=1 ./rattle-native run examples/tailwind.tsx
-RSH_RENDER_STATS=1 ./rattle-native run examples/board.rsh
+RTN_RENDER_STATS=1 ./rattle-native run examples/tailwind.tsx
+RTN_RENDER_STATS=1 ./rattle-native run examples/board.rsh
 ```
 
 Move the pointer from empty space onto the left team's button and click it. The following measurements used a 560 × 610 Wayland window. Fonts and window dimensions affect the results.
@@ -162,7 +179,7 @@ npm ci
 ./rattle-native dev examples/tailwind.tsx
 ./rattle-native run examples/tailwind.tsx
 ./rattle-native transpile examples/tailwind.tsx
-RSH_TS_ENGINE=tsrs ./rattle-native inspect examples/tailwind.tsx @violet.add @mint.add
+RTN_TS_ENGINE=tsrs ./rattle-native inspect examples/tailwind.tsx @violet.add @mint.add
 ```
 
 ### Styled controls with @rattlenative/ui
@@ -441,7 +458,7 @@ Run [Reading desk](examples/picker.tsx), click **Load sample library**, then sea
 - Popup search matches `labelKey`. Optional `detailKey` helps distinguish similar rows. Each lowercase term must occur in order within the label, with gaps allowed between characters. Terms can appear in any order. Contiguous matches rank first, followed by prefix and gap preferences. Ties keep query order.
 - `Combobox` writes the positive source ID to a writable number signal. A filtered or missing selection shows the placeholder and leaves the signal intact. `Command` accepts one typed `requestRow` expression. The Rust handler receives the original record even when the label is a lookup column.
 - Arrow keys, the wheel, and Page Up or Page Down move through results. A refresh follows the highlighted ID or dismisses the popup if that ID disappears. Rust hosts can call `popup_row_id(index)` with a zero-based result position. The CLI prints the focused ID.
-- Each RSH22 `N O pick` record occupies one screen node. The desktop shapes and draws up to seven visible results. A nonempty search scans the current in-memory view and ranks matches. The collection limit defaults to 128 rows and supports `RSH_LIST_LIMIT=10000`. Search uses the same 512-byte text limit as static items.
+- Each RSH22 `N O pick` record occupies one screen node. The desktop shapes and draws up to seven visible results. A nonempty search scans the current in-memory view and ranks matches. The collection limit defaults to 128 rows and supports `RTN_LIST_LIMIT=10000`. Search uses the same 512-byte text limit as static items.
 
 ### DataTable
 
@@ -469,7 +486,7 @@ Import `DataTable` from `@rattlenative/core` or `@rattlenative/ui`. The `items` 
 - Set `orderBy` to a displayed field and optionally set `direction` to `"asc"` or `"desc"`. Clicking a header cycles through ascending, descending, and source order. Ties retain source order. Tables over the same collection have independent sort and scroll state.
 - Click a row to write its positive source ID to the `bind` number signal. A filter or deletion can hide the selection without changing that signal. The next visible match for the ID is highlighted automatically.
 - Tab visits each header and one body row. Left and Right move between headers. Enter or Space activates the focused header or row. Up, Down, Home, End, Page Up, and Page Down move the selection. The wheel scrolls without selecting a row.
-- `visibleRows` defaults to 8 and accepts 1–32. The desktop formats only that window of rows. By default, filtering and sorting operate on the whole in-memory query view. The collection limit defaults to 128 and can reach 10,000 with `RSH_LIST_LIMIT=10000`.
+- `visibleRows` defaults to 8 and accepts 1–32. The desktop formats only that window of rows. By default, filtering and sorting operate on the whole in-memory query view. The collection limit defaults to 128 and can reach 10,000 with `RTN_LIST_LIMIT=10000`.
 - Each in-memory table uses one RSH23 `N J` node and one DSL line of up to 512 bytes. Place it in the app tree outside dialogs and list templates. The `table` theme supports `accent` and `hover`. The `option` theme sets selection colors.
 
 In `inspect`, use `@catalog:sort:pages`, `@catalog:scroll:2`, and `@catalog:select:104` to sort, scroll by a signed row count, and select a matching ID. Rust hosts can use `Runtime::table`, `sort_table`, `scroll_table`, and `select_table_row`.
@@ -483,7 +500,7 @@ Run the [library explorer](examples/paged.tsx) with Python 3 installed. Each inv
 ./rattle-native demo-paging @catalog:scroll:99999 @catalog:select:100000 @catalog:sort:pages @filter=099999
 ```
 
-Add `paging="sqlite"` to a `DataTable` backed by `persist` or `model`. This emits a `pagedTable` instruction and an RSH24 `N G` node. SQLite handles lookup joins, literal substring filtering, stable sorting, and row counts. Each table loads at most `visibleRows` records, independent of `RSH_LIST_LIMIT`. Substring searches, counts, sorting without an index, and deep offsets can still scan many rows. Desktop filter inputs can search in the background.
+Add `paging="sqlite"` to a `DataTable` backed by `persist` or `model`. This emits a `pagedTable` instruction and an RSH24 `N G` node. SQLite handles lookup joins, literal substring filtering, stable sorting, and row counts. Each table loads at most `visibleRows` records, independent of `RTN_LIST_LIMIT`. Substring searches, counts, sorting without an index, and deep offsets can still scan many rows. Desktop filter inputs can search in the background.
 
 - Use `persist` or `model`. Paged collections support paged tables and `count`. Use the default in-memory mode for lists, charts, or other aggregates. Reopen the viewer after an external write.
 - For a shared sample store, run `./rattle-native inspect examples/table.tsx --data-dir out/library-catalog @load` in a fresh demo directory, then `./rattle-native run examples/paged.tsx --data-dir out/library-catalog`. Use `--data-dir` with `inspect` to read persisted data.
@@ -523,7 +540,7 @@ Rust hosts can pass `(id, field, text)` tuples to `Runtime::edit_table_cells(slo
 
 Run `./rattle-native bench-paging --edits` to compare paste, undo, and redo on 100,000 books with and without FTS5. Each case uses a private database under `out/`. The CSV reports median and p95 runtime latency in milliseconds for 40 samples after four warmups. It excludes setup and drawing. On Linux, RSS in KiB measures the entire process, sampled between batches. The run queue percentage estimates time waiting for CPU scheduling.
 
-**Experimental desktop write queue.** Try `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` with temporary data. Saving stays synchronous by default. The queue works with `run` on paged SQLite tables. It accepts up to eight commands including the active one and reports overflow. Edits, pastes, undo, and redo run in order. The table updates only after each commit. Other input may wait for the queue to drain.
+**Experimental desktop write queue.** Try `RTN_TABLE_WRITES=queued ./rattle-native demo-paging --fts` with temporary data. Saving stays synchronous by default. The queue works with `run` on paged SQLite tables. It accepts up to eight commands including the active one and reports overflow. Edits, pastes, undo, and redo run in order. The table updates only after each commit. Other input may wait for the queue to drain.
 
 Closing waits for accepted writes. A failure keeps the window open and cancels later queued commands. Press Ctrl+S to retry only the failed command or Esc to acknowledge the error and return to the draft. Close again when ready.
 
@@ -586,7 +603,7 @@ For a custom event loop, call `Runtime::start_search_rebuild()` after opening th
 The [release checklist](examples/checklist.tsx) passes the draft, search term, list, and submit action to two components using `StringSignal`, `ListSignal`, and `Action` props. Run it with a separate data directory, type a task in the first field, and press Enter. Close the window and run the same command again to see the saved list.
 
 ```sh
-RSH_SAVE_MODE=background ./rattle-native dev examples/checklist.tsx --data-dir out/tsx-demo
+RTN_SAVE_MODE=background ./rattle-native dev examples/checklist.tsx --data-dir out/tsx-demo
 ```
 
 ![Release checklist with three open tasks and one completed task](docs/checklist.png)
@@ -612,7 +629,7 @@ The checklist uses `persist(tasks, "release-checklist")`. Both [Todo in TSX](exa
 
 ```sh
 ./rattle-native inspect examples/todo.tsx '@draft=Read Rust' @add @tasks:toggle:1
-RSH_LIST_LIMIT=10000 ./rattle-native run examples/checklist.tsx --data-dir out/tsx-large
+RTN_LIST_LIMIT=10000 ./rattle-native run examples/checklist.tsx --data-dir out/tsx-large
 ```
 
 ### Split TSX into component files
@@ -676,6 +693,45 @@ export default (
 
 Use `./rattle-native transpile examples/flow.tsx` to see how [Print studio](examples/flow.tsx) compiles to [native screen declarations](#writing-a-screen). Rattle builds the same tree patches as it does for handwritten screens. Rust checks those patches when loading the bundle.
 
+## Cargo and Bazel dependencies
+
+The root Cargo package and library are named `rattle_native`. For a sibling checkout, add this dependency and import `rattle_native::Runtime` in Rust.
+
+```toml
+[dependencies]
+rattle_native = { path = "../rattle-native" }
+```
+
+To keep existing `use rsh::Runtime` and `rsh::bridge_record!` calls, keep the dependency key `rsh` and add `package = "rattle_native"` to its existing entry. Preserve your path and feature options. For example, a headless app can use this entry.
+
+```toml
+[dependencies]
+rsh = { package = "rattle_native", path = "../rattle-native", default-features = false }
+```
+
+Refresh the consuming project's lockfile with `cargo check` before using `--locked`. For direct `rustc` builds, the library file is now `librattle_native.rlib`. The default CLI remains `rattle-native`. The `rtn` and `rsh` binaries are also available.
+
+For a local Bazel dependency, use `bazel_dep(name = "rattle_native")`. Projects with existing `@rsh//...` labels can keep those labels by setting `repo_name` as shown below. Use the new module name in overrides. The consuming root supplies the Rattle toolchain override.
+
+```starlark
+bazel_dep(name = "rattle_native", repo_name = "rsh")
+local_path_override(module_name = "rattle_native", path = "../rattle-native")
+local_path_override(module_name = "rattle", path = "../rattle/rattle")
+```
+
+### Compiler entry points
+
+The launcher uses `//compiler:rtnc` for builds and hot reload. To compile a native source file directly, run these commands from the repository root.
+
+```sh
+bazel build //compiler:rtnc
+bazel-bin/compiler/rtnc < examples/counter.rsh > counter.rshb
+```
+
+For existing scripts, `bazel build //compiler:rshc` produces `bazel-bin/compiler/rshc` from the same verified executable. The launcher builds both paths. Both commands use the same stdin, stdout, exit codes, and bundle format. Invalid UTF-8 and inputs over 64 KiB now report the name `rtnc` on both paths.
+
+When running the Rust compiler integration tests directly, set `RTNC` to the executable path. The tests also accept `RSHC` when `RTNC` is unset. `./rtn test` sets `RTNC` automatically.
+
 ## Rust host commands
 
 [Slug studio](examples/slug.tsx) passes a page title to a Rust function. Press Enter in the title field or click **Generate slug**. Edit the generated slug directly to update the URL preview. The CLI registers the local [`slugify` handler](src/commands.rs) for `run`, `dev`, and `inspect`.
@@ -709,7 +765,7 @@ Use three distinct string signals. A click copies the input, sets the status to 
 
 ### Embed the desktop in a Rust app
 
-The [standalone example](examples/host.rs) loads the same bundle, registers its own handler, and calls `rsh::desktop::show(ui, None)`. It simulates a two-second lookup and rejects the reserved names `admin`, `edit`, and `new`. Try editing the title while the lookup is running.
+The [standalone example](examples/host.rs) loads the same bundle, registers its own handler, and calls `rattle_native::desktop::show(ui, None)`. It simulates a two-second lookup and rejects the reserved names `admin`, `edit`, and `new`. Try editing the title while the lookup is running.
 
 ```sh
 ./rattle-native build examples/slug.tsx
@@ -741,15 +797,15 @@ The native DSL equivalent is `button invoke slugify title slug status Generate`.
 The [catalog registry](src/catalog.rs) uses `bridge_record!` to declare ordinary structs with public fields. The macro also implements the [record conversion and schema](src/bridge.rs). The handler signature determines the input and output types.
 
 ```rust
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct SearchInput { query: String, limit: i64 }
 }
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct SearchResult { matches: i64, summary: String, titles: Vec<String> }
 }
 
 // search implements Fn(SearchInput) -> Result<SearchResult, String>.
-let mut bridge = rsh::Bridge::default();
+let mut bridge = rattle_native::Bridge::default();
 bridge.register("search", search)?;
 let declarations = bridge.typescript()?;
 ui.install_bridge(bridge)?;
@@ -783,7 +839,7 @@ const status = signal("Idle");
 Each record has 1–16 named fields. Use a different signal for each input, output, and status. An [application model](#application-models) lets a collection appear once on each side of a request. The command name must be a string literal. The runtime keeps integer values as signed 64-bit numbers.
 
 - `Vec<String>` inputs contain every row's text in source order, including hidden rows. IDs and completion flags stay in the UI.
-- A `Vec<String>` output replaces all rows. Each new row starts unchecked with a fresh ID. Each string must fit in 512 UTF-8 bytes and contain no control characters. Rows must also be nonempty with no leading or trailing whitespace. The default capacity is 128 rows. Set `RSH_LIST_LIMIT` up to 10,000.
+- A `Vec<String>` output replaces all rows. Each new row starts unchecked with a fresh ID. Each string must fit in 512 UTF-8 bytes and contain no control characters. Rows must also be nonempty with no leading or trailing whitespace. The default capacity is 128 rows. Set `RTN_LIST_LIMIT` up to 10,000.
 - All outputs, dependent values, and the `Ready` status update together. A failed handler, invalid row, arithmetic overflow, or synchronous save failure preserves previous outputs and the next available ID. The status reports the error. [Background saves](#local-storage) report disk failures separately.
 - `request` and `invoke` share one pending job per runtime and the same [stale reply rules](#rust-host-commands). Editing any bound input, output, or status while the job runs invalidates the reply.
 
@@ -811,10 +867,10 @@ Rattle and the Rust loader check binding syntax, signal references, distinctness
 Declare the row type and the command result with the same macro. The `browse` handler returns `Result<Shelf, String>`. Running `./rattle-native bindings` generates the `Book` interface, the `collection("Book")` overload, and the command signature.
 
 ```rust
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Book { id: i64, title: String, author: String, pages: i64 }
 }
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Shelf { books: Vec<Book>, summary: String }
 }
 ```
@@ -841,7 +897,7 @@ const books = collection("Book");
 
 - Each row needs a positive `id: i64` unique within its collection. A row can have up to 16 fields including the ID. Columns support `String` and `i64`. The UI reserves `done`, `toggle`, `remove`, `up`, and `down`. Each string is limited to 512 UTF-8 bytes with no control characters.
 - A reply supplies the entire collection in the desired order. The runtime matches rows by ID and keeps each matching row's checked state. It reuses cached cells for unchanged rows, including rows that moved. A changed field invalidates that row's cells. Missing rows leave the collection. A returning ID starts unchecked after removal.
-- Validation runs before publication. A duplicate or invalid ID, malformed field, or capacity error preserves all prior outputs and sets the error status. The usual `RSH_LIST_LIMIT` applies.
+- Validation runs before publication. A duplicate or invalid ID, malformed field, or capacity error preserves all prior outputs and sets the error status. The usual `RTN_LIST_LIMIT` applies.
 - Filtering searches the string columns. Passing a collection into a command sends the declared fields for all rows in source order, including hidden rows. Local check marks stay in the UI. Rust hosts can use `ui.list_view(slot)?.record(index)` to inspect a visible row's fields.
 - Use `request` to load a full collection, `requestInsert` to append a record, and [`persist` to save it in SQLite](#sqlite-backed-collections). The `push` operation and `ListSignal` component prop support `signal([])` lists only.
 
@@ -870,12 +926,12 @@ The TSX frontend reads the generated interface through the TypeScript AST. Rattl
 The [Rust registry](src/catalog.rs) defines the commands. Use `register_row` for an action that only needs the selected record. Use `register_row_with` to pass extra signals as a typed input record.
 
 ```rust
-use rsh::RowChange;
+use rattle_native::RowChange;
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Reading { id: i64, title: String, author: String, star: String }
 }
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Rename { title: String }
 }
 
@@ -968,8 +1024,8 @@ A successful insert appends one unchecked row, clears the bound text inputs, and
 ### Storage and transaction boundaries
 
 - Use one `persist` declaration for a single list or one [application model](#application-models) for related collections. A typed collection uses `DIR/NAMESPACE/SIGNAL.sqlite3`. Plain text lists retain the [existing snapshot format](#local-storage). The SQLite store saves the declared fields, row order, check marks, schema, and highest issued ID. Drafts, filters, and status messages stay in memory.
-- Rust handlers run on a worker. The UI thread validates the reply and synchronously commits the SQLite transaction before publishing changes. `RSH_SAVE_MODE=background` applies to plain lists only. SQLite transactions cover the managed collection. External effects inside custom handlers remain the handler's responsibility.
-- Inserts, edits, check marks, and swaps update the affected records. Deletion also shifts later positions. A full `request` reply replaces the collection in one transaction. The default capacity is 128 rows. Set `RSH_LIST_LIMIT` up to 10,000 to open a larger shelf.
+- Rust handlers run on a worker. The UI thread validates the reply and synchronously commits the SQLite transaction before publishing changes. `RTN_SAVE_MODE=background` applies to plain lists only. SQLite transactions cover the managed collection. External effects inside custom handlers remain the handler's responsibility.
+- Inserts, edits, check marks, and swaps update the affected records. Deletion also shifts later positions. A full `request` reply replaces the collection in one transaction. The default capacity is 128 rows. Set `RTN_LIST_LIMIT` up to 10,000 to open a larger shelf.
 - One Rattle Native process holds the list lock. A write from another SQLite connection causes subsequent saves to fail until you reopen the app. Incompatible schemas and invalid records fail to load. There is no automatic schema migration. Use a new namespace for a different record layout.
 - [Storage tests](tests/insert.rs) exercise rollback after the row write, ID allocation, concurrent opens, external changes, and restoration across restarts. The tree proof covers compiled UI patches. Runtime validation and tests cover persistence.
 
@@ -1166,7 +1222,7 @@ The Rust [chart bindings](src/chart.rs) share immutable row snapshots with the r
 
 ```sh
 ./rattle-native dev examples/mirror.tsx
-RSH_TS_ENGINE=tsrs ./rattle-native dev examples/tailwind.tsx
+RTN_TS_ENGINE=tsrs ./rattle-native dev examples/tailwind.tsx
 ./rattle-native dev examples/flow.rsh
 ./rattle-native dev examples/todo.rsh --data-dir out/dev-data
 ```
@@ -1356,12 +1412,12 @@ Templates support up to 32 nodes and eight container levels. Combine `row`, `col
 
 ```sh
 ./rattle-native demo-scroll                         # Press Shift+Tab to jump to the last row
-RSH_RENDERER=vello ./rattle-native demo-scroll
+RTN_RENDERER=vello ./rattle-native demo-scroll
 ./rattle-native bench-scroll                        # Cairo, Vello without caching, Vello with caching
 ./rattle-native bench-scroll cairo                  # CPU measurements only, no Vulkan adapter required
 ```
 
-These commands use Python 3 to create isolated temporary snapshots for the Todo example. Closing the demo discards its edits. For persistent data, use `RSH_LIST_LIMIT=10000 ./rattle-native run examples/todo.rsh --data-dir out/my-tasks` and reuse those settings when reopening the list. The limit accepts 1–10,000 and applies to loading, hot reload, and insertion. A snapshot above the limit stays untouched. Rust hosts can use `Runtime::load_with_list_limit(bundle, Some(dir), 10_000)` or pass `None` for in-memory storage.
+These commands use Python 3 to create isolated temporary snapshots for the Todo example. Closing the demo discards its edits. For persistent data, use `RTN_LIST_LIMIT=10000 ./rattle-native run examples/todo.rsh --data-dir out/my-tasks` and reuse those settings when reopening the list. The limit accepts 1–10,000 and applies to loading, hot reload, and insertion. A snapshot above the limit stays untouched. Rust hosts can use `Runtime::load_with_list_limit(bundle, Some(dir), 10_000)` or pass `None` for in-memory storage.
 
 For more than 64 matching rows, [desktop layout](src/desktop/layout.rs) measures the first card and uses its height plus the configured gap as a fixed stride. It mounts visible rows, three extra rows on either side, the first and last rows, and keyboard focus with its neighbors. Spacers preserve the scroll extent. This works best for single-line cells and fixed nested templates. Variable row heights are unsupported in this mode.
 
@@ -1407,8 +1463,8 @@ data=$(mktemp -d)
 **Synchronous saving is the default.** A failed write cancels the edit and preserves the previous draft, rows, and pending notifications. For plain lists, enable background saving to publish changes before disk I/O finishes.
 
 ```sh
-RSH_SAVE_MODE=background RSH_LIST_LIMIT=10000 ./rattle-native run examples/todo.rsh --data-dir out/my-tasks
-RSH_SAVE_MODE=background ./rattle-native dev examples/todo.rsh --data-dir out/dev-data
+RTN_SAVE_MODE=background RTN_LIST_LIMIT=10000 ./rattle-native run examples/todo.rsh --data-dir out/my-tasks
+RTN_SAVE_MODE=background ./rattle-native dev examples/todo.rsh --data-dir out/dev-data
 ```
 
 A single writer keeps one snapshot in progress and at most one pending snapshot. A newer pending snapshot includes all earlier edits and replaces the older pending one. On failure, the window shows **Unsaved changes**. Fix the storage problem and press Ctrl+S to retry. A later list edit also queues the latest state. Closing the window waits for the writer and keeps the window open on failure. A crash or forced exit can lose unflushed edits. `inspect` always saves synchronously.
@@ -1516,7 +1572,7 @@ Native source files use UTF-8, up to 64 KiB per file and 512 bytes per trimmed l
 
 ## RSH2 tree updates
 
-The [rshc compiler](compiler/src/main.rt) reads stdin and writes a complete bundle to stdout on success. Programs without reactive or style declarations start with `RSH2 STATE_COUNT TITLE`. Rust can also read the older flat PSH1 and RSH1 formats, including `./rattle-native run out/counter.pshb`.
+The [rtnc compiler](compiler/src/main.rt) reads stdin and writes a complete bundle to stdout on success. Programs without reactive or style declarations start with `RSH2 STATE_COUNT TITLE`. Rust can also read the older flat PSH1 and RSH1 formats, including `./rattle-native run out/counter.pshb`.
 
 | Record | Meaning |
 | --- | --- |

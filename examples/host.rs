@@ -2,7 +2,7 @@
 #[path = "../src/commands.rs"]
 mod commands;
 
-use rsh::{Runtime, desktop};
+use rattle_native::{Runtime, desktop};
 use std::{fs, thread, time::Duration};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

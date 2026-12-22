@@ -4,6 +4,8 @@
 
 Rattle Native es un framework experimental para aplicaciones de escritorio nativas. Escribe la interfaz en TSX, compílala con Rattle y ejecuta el archivo `.rshb` con Rust. El compilador resuelve `@rattlenative/core` y `@rattlenative/ui` localmente. Los proyectos existentes pueden seguir usando `./rsh`, `rsh` y `rsh/ui`.
 
+Puedes abreviar `./rattle-native` como `./rtn`. Ambos comandos aceptan los mismos argumentos. Las variables `RTN_*` tienen prioridad. Por ejemplo, solo se usa `RSH_RENDERER` si no se ha definido `RTN_RENDERER`.
+
 [TSX, componentes y datos](tsx.md)
 
 ## Preparar el entorno
@@ -22,7 +24,7 @@ El script de inicio da prioridad a `../rattle/rattle/build/bazel`. Para usar otr
 Usa `./rattle-native` para ejecutar el script del proyecto. Si no tienes un entorno gráfico, basta con el primer comando para ver el estado inicial y el resultado de cada acción.
 
 ```sh
-./rattle-native inspect examples/board.rsh @toggle @toggle
+./rtn inspect examples/board.rsh @toggle @toggle
 ./rattle-native run examples/board.rsh
 ```
 
@@ -53,6 +55,14 @@ Instala Python 3 y ejecuta cualquiera de los dos comandos. Cada uno crea su prop
 Sitúa el foco en la tabla y pulsa Fin (End) para ver las últimas ocho filas. En la terminal, busca `page 99992..100000 of 100000 (8 resident)`. Al ordenar por número de páginas, el ID 100000 sigue seleccionado. Si después buscas `099999`, solo queda un título.
 
 ![Los últimos ocho libros con el ID 100000 seleccionado](../paged.png)
+
+## Dependencias de Cargo y Bazel
+
+El paquete de Cargo y el módulo de Bazel se llaman `rattle_native`. Para conservar las importaciones `use rsh::…`, añade `package = "rattle_native"` a la dependencia `rsh` de `Cargo.toml`. Para conservar las etiquetas `@rsh//…`, usa `bazel_dep(name = "rattle_native", repo_name = "rsh")` y actualiza el nombre del módulo en las anulaciones.
+
+El lanzador usa `//compiler:rtnc`. Los scripts existentes pueden seguir compilando `//compiler:rshc` para obtener el mismo compilador en `bazel-bin/compiler/rshc`.
+
+[Ejemplos de configuración](../../README.md#cargo-and-bazel-dependencies)
 
 ## Verificar los cambios
 

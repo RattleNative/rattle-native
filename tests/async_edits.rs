@@ -2,7 +2,7 @@
 //! SDL_VIDEO_DRIVER=dummy cargo test --offline --locked --test async_edits -- --ignored --test-threads=1
 #![cfg(all(feature = "sqlite", feature = "desktop"))]
 
-use rsh::{Runtime, bridge::Field};
+use rattle_native::{Runtime, bridge::Field};
 use rusqlite::{Connection, OpenFlags};
 use sdl3::event::{Event, WindowEvent};
 use std::{

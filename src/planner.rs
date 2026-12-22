@@ -1,6 +1,6 @@
 //! The planner owns its IDs. Projects and tags are shared by name, and task
 //! completion and ordering are local UI state keyed by task ID.
-use rsh::{Bridge, RowChange, bridge_record};
+use rattle_native::{Bridge, RowChange, bridge_record};
 
 bridge_record! { struct Project { id: i64, name: String } }
 bridge_record! { struct Tag { id: i64, label: String } }

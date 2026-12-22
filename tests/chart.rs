@@ -1,4 +1,4 @@
-use rsh::{Node, Progress, Runtime};
+use rattle_native::{Node, Progress, Runtime};
 
 #[test]
 fn progress_clamps_without_mutating_signals() {

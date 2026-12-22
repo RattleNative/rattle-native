@@ -111,7 +111,7 @@ pub(crate) struct CollectionWrite<'a> {
 
 // Header plus a 20-digit ID, two tabs, flag, 512 UTF-8 bytes and newline.
 const MAX_ROW_BYTES: u64 = 536;
-const INVALID: &str = "invalid rsh list data, original file left untouched";
+const INVALID: &str = "invalid Rattle Native list data, original file left untouched";
 
 #[derive(Debug)]
 pub(crate) struct Store {
@@ -183,7 +183,7 @@ fn decode(data: &str, limit: usize) -> Checked<(u64, Vec<Task>)> {
 impl Store {
     fn acquire(root: &Path, namespace: &str, name: &str, extension: &str) -> Checked<Self> {
         let dir = root.join(namespace);
-        fs::create_dir_all(&dir).map_err(|_| "cannot create rsh data directory")?;
+        fs::create_dir_all(&dir).map_err(|_| "cannot create Rattle Native data directory")?;
         let lock = private_file()
             .create(true)
             .truncate(false)
@@ -210,7 +210,7 @@ impl Store {
                 let max_file = 64 + MAX_ROW_BYTES * limit as u64;
                 file.take(max_file + 1)
                     .read_to_string(&mut data)
-                    .map_err(|_| "cannot read rsh list")?;
+                    .map_err(|_| "cannot read Rattle Native list")?;
                 if data.len() as u64 > max_file {
                     return Err(
                         "saved list exceeds configured size limit, original file left untouched",
@@ -219,7 +219,7 @@ impl Store {
                 decode(&data, limit)?
             }
             Err(e) if e.kind() == ErrorKind::NotFound => (0, Vec::new()),
-            Err(_) => return Err("cannot open rsh list"),
+            Err(_) => return Err("cannot open Rattle Native list"),
         };
         Ok((store, last, tasks))
     }
@@ -413,7 +413,7 @@ impl Drop for Writer {
         if let Some(worker) = self.thread.take()
             && (worker.join().is_err() || lock.lock().unwrap().status == SaveStatus::Failed)
         {
-            eprintln!("rsh: could not save pending list changes before exit");
+            eprintln!("rattle-native: could not save pending list changes before exit");
         }
     }
 }

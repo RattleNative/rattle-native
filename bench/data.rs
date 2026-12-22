@@ -1,5 +1,5 @@
 //! Exercise the public runtime on an isolated snapshot of the Todo example.
-use rsh::Runtime;
+use rattle_native::Runtime;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -22,7 +22,13 @@ fn main() {
     let mode = args[3].as_str();
     let open = || Runtime::load_with_list_limit(&bundle, Some(root), 10000).unwrap();
     let mut ui = if mode == "background" {
-        Runtime::load_with_options(&bundle, Some(root), 10000, rsh::SaveMode::Background).unwrap()
+        Runtime::load_with_options(
+            &bundle,
+            Some(root),
+            10000,
+            rattle_native::SaveMode::Background,
+        )
+        .unwrap()
     } else {
         open()
     };

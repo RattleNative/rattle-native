@@ -23,7 +23,7 @@ if __name__ == "__main__":
             print("Rattle Native demo: temporary list, edits are discarded on exit", flush=True)
             sys.exit(subprocess.call(
                 ["target/release/rattle-native", "run", bundle, "--data-dir", root],
-                env={**os.environ, "RSH_LIST_LIMIT": "10000"},
+                env={**os.environ, "RTN_LIST_LIMIT": "10000"},
             ))
     modes = ["cairo"] if selection == "cairo" else ["cairo", "uncached", "vello"]
     for count in (1_000, 10_000):
@@ -32,6 +32,6 @@ if __name__ == "__main__":
             for mode in modes:
                 subprocess.run(
                     ["target/release/rattle-native", "bench-scroll", bundle, "--data-dir", root, mode],
-                    env={**os.environ, "RSH_LIST_LIMIT": str(count)},
+                    env={**os.environ, "RTN_LIST_LIMIT": str(count)},
                     check=True,
                 )

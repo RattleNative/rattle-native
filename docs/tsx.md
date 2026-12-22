@@ -2,7 +2,7 @@
 
 [English (US)](en-us/tsx.md) · [Español](es/tsx.md) · [日本語](ja/tsx.md) · [한국어](ko/tsx.md) · [简体中文](zh-cn/tsx.md) · [繁體中文](zh-tw/tsx.md)
 
-用 TypeScript 編輯 UI，將靜態 TSX 轉譯成既有的 rsh DSL。兩種來源共用 Rattle 編譯器、樹狀更新檢查與 [Rust 原生執行期](../README.md#native-desktop-runtime)。
+用 TypeScript 編輯 UI，將靜態 TSX 轉譯成Rattle Native 的 DSL。兩種來源共用 Rattle 編譯器、樹狀更新檢查與 [Rust 原生執行期](../README.md#native-desktop-runtime)。
 
 ![使用 tsrs 編譯的 Tailwind 記分板，比分 3 比 2](tailwind.png)
 
@@ -15,11 +15,11 @@ npm ci
 ./rattle-native run examples/tailwind.tsx
 ./rattle-native transpile examples/tailwind.tsx
 ./rattle-native inspect examples/tailwind.tsx @violet.add @violet.add @mint.add
-RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 ./rattle-native run out/tailwind.tsx.rshb
 ```
 
-`transpile` 將可讀的 DSL 寫到標準輸出。要保留中間檔可加上 `> out/tailwind.rsh`。直接對 TSX 使用 `build`、`run`、`inspect` 時，轉譯結果經標準輸入交給 `rshc`，只有完整編譯成功才替換 `.tsx.rshb`。執行編譯檔時不需要 Node、React、瀏覽器或 CSS 引擎。
+`transpile` 將可讀的 DSL 寫到標準輸出。要保留中間檔可加上 `> out/tailwind.rsh`。直接對 TSX 使用 `build`、`run`、`inspect` 時，轉譯結果經標準輸入交給 `rtnc`，只有完整編譯成功才替換 `.tsx.rshb`。執行編譯檔時不需要 Node、React、瀏覽器或 CSS 引擎。
 
 ## 試用熱重載
 
@@ -30,11 +30,11 @@ RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 目前監看 TSX 入口、直接與間接匯入的元件、`tsx/theme.css`、`tsx/rsh.d.ts`、`tsx/commands.d.ts` 與 `tsconfig.json`。每隔約 16 ms 比對檔案內容，變更穩定一輪後才編譯。如果編譯期間又有修改，就丟棄過期結果。
 
-`dev` 為每個 TSX 視窗保留一個 [Node 編譯程序](../tsx/cli.mjs)。[型別檢查器](../tsx/frontend.mjs) 使用上一輪的 snapshot 和檔案變更清單更新程式，移除相依檔、模組解析失敗或變更 `tsconfig.json` 時會重新建立檢查器。Tailwind 主題內容不變時沿用現有設計系統。每輪仍會完整轉譯 TSX、啟動一次 `rshc`，直接把完整 bundle 交給原視窗。修改轉譯器或編譯器本身後，請重開 `dev`。詳見[狀態保留規則](../README.md#hot-reload)。
+`dev` 為每個 TSX 視窗保留一個 [Node 編譯程序](../tsx/cli.mjs)。[型別檢查器](../tsx/frontend.mjs) 使用上一輪的 snapshot 和檔案變更清單更新程式，移除相依檔、模組解析失敗或變更 `tsconfig.json` 時會重新建立檢查器。Tailwind 主題內容不變時沿用現有設計系統。每輪仍會完整轉譯 TSX、啟動一次 `rtnc`，直接把完整 bundle 交給原視窗。修改轉譯器或編譯器本身後，請重開 `dev`。詳見[狀態保留規則](../README.md#hot-reload)。
 
 ## 選擇型別檢查器
 
-[前端](../tsx/frontend.mjs) 使用 [Microsoft TypeScript 7.1 的同步 API 和 AST](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/) 或 [tsrs 的相容 API](https://github.com/oxc-project/tsrs/blob/main/docs/NODE_API.md)。環境變數 `RSH_TS_ENGINE` 可選 `tsgo`（預設）或 `tsrs`。鎖定的版本分別是 typescript 7.1.2 和 tsrs 7.1.0。兩者都經 Node 呼叫原生編譯器。選擇 tsrs 仍需 Node 執行轉譯與 Tailwind 樣式轉換。[Cloudflare 的介紹](https://blog.cloudflare.com/typescript-rust-port/) 說明 Rust 移植的背景。
+[前端](../tsx/frontend.mjs) 使用 [Microsoft TypeScript 7.1 的同步 API 和 AST](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/) 或 [tsrs 的相容 API](https://github.com/oxc-project/tsrs/blob/main/docs/NODE_API.md)。環境變數 `RTN_TS_ENGINE` 可選 `tsgo`（預設）或 `tsrs`。鎖定的版本分別是 typescript 7.1.2 和 tsrs 7.1.0。兩者都經 Node 呼叫原生編譯器。選擇 tsrs 仍需 Node 執行轉譯與 Tailwind 樣式轉換。[Cloudflare 的介紹](https://blog.cloudflare.com/typescript-rust-port/) 說明 Rust 移植的背景。
 
 編輯器的型別與補全由 [rsh.d.ts](../tsx/rsh.d.ts)、[commands.d.ts](../tsx/commands.d.ts) 和 [tsconfig.json](../tsconfig.json) 提供。`examples/` 及子目錄中的 TSX 檔都會納入型別檢查。從 `"@rattlenative/core"` 匯入的是編譯器提供的語法，無需安裝同名 npm 套件。
 
@@ -83,7 +83,7 @@ export default (
 | [dialog.tsx](../examples/dialog.tsx) | 在對話框中編輯名稱、切換選項、執行動作並還原焦點 |
 | [overlays.tsx](../examples/overlays.tsx) | 確認對話框、說明浮窗、單選選單、按鈕提示與鍵盤導覽 |
 
-元件使用單一 return 與具名解構參數，型別在參數上直接宣告。支援 `string`、`number`、`Action`、`NumberSignal`、`StringSignal` 與 `ListSignal`。函式元件實例需要穩定的 `key`。每個按鈕可執行一次 `add`、`set`、`clear`、`push`、`invoke`、`request`、`requestInsert` 或畫面切換，也可以轉傳事件。清單列另有專屬動作。每個 computed 限一個二元算式，沿用 rsh 的 i64 檢查與朝零截斷除法。
+元件使用單一 return 與具名解構參數，型別在參數上直接宣告。支援 `string`、`number`、`Action`、`NumberSignal`、`StringSignal` 與 `ListSignal`。函式元件實例需要穩定的 `key`。每個按鈕可執行一次 `add`、`set`、`clear`、`push`、`invoke`、`request`、`requestInsert` 或畫面切換，也可以轉傳事件。清單列另有專屬動作。每個 computed 限一個二元算式，沿用 Rattle Native 的 i64 檢查與朝零截斷除法。
 
 目前支援靜態 TSX 子集。前端不執行 TSX 檔中的程式。即使通過 TypeScript 型別檢查，任意函式、動態條件、迴圈、React Hooks、DOM 和外部元件仍無法轉譯。部分 Rattle 行號會對應回 TSX 位置。AnTT 的既有證明範圍維持不變，前端的語意等價性由範例測試檢查。
 
@@ -261,7 +261,7 @@ export default (
 - 搜尋會將文字轉為小寫，每個關鍵字中的字元必須依序出現，中間可以跳字。多個關鍵字的順序不限。連續命中優先，再考慮是否從開頭命中及跳過的字元數，同分保留查詢順序。
 - `Combobox` 把來源資料的正整數 ID 寫入數字訊號。選取的資料被過濾或刪除時，顯示提示文字並保留訊號值。`Command` 的 `onSelect` 接受一個 `requestRow` 運算式，Rust 端收到原始資料列。
 - 用方向鍵、滾輪或 Page Up、Page Down 移動焦點。資料更新時會追蹤反白列的 ID，該筆資料離開結果集就會關閉彈窗。`inspect` 印出目前反白的 ID，Rust 可用 `popup_row_id(index)` 取得結果對應的 ID。
-- 每個 RSH22 `N O pick` 佔一個畫面節點，原生視窗只排版和繪製可見的結果，最多七列。非空白查詢會掃描記憶體中的資料並排序，搜尋文字上限為 512 位元組。集合預設上限為 128 筆，可用 `RSH_LIST_LIMIT=10000` 提高到一萬筆。
+- 每個 RSH22 `N O pick` 佔一個畫面節點，原生視窗只排版和繪製可見的結果，最多七列。非空白查詢會掃描記憶體中的資料並排序，搜尋文字上限為 512 位元組。集合預設上限為 128 筆，可用 `RTN_LIST_LIMIT=10000` 提高到一萬筆。
 
 ## DataTable 資料表格
 
@@ -289,7 +289,7 @@ export default (
 - `orderBy` 必須是表格中顯示的欄位。`direction` 可用 `"asc"` 或 `"desc"`。點表頭依序切換升冪、降冪和原始順序。同值資料保留來源順序。共用集合的表格各自維護排序和捲動位置。
 - 點選資料列會將來源 ID 寫入 `bind` 的數字訊號。篩選或刪除讓該列消失時會保留訊號值。該 ID 再度出現在結果中時會恢復反白。
 - Tab 依序移到各欄表頭與表格內的一列。左右鍵切換表頭，Enter 或空白鍵啟用目前的表頭或資料列。上下鍵、Home、End、Page Up、Page Down 可移動選取。滾輪只捲動表格，不改變選取。
-- `visibleRows` 可設為 1 至 32，預設為 8。表頭固定，原生視窗只排版可見列。預設模式會在記憶體中篩選與排序完整查詢結果。集合上限預設為 128 筆，設定 `RSH_LIST_LIMIT=10000` 可提高到一萬筆。
+- `visibleRows` 可設為 1 至 32，預設為 8。表頭固定，原生視窗只排版可見列。預設模式會在記憶體中篩選與排序完整查詢結果。集合上限預設為 128 筆，設定 `RTN_LIST_LIMIT=10000` 可提高到一萬筆。
 - 預設模式下，每張表格使用一個 RSH23 `N J` 節點，整行 DSL 最多 512 位元組。目前支援放在頁面內，對話框和列表範本內不支援。可從 `table` 主題設定 `accent`、`hover`，從 `option` 設定選取顏色。
 - `inspect` 的 `@grid:sort:projectName` 會切換排序，`@grid:scroll:2` 向下捲動兩列，負數則向上捲動，`@grid:select:1` 依 ID 選取。
 
@@ -305,7 +305,7 @@ export default (
 ![按 End 後選取最後一本書，表格只載入八筆](paged.png)
 
 - 使用 `persist` 或 `model` 儲存資料。分頁集合支援分頁表格與 `count`。清單、圖表和其他彙總運算請用預設的記憶體模式。其他程式寫入後，請重新開啟檢視器。
-- SQLite 負責關聯查詢、子字串篩選、穩定排序與計數。每張表格最多載入 `visibleRows` 筆，不受 `RSH_LIST_LIMIT` 限制。搜尋、計數、缺少索引的排序或跳到很後面的頁面仍可能掃描大量資料。
+- SQLite 負責關聯查詢、子字串篩選、穩定排序與計數。每張表格最多載入 `visibleRows` 筆，不受 `RTN_LIST_LIMIT` 限制。搜尋、計數、缺少索引的排序或跳到很後面的頁面仍可能掃描大量資料。
 - 命令列顯示 `page 99992..100000 of 100000 (8 resident)` 時，代表載入最後八筆。Rust 的 `ListView::len()` 回傳符合條件的總筆數，`resident_range()` 則是已載入的索引範圍，從零起算且不含終點。可用 `Runtime::table_id_at` 取得範圍外的 ID。詳見[共用資料庫範例](zh-tw/tsx.md)。
 
 ### 編輯儲存格
@@ -453,7 +453,7 @@ export default (
 ## 清單與本機存檔
 
 ```sh
-RSH_SAVE_MODE=background ./rattle-native dev examples/checklist.tsx --data-dir out/tsx-demo
+RTN_SAVE_MODE=background ./rattle-native dev examples/checklist.tsx --data-dir out/tsx-demo
 ./rattle-native inspect examples/todo.tsx '@draft=Read Rust' @add @tasks:toggle:1
 ```
 
@@ -503,7 +503,7 @@ const status = signal("Idle");
 - 點擊時會複製輸入，在背景執行 Rust 函式。狀態先變成 `Working…`，成功後執行期一次提交輸出與 `Ready`。命令失敗時顯示錯誤，保留上次的輸出。
 - 每個 Runtime 同時接受一個工作。等待時可以切換畫面。修改任一綁定值，或熱重載後已找不到相同的命令與綁定時，舊結果會失效。若狀態仍為 `Working…`，收到舊結果時會變成 `Discarded`。丟棄回覆不會中止 Rust 函式或復原外部操作。
 - `inspect` 會等工作結束才顯示結果。[獨立 Rust 範例](../examples/host.rs) 則模擬兩秒的查詢延遲。試試送出後修改標題，或輸入 `Admin` 觸發保留名稱錯誤。
-- Rust 應用程式透過 `Runtime::register_host` 註冊可用的命令。使用 `rsh::desktop::show(ui, None)` 開啟原生視窗，或在自訂事件迴圈呼叫 `ui.poll_host()?`。詳見 [Rust API 和 RSH7 格式](../README.md#rust-host-commands)。
+- Rust 應用程式透過 `Runtime::register_host` 註冊可用的命令。使用 `rattle_native::desktop::show(ui, None)` 開啟原生視窗，或在自訂事件迴圈呼叫 `ui.poll_host()?`。詳見 [Rust API 和 RSH7 格式](../README.md#rust-host-commands)。
 
 ## 用 Rust 結構產生 TSX 命令型別
 
@@ -515,7 +515,7 @@ const status = signal("Idle");
 ./rattle-native inspect examples/catalog.tsx @search '@query=Native' @search
 ```
 
-[程式碼](../src/catalog.rs) 用 `rsh::bridge_record!` 宣告 `SearchInput` 和 `SearchResult`，再透過 `bridge.register("search", search)?` 註冊 Rust 函式。修改欄位或命令簽名後，執行 `./rattle-native bindings` 更新 [commands.d.ts](../tsx/commands.d.ts)，並重新啟動 `./rattle-native dev` 載入新編譯的 Rust 程式。單純修改 TSX 可沿用熱重載。
+[程式碼](../src/catalog.rs) 用 `rattle_native::bridge_record!` 宣告 `SearchInput` 和 `SearchResult`，再透過 `bridge.register("search", search)?` 註冊 Rust 函式。修改欄位或命令簽名後，執行 `./rattle-native bindings` 更新 [commands.d.ts](../tsx/commands.d.ts)，並重新啟動 `./rattle-native dev` 載入新編譯的 Rust 程式。單純修改 TSX 可沿用熱重載。
 
 從 `"@rattlenative/core"` 匯入 `request`，用兩個物件分別指定輸入及輸出。欄位名稱和 signal 相同時可簡寫，例如 `summary`。名稱不同時以 Rust 欄位為鍵，例如 `titles: results` 將書名寫入 `results` 清單。
 
@@ -544,7 +544,7 @@ const status = signal("Idle");
 ./rattle-native inspect examples/library.tsx @title @shelf:toggle:104 @pages '@filter=Nora'
 ```
 
-用 `rsh::bridge_record!` 定義 `Book` 和帶有 `books: Vec<Book>` 的回傳結構。執行 `./rattle-native bindings` 後，即可從 `"@rattlenative/core"` 匯入 `collection`。列樣板能直接讀取 Rust 欄位，tsgo 和 tsrs 會檢查拼字與型別。
+用 `rattle_native::bridge_record!` 定義 `Book` 和帶有 `books: Vec<Book>` 的回傳結構。執行 `./rattle-native bindings` 後，即可從 `"@rattlenative/core"` 匯入 `collection`。列樣板能直接讀取 Rust 欄位，tsgo 和 tsrs 會檢查拼字與型別。
 
 ```tsx
 const books = collection("Book");
@@ -612,7 +612,7 @@ persist(books, "books");
 - [Rust 端](../src/catalog.rs) 透過 `bridge.register_insert("addBook", add_book)?` 註冊函式。函式收到下一個可用的 `i64` ID 和 `BookForm`，回傳的 `Reading` 必須保留該 ID。新增命令後執行 `./rattle-native bindings` 產生 TSX 型別。
 - 成功後會清空這次綁定的文字輸入，保留其他型別的輸入。交易或驗證失敗時保留草稿，ID 也不會被用掉。刪除最高 ID 後再重新啟動，下一筆仍會取得更大的 ID。
 - 使用 `persist` 可保存一份清單，需要多個集合時可改用 `model`。SQLite 會保存所有結構欄位、已讀勾選、列順序和已發出的最大 ID。搜尋條件、草稿與狀態訊息只留在記憶體。
-- Rust 命令在背景執行，UI 執行緒同步提交 SQLite 交易，成功後才更新畫面。`RSH_SAVE_MODE=background` 只適用於一般文字清單。若資料格式不相容，執行期會拒絕開啟，目前沒有自動遷移。詳見 [SQLite 與 RSH11](../README.md#sqlite-backed-collections)。
+- Rust 命令在背景執行，UI 執行緒同步提交 SQLite 交易，成功後才更新畫面。`RTN_SAVE_MODE=background` 只適用於一般文字清單。若資料格式不相容，執行期會拒絕開啟，目前沒有自動遷移。詳見 [SQLite 與 RSH11](../README.md#sqlite-backed-collections)。
 
 ## 用模型管理多個集合
 
@@ -757,7 +757,7 @@ python3 bench/worker.py
 
 ### 常駐編譯程序
 
-[量測腳本](../bench/worker.py) 需要先跑過 `npm test` 以建置 `rshc`。腳本在暫存目錄交替套用兩個 Tailwind 背景色，確認兩版的 bundle 不同，且兩個引擎產生的結果一致。本機單次量測如下。
+[量測腳本](../bench/worker.py) 需要先跑過 `npm test` 以建置 `rtnc`。腳本在暫存目錄交替套用兩個 Tailwind 背景色，確認兩版的 bundle 不同，且兩個引擎產生的結果一致。本機單次量測如下。
 
 | 引擎 | 首次啟動與編譯 | 21 次修改中位數 | 修改範圍 |
 | --- | ---: | ---: | ---: |

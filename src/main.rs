@@ -1,13 +1,14 @@
-use rsh::{Cell, Runtime};
+use rattle_native::{Cell, Runtime};
 use std::path::PathBuf;
 use std::{env, fs::File, io::Read, process::ExitCode};
 
 #[cfg(feature = "desktop")]
-use rsh::{desktop, dev};
+use rattle_native::{desktop, dev};
 
 mod catalog;
 mod commands;
 mod planner;
+mod settings;
 mod study;
 
 fn install_commands(mut ui: Runtime) -> Result<Runtime, &'static str> {
@@ -16,7 +17,7 @@ fn install_commands(mut ui: Runtime) -> Result<Runtime, &'static str> {
     Ok(ui)
 }
 
-fn inspect_style(style: &rsh::Style, label: &str, depth: usize) {
+fn inspect_style(style: &rattle_native::Style, label: &str, depth: usize) {
     if !style.values.is_empty() {
         print!("{}style", "  ".repeat(depth));
         if !label.is_empty() {
@@ -133,8 +134,8 @@ fn inspect_branch(ui: &Runtime, parent: usize, depth: usize) {
             }
         }
         let expanded = match item.node {
-            rsh::Node::Dialog(_) => ui.dialog() == Some(item.slot),
-            rsh::Node::Overlay(rsh::Overlay::Menu { .. }) => {
+            rattle_native::Node::Dialog(_) => ui.dialog() == Some(item.slot),
+            rattle_native::Node::Overlay(rattle_native::Overlay::Menu { .. }) => {
                 ui.popup().is_some_and(|p| p.slot == item.slot)
             }
             _ => true,
@@ -175,17 +176,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         print!("{}", catalog::bridge()?.typescript()?);
         return Ok(());
     }
-    let limit = match env::var("RSH_LIST_LIMIT") {
-        Err(env::VarError::NotPresent) => rsh::DEFAULT_LIST_LIMIT,
-        Ok(value) => value.parse().map_err(|_| "invalid RSH_LIST_LIMIT")?,
-        Err(_) => return Err("invalid RSH_LIST_LIMIT".into()),
+    let (name, limit) = settings::read("RTN_LIST_LIMIT", "RSH_LIST_LIMIT");
+    let limit = match limit {
+        Err(env::VarError::NotPresent) => rattle_native::DEFAULT_LIST_LIMIT,
+        Ok(value) => value.parse().map_err(|_| format!("invalid {name}"))?,
+        Err(_) => return Err(format!("invalid {name}").into()),
     };
     let file = args.next().ok_or(usage)?;
-    let mode = match (command.as_str(), env::var("RSH_SAVE_MODE").as_deref()) {
-        ("dev" | "run", Ok("background")) => rsh::SaveMode::Background,
-        ("dev" | "run", Ok("sync") | Err(env::VarError::NotPresent)) => rsh::SaveMode::Synchronous,
-        ("dev" | "run", _) => return Err("RSH_SAVE_MODE must be sync or background".into()),
-        _ => rsh::SaveMode::Synchronous,
+    let (name, mode) = settings::read("RTN_SAVE_MODE", "RSH_SAVE_MODE");
+    let mode = match (command.as_str(), mode.as_deref()) {
+        ("dev" | "run", Ok("background")) => rattle_native::SaveMode::Background,
+        ("dev" | "run", Ok("sync") | Err(env::VarError::NotPresent)) => {
+            rattle_native::SaveMode::Synchronous
+        }
+        ("dev" | "run", _) => return Err(format!("{name} must be sync or background").into()),
+        _ => rattle_native::SaveMode::Synchronous,
     };
     let root = if args.peek().is_some_and(|s| s == "--data-dir") {
         args.next();
@@ -210,7 +215,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut data = String::new();
     File::open(file)?
-        .take(rsh::MAX_BYTES as u64 + 1)
+        .take(rattle_native::MAX_BYTES as u64 + 1)
         .read_to_string(&mut data)?;
     let open =
         |root: Option<PathBuf>| Runtime::load_with_options(&data, root.as_deref(), limit, mode);

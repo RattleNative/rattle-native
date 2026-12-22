@@ -1,6 +1,6 @@
 //! Run through ./rattle-native bench-paging --edits. Each invocation mutates a private
 //! copy of the fixture. Only the synchronous Runtime calls are timed.
-use rsh::{Runtime, bridge::Field};
+use rattle_native::{Runtime, bridge::Field};
 use std::{fs, path::Path, time::Instant};
 
 const WARM: usize = 4;

@@ -22,6 +22,8 @@ pub use overlay::{Overlay, Picker, PickerAction, SearchSpec};
 pub use popup::Popup;
 mod query;
 mod reactive;
+#[cfg(feature = "desktop")]
+mod settings;
 mod storage;
 #[path = "../compiler/src/style.rt"]
 mod style;

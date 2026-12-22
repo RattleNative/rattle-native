@@ -1,4 +1,4 @@
-use rsh::{Node, Runtime};
+use rattle_native::{Node, Runtime};
 
 const FLOW: &str = "RSH1 2 範例
 N T Hello
@@ -50,7 +50,7 @@ fn validates_all_edges_and_nodes_before_loading() {
         FLOW.replace("E 0 1 1", "E 0 1 2"),
         format!("{FLOW}E 0 1 1 2\n"),
         "RSH1 1 Bad\nN T Too many\nS".to_owned() + &" 0".repeat(65),
-        "x".repeat(rsh::MAX_BYTES + 1),
+        "x".repeat(rattle_native::MAX_BYTES + 1),
     ] {
         assert!(Runtime::load(&broken).is_err());
     }

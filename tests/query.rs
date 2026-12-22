@@ -1,4 +1,4 @@
-use rsh::{Bridge, Cell, ListAction, RowChange, Runtime, bridge::Field, bridge_record};
+use rattle_native::{Bridge, Cell, ListAction, RowChange, Runtime, bridge::Field, bridge_record};
 use std::sync::Arc;
 
 bridge_record! { struct Group { id: i64, name: String, priority: i64 } }

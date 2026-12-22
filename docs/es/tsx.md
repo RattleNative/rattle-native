@@ -31,11 +31,11 @@ Comprueba que aparezca `Result • Hello` y que luego se borre el valor. Declara
 
 ## Compilar TSX y Tailwind
 
-El verificador de tipos predeterminado es `tsgo`. Configura `RSH_TS_ENGINE=tsrs` para probar la versión en Rust. Ambos usan Node.js durante la compilación. Examina el DSL generado, compila el paquete y ábrelo directamente.
+El verificador de tipos predeterminado es `tsgo`. Configura `RTN_TS_ENGINE=tsrs` para probar la versión en Rust. Ambos usan Node.js durante la compilación. Examina el DSL generado, compila el paquete y ábrelo directamente.
 
 ```sh
 ./rattle-native transpile examples/tailwind.tsx
-RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 ./rattle-native run out/tailwind.tsx.rshb
 ```
 
@@ -115,7 +115,7 @@ Fuera del editor de texto, Ctrl+Z deshace un lote guardado y Ctrl+Y o Ctrl+Shift
 
 Ejecuta `./rattle-native bench-paging --edits` para comparar las operaciones de pegar, deshacer y rehacer con 100 000 libros, con y sin FTS5. Cada caso usa una base de datos temporal independiente en `out/`. Tras cuatro iteraciones de calentamiento, el CSV muestra la mediana y el percentil 95 de 40 muestras en milisegundos, sin incluir la preparación ni el dibujo. En Linux, el RSS en KiB mide la memoria residente del proceso completo entre lotes. El porcentaje de tiempo en la cola de ejecución estima la espera para acceder a la CPU.
 
-**Cola de escritura de escritorio en fase experimental.** Ejecuta `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` para probarla con datos temporales. El guardado sigue siendo síncrono de forma predeterminada. En las tablas paginadas de SQLite abiertas con `run`, la cola admite hasta ocho operaciones, incluida la que está en curso, y avisa cuando se llena. Las operaciones de edición, pegado, deshacer y rehacer se ejecutan en orden. La tabla se actualiza tras cada confirmación. Otras entradas pueden esperar hasta que se vacíe la cola.
+**Cola de escritura de escritorio en fase experimental.** Ejecuta `RTN_TABLE_WRITES=queued ./rattle-native demo-paging --fts` para probarla con datos temporales. El guardado sigue siendo síncrono de forma predeterminada. En las tablas paginadas de SQLite abiertas con `run`, la cola admite hasta ocho operaciones, incluida la que está en curso, y avisa cuando se llena. Las operaciones de edición, pegado, deshacer y rehacer se ejecutan en orden. La tabla se actualiza tras cada confirmación. Otras entradas pueden esperar hasta que se vacíe la cola.
 
 Al cerrar la ventana, la aplicación espera a que terminen las escrituras aceptadas. Si una falla, la ventana permanece abierta y se cancelan las operaciones posteriores en cola. Pulsa Ctrl+S para reintentar solo la operación fallida o Esc para confirmar el error y volver al borrador. Después puedes volver a cerrar la ventana.
 

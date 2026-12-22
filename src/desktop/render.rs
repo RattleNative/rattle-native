@@ -311,7 +311,7 @@ impl Renderer {
         let (w, h) = self.display.viewport.pixels;
         let (painted, commands) = self.display.stats(&self.damage);
         eprintln!(
-            "rsh render: nodes={} reconciled={} created={} removed={} layout={} shaped={} measured={} recorded={} painted={} commands={} rects={} damage={:.1}%",
+            "rattle-native render: nodes={} reconciled={} created={} removed={} layout={} shaped={} measured={} recorded={} painted={} commands={} rects={} damage={:.1}%",
             self.scene.order.len(),
             self.work.reconciled,
             self.work.created,

@@ -1,4 +1,4 @@
-use rsh::{Bridge, Cell, Runtime, bridge::Field, bridge_record};
+use rattle_native::{Bridge, Cell, Runtime, bridge::Field, bridge_record};
 use std::sync::Arc;
 
 bridge_record! { struct Query { mode: i64 } }
@@ -292,11 +292,11 @@ fn row_registry() -> Bridge {
                 "" => return Err("empty title".into()),
                 _ => book.title = input.title,
             }
-            Ok(rsh::RowChange::Update(book))
+            Ok(rattle_native::RowChange::Update(book))
         })
         .unwrap();
     bridge
-        .register_row("discard", |_: Book| Ok(rsh::RowChange::Remove))
+        .register_row("discard", |_: Book| Ok(rattle_native::RowChange::Remove))
         .unwrap();
     bridge
 }
@@ -317,7 +317,8 @@ fn row_reply_follows_id_across_moves_and_changes_only_its_own_cached_cells() {
     assert_eq!(ui.text("status"), Some("Working…"));
     assert!(ui.request_row(0, 41, "discard").is_err());
     assert!(ui.click(1).is_err());
-    ui.list_action(0, 12, rsh::ListAction::Up).unwrap();
+    ui.list_action(0, 12, rattle_native::ListAction::Up)
+        .unwrap();
     ui.toggle_task(0, 12).unwrap();
     let revision = ui.revision();
     ui.wait_host().unwrap();
@@ -420,17 +421,17 @@ fn row_actions_reject_forged_bundles_and_mismatched_registry_entries() {
     let mut bridge = row_registry();
     assert!(
         bridge
-            .register_row("up", |_: Book| Ok(rsh::RowChange::Remove))
+            .register_row("up", |_: Book| Ok(rattle_native::RowChange::Remove))
             .is_err()
     );
     assert!(
         bridge
-            .register_row("read", |_: Book| Ok(rsh::RowChange::Remove))
+            .register_row("read", |_: Book| Ok(rattle_native::RowChange::Remove))
             .is_err()
     );
     assert!(
         bridge
-            .register_row("discard", |_: Book| Ok(rsh::RowChange::Remove))
+            .register_row("discard", |_: Book| Ok(rattle_native::RowChange::Remove))
             .is_err()
     );
     let types = bridge.typescript().unwrap();

@@ -1,4 +1,4 @@
-use rsh::{ListAction, Runtime};
+use rattle_native::{ListAction, Runtime};
 use std::{fs, path::PathBuf, process::Command};
 
 const DATA: &str = r#"RSH5 1 Demo
@@ -98,7 +98,7 @@ fn persisted_list_restores_order_ids_counts_and_status_only() {
     assert_eq!(ui.text("draft"), Some(""));
     assert_eq!(
         ui.nodes().last(),
-        Some(&rsh::Node::Text("1 complete".into()))
+        Some(&rattle_native::Node::Text("1 complete".into()))
     );
     ui.edit(0, "D").unwrap();
     ui.submit(0).unwrap();
@@ -139,6 +139,75 @@ fn invalid_snapshots_remain_untouched() {
         fs::write(dir.file(), bad).unwrap();
         assert!(Runtime::load_in(DATA, &dir.0).is_err());
         assert_eq!(fs::read_to_string(dir.file()).unwrap(), bad);
+    }
+}
+
+#[test]
+fn cli_prefers_explicit_rtn_settings_and_reports_the_effective_name() {
+    let dir = Temp::new();
+    let bundle = dir.0.join("settings.rshb");
+    fs::write(&bundle, DATA).unwrap();
+    let run = |command: &str, settings: &[(&str, &str)]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rtn"));
+        for prefix in ["RTN", "RSH"] {
+            for key in ["LIST_LIMIT", "SAVE_MODE", "TABLE_WRITES", "RENDERER"] {
+                cmd.env_remove(format!("{prefix}_{key}"));
+            }
+        }
+        cmd.arg(command)
+            .arg(&bundle)
+            .arg("--data-dir")
+            .arg(&dir.0)
+            .env("SDL_VIDEO_DRIVER", "unavailable")
+            .envs(settings.iter().copied())
+            .output()
+            .unwrap()
+    };
+    let rejected = |settings: &[(&str, &str)], name: &str| {
+        let out = run("run", settings);
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert!(!out.status.success() && message.contains(name), "{message}");
+    };
+    assert!(
+        run(
+            "inspect",
+            &[("RTN_LIST_LIMIT", "1"), ("RSH_LIST_LIMIT", "bad")]
+        )
+        .status
+        .success()
+    );
+    rejected(&[("RSH_LIST_LIMIT", "bad")], "RSH_LIST_LIMIT");
+    rejected(
+        &[("RTN_LIST_LIMIT", ""), ("RSH_LIST_LIMIT", "1")],
+        "RTN_LIST_LIMIT",
+    );
+    rejected(&[("RSH_SAVE_MODE", "bad")], "RSH_SAVE_MODE");
+    rejected(
+        &[("RTN_SAVE_MODE", "bad"), ("RSH_SAVE_MODE", "sync")],
+        "RTN_SAVE_MODE",
+    );
+    #[cfg(feature = "desktop")]
+    {
+        rejected(
+            &[
+                ("RTN_SAVE_MODE", "sync"),
+                ("RSH_SAVE_MODE", "bad"),
+                ("RSH_RENDERER", "bad"),
+            ],
+            "RSH_RENDERER",
+        );
+        rejected(
+            &[("RTN_RENDERER", ""), ("RSH_RENDERER", "cairo")],
+            "RTN_RENDERER",
+        );
+        #[cfg(feature = "sqlite")]
+        {
+            rejected(&[("RSH_TABLE_WRITES", "bad")], "RSH_TABLE_WRITES");
+            rejected(
+                &[("RTN_TABLE_WRITES", "bad"), ("RSH_TABLE_WRITES", "sync")],
+                "RTN_TABLE_WRITES",
+            );
+        }
     }
 }
 
@@ -201,7 +270,7 @@ fn reload_keeps_drafts_filters_list_identity_and_store_lock() {
     assert!(visible[0].done);
     assert_eq!(
         ui.nodes().last(),
-        Some(&rsh::Node::Text("1 finished".into()))
+        Some(&rattle_native::Node::Text("1 finished".into()))
     );
     ui.submit(0).unwrap();
     ui.reload(&DATA.replace("sample", "other")).unwrap();
@@ -267,13 +336,13 @@ fn indexed_views_follow_swaps_hidden_rows_and_page_boundaries() {
         };
         ui.set_text("draft", &text).unwrap();
         ui.submit(0).unwrap();
-        model.push(rsh::Task {
+        model.push(rattle_native::Task {
             id,
             text,
             done: false,
         });
     }
-    let check = |ui: &Runtime, model: &[rsh::Task]| {
+    let check = |ui: &Runtime, model: &[rattle_native::Task]| {
         for (slot, name) in [(2, "query"), (4, "other")] {
             let q = ui.text(name).unwrap().trim().to_lowercase();
             let expected: Vec<_> = model
@@ -290,7 +359,7 @@ fn indexed_views_follow_swaps_hidden_rows_and_page_boundaries() {
         let done = model.iter().filter(|t| t.done).count();
         assert_eq!(
             ui.nodes().nth(3),
-            Some(&rsh::Node::Text(format!("{done} complete")))
+            Some(&rattle_native::Node::Text(format!("{done} complete")))
         );
     };
     ui.set_text("other", "東京").unwrap();
@@ -318,7 +387,7 @@ fn indexed_views_follow_swaps_hidden_rows_and_page_boundaries() {
 
 #[test]
 fn background_writes_drain_on_drop_and_transfer_the_lock_on_reload() {
-    use rsh::{SaveMode, SaveStatus};
+    use rattle_native::{SaveMode, SaveStatus};
     let dir = Temp::new();
     let mut ui = Runtime::load_with_options(DATA, Some(&dir.0), 500, SaveMode::Background).unwrap();
     for i in 0..200 {
@@ -347,7 +416,7 @@ fn background_writes_drain_on_drop_and_transfer_the_lock_on_reload() {
 
 #[test]
 fn failed_background_save_is_retryable_and_blocks_namespace_switch() {
-    use rsh::{SaveMode, SaveStatus};
+    use rattle_native::{SaveMode, SaveStatus};
     let dir = Temp::new();
     let mut ui = Runtime::load_with_options(DATA, Some(&dir.0), 128, SaveMode::Background).unwrap();
     fs::create_dir(dir.file()).unwrap();

@@ -122,7 +122,7 @@ impl Watcher {
     }
 }
 
-const COMPILER: &str = "bazel-bin/compiler/rshc";
+const COMPILER: &str = "bazel-bin/compiler/rtnc";
 
 struct Worker {
     child: Child,

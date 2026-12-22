@@ -1,6 +1,6 @@
-use rsh::{Bridge, RowChange, Runtime, bridge_record};
+use rattle_native::{Bridge, RowChange, Runtime, bridge_record};
 #[cfg(feature = "sqlite")]
-use rsh::{ListAction, bridge::Field};
+use rattle_native::{ListAction, bridge::Field};
 
 bridge_record! { struct Book { id: i64, title: String, pages: i64 } }
 bridge_record! { struct Form { title: String, pages: i64 } }
@@ -364,16 +364,20 @@ S 1:0:0"#;
             })
         })
         .unwrap();
-        let mut ui =
-            Runtime::load_with_options(&data, Some(&root.0), 10, rsh::SaveMode::Background)
-                .unwrap();
+        let mut ui = Runtime::load_with_options(
+            &data,
+            Some(&root.0),
+            10,
+            rattle_native::SaveMode::Background,
+        )
+        .unwrap();
         ui.install_bridge(b).unwrap();
         insert(&mut ui, "replace me");
         ui.set_text("title", "From Rust").unwrap();
         ui.click(3).unwrap();
         ui.wait_host().unwrap();
         assert_eq!(ids(&ui), [90]);
-        assert_eq!(ui.save_status(), rsh::SaveStatus::Saved);
+        assert_eq!(ui.save_status(), rattle_native::SaveStatus::Saved);
         drop(ui);
         let mut ui = root.open();
         insert(&mut ui, "Appended");

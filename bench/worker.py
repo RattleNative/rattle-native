@@ -1,4 +1,4 @@
-"""Time a dev request including IPC and rshc, excluding polling and rendering."""
+"""Time a dev request including IPC and rtnc, excluding polling and rendering."""
 import os
 from pathlib import Path
 from statistics import median
@@ -13,9 +13,9 @@ variants = [source, source.replace("bg-violet-100", "bg-amber-100")]
 def measure(engine, path):
     times = []
     outputs = {}
-    command = ["node", "tsx/cli.mjs", path, "bazel-bin/compiler/rshc", "--worker"]
+    command = ["node", "tsx/cli.mjs", path, "bazel-bin/compiler/rtnc", "--worker"]
     start = perf_counter()
-    with Popen(command, stdin=PIPE, stdout=PIPE, env=dict(os.environ, RSH_TS_ENGINE=engine)) as worker:
+    with Popen(command, stdin=PIPE, stdout=PIPE, env=dict(os.environ, RTN_TS_ENGINE=engine)) as worker:
         for i in range(22):
             choice = i % 2
             path.write_text(variants[choice])

@@ -31,11 +31,11 @@ export default (
 
 ## TSX와 Tailwind 컴파일
 
-기본 타입 검사기는 `tsgo`입니다. `RSH_TS_ENGINE=tsrs`를 설정하면 Rust 이식 버전을 사용해 볼 수 있습니다. 두 엔진 모두 빌드할 때 Node.js를 사용합니다. 생성된 DSL을 확인한 후 번들을 빌드하고 직접 열어 보세요.
+기본 타입 검사기는 `tsgo`입니다. `RTN_TS_ENGINE=tsrs`를 설정하면 Rust 이식 버전을 사용해 볼 수 있습니다. 두 엔진 모두 빌드할 때 Node.js를 사용합니다. 생성된 DSL을 확인한 후 번들을 빌드하고 직접 열어 보세요.
 
 ```sh
 ./rattle-native transpile examples/tailwind.tsx
-RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 ./rattle-native run out/tailwind.tsx.rshb
 ```
 
@@ -115,7 +115,7 @@ Tab과 Shift+Tab으로 포커스를 옮기고 방향키로 항목을 고른 뒤 
 
 `./rattle-native bench-paging --edits`를 실행하면 책 10만 권을 대상으로 FTS5 사용 여부에 따라 붙여넣기, 실행 취소, 다시 실행 시간을 비교할 수 있습니다. 각 시나리오는 `out/` 아래에 별도의 임시 데이터베이스를 만듭니다. 미리 4회 실행한 뒤 40회 측정한 중앙값과 95백분위수를 밀리초 단위로 CSV에 기록합니다. 초기화와 화면 그리기는 제외합니다. Linux에서는 배치 사이에 전체 프로세스의 상주 메모리(RSS)를 KiB 단위로 측정하고 CPU 할당을 기다린 시간의 비율도 추정합니다.
 
-**데스크톱 쓰기 대기열(실험 기능)**. `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts`를 실행하면 임시 데이터로 시험할 수 있습니다. 기본값은 동기 저장입니다. `run`으로 연 SQLite 페이지 단위 테이블에서는 실행 중인 작업을 포함해 최대 8개까지 받고 대기열이 가득 차면 알립니다. 편집, 붙여넣기, 실행 취소, 다시 실행을 순서대로 처리하고 커밋에 성공할 때마다 표를 갱신합니다. 다른 입력은 대기열이 빌 때까지 기다릴 수 있습니다.
+**데스크톱 쓰기 대기열(실험 기능)**. `RTN_TABLE_WRITES=queued ./rattle-native demo-paging --fts`를 실행하면 임시 데이터로 시험할 수 있습니다. 기본값은 동기 저장입니다. `run`으로 연 SQLite 페이지 단위 테이블에서는 실행 중인 작업을 포함해 최대 8개까지 받고 대기열이 가득 차면 알립니다. 편집, 붙여넣기, 실행 취소, 다시 실행을 순서대로 처리하고 커밋에 성공할 때마다 표를 갱신합니다. 다른 입력은 대기열이 빌 때까지 기다릴 수 있습니다.
 
 창을 닫을 때는 접수한 쓰기 작업이 끝날 때까지 기다립니다. 실패하면 창을 열어 두고 대기 중인 후속 작업을 취소합니다. Ctrl+S로 실패한 작업만 다시 시도하거나 Esc로 오류를 확인하고 초안으로 돌아가세요. 처리가 끝나면 창을 다시 닫으세요.
 

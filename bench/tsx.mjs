@@ -10,7 +10,7 @@ for (const name of ["score-theme", "tailwind"]) {
     for (const engine of engines) {
       const start = performance.now();
       const source = execFileSync(process.execPath, ["tsx/cli.mjs", "examples/" + name + ".tsx"], {
-        env: { ...process.env, RSH_TS_ENGINE: engine },
+        env: { ...process.env, RTN_TS_ENGINE: engine },
         encoding: "utf8",
       });
       timings[engine].push(performance.now() - start);

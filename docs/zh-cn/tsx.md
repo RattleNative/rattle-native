@@ -31,11 +31,11 @@ export default (
 
 ## 编译 TSX 和 Tailwind
 
-默认类型检查器是 `tsgo`。设置 `RSH_TS_ENGINE=tsrs` 即可试用 Rust 移植版。两者都会在构建时使用 Node.js。以下命令依次查看生成的 DSL、编译并打开编译产物。
+默认类型检查器是 `tsgo`。设置 `RTN_TS_ENGINE=tsrs` 即可试用 Rust 移植版。两者都会在构建时使用 Node.js。以下命令依次查看生成的 DSL、编译并打开编译产物。
 
 ```sh
 ./rattle-native transpile examples/tailwind.tsx
-RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 ./rattle-native run out/tailwind.tsx.rshb
 ```
 
@@ -115,7 +115,7 @@ Tab 和 Shift+Tab 可以切换焦点。使用方向键高亮选项，按 Enter �
 
 运行 `./rattle-native bench-paging --edits`，比较十万条图书记录在启用和停用 FTS5 时粘贴、撤销及重做的延迟。每种场景都使用 `out/` 下的独立临时数据库。预热 4 次后采样 40 次，CSV 以毫秒列出中位数和第 95 百分位数，不含初始化和绘制。在 Linux 上，RSS 是各批次之间采样的整个进程的常驻内存量，单位为 KiB。运行队列百分比估算等待 CPU 调度的时间占比。
 
-**桌面写入队列（实验功能）**。运行 `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` 即可使用临时数据试用。默认仍为同步保存。使用 `run` 打开 SQLite 分页表格时，队列最多容纳 8 个操作，包含正在处理的操作，队列已满时会提示。编辑、粘贴、撤销和重做按顺序执行，每次提交成功后才更新表格。其他输入可能需要等到队列清空。
+**桌面写入队列（实验功能）**。运行 `RTN_TABLE_WRITES=queued ./rattle-native demo-paging --fts` 即可使用临时数据试用。默认仍为同步保存。使用 `run` 打开 SQLite 分页表格时，队列最多容纳 8 个操作，包含正在处理的操作，队列已满时会提示。编辑、粘贴、撤销和重做按顺序执行，每次提交成功后才更新表格。其他输入可能需要等到队列清空。
 
 关闭窗口时会等待已接受的写入完成。写入失败时，窗口会保持打开并取消后续排队的操作。按 Ctrl+S 仅重试失败的操作，或按 Esc 确认错误并返回草稿。处理完毕后可再次关闭窗口。
 

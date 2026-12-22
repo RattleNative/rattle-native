@@ -1,5 +1,5 @@
 //! Native host. SDL supplies the window, event queue, IME and clipboard.
-//! No widget framework owns application state or dispatches rsh actions.
+//! Rattle Native owns application state and dispatches actions.
 mod cairo_backend;
 #[cfg(feature = "sqlite")]
 mod cell;
@@ -571,21 +571,24 @@ pub fn show(
     watcher: Option<dev::Watcher>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "sqlite")]
-    let queued = match std::env::var("RSH_TABLE_WRITES").as_deref() {
+    let (name, writes) = crate::settings::read("RTN_TABLE_WRITES", "RSH_TABLE_WRITES");
+    #[cfg(feature = "sqlite")]
+    let queued = match writes.as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("sync") => false,
         Ok("queued") if watcher.is_some() => {
             return Err("queued table writes require run, not dev".into());
         }
         Ok("queued") => ui.graph.page_db().is_some(),
-        _ => return Err("RSH_TABLE_WRITES must be sync or queued".into()),
+        _ => return Err(format!("{name} must be sync or queued").into()),
     };
-    let use_gpu = match std::env::var("RSH_RENDERER").as_deref() {
+    let (name, renderer) = crate::settings::read("RTN_RENDERER", "RSH_RENDERER");
+    let use_gpu = match renderer.as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("cairo") => false,
         #[cfg(feature = "gpu")]
         Ok("vello") => true,
         #[cfg(not(feature = "gpu"))]
         Ok("vello") => return Err("Vello requires --features gpu".into()),
-        _ => return Err("RSH_RENDERER must be cairo or vello".into()),
+        _ => return Err(format!("{name} must be cairo or vello").into()),
     };
     ui.print_effects();
     let sdl = sdl3::init()?;
@@ -613,7 +616,8 @@ pub fn show(
     #[cfg(feature = "sqlite")]
     view.repair_search();
     let mut dirty = true;
-    let trace = std::env::var_os("RSH_RENDER_STATS").is_some();
+    let trace = std::env::var_os("RTN_RENDER_STATS").is_some()
+        || std::env::var_os("RSH_RENDER_STATS").is_some();
     #[cfg(feature = "sqlite")]
     let writer = if queued {
         view.writes = Some(writes::Queue::default());

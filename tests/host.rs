@@ -1,4 +1,4 @@
-use rsh::{Node, Runtime};
+use rattle_native::{Node, Runtime};
 use std::sync::{Arc, Barrier};
 
 const LOOKUP: &str = r#"RSH7 2 Lookup

@@ -1,4 +1,4 @@
-use rsh::{Bridge, Runtime, bridge::Field, bridge_record};
+use rattle_native::{Bridge, Runtime, bridge::Field, bridge_record};
 
 bridge_record! { struct Line { id:i64, owner:i64, points:i64 } }
 bridge_record! { struct Team { id:i64, name:String, weight:i64 } }
@@ -256,10 +256,10 @@ fn charts_follow_group_edits_and_reject_failed_transactions() {
     ui.install_bridge(registry()).unwrap();
     let read = |ui: &Runtime| {
         let mut nodes = ui.nodes().skip(5);
-        let Some(rsh::Node::Progress(progress)) = nodes.next() else {
+        let Some(rattle_native::Node::Progress(progress)) = nodes.next() else {
             panic!()
         };
-        let Some(rsh::Node::Chart(chart)) = nodes.next() else {
+        let Some(rattle_native::Node::Chart(chart)) = nodes.next() else {
             panic!()
         };
         (progress.fraction(), chart.clone())

@@ -1,5 +1,5 @@
 //! Measure the runtime alone, after the fixture has been created and opened.
-use rsh::Runtime;
+use rattle_native::Runtime;
 use std::{
     path::Path,
     time::{Duration, Instant},

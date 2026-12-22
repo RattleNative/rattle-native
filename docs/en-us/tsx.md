@@ -31,11 +31,11 @@ Look for `Result • Hello` and then an empty value. Use `computed` for derived 
 
 ## Compile TSX and Tailwind
 
-The default checker is `tsgo`. Set `RSH_TS_ENGINE=tsrs` to try the Rust port. Both use Node.js at build time. Inspect the generated DSL, build a bundle, then open it directly.
+The default checker is `tsgo`. Set `RTN_TS_ENGINE=tsrs` to try the Rust port. Both use Node.js at build time. Inspect the generated DSL, build a bundle, then open it directly.
 
 ```sh
 ./rattle-native transpile examples/tailwind.tsx
-RSH_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
+RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 ./rattle-native run out/tailwind.tsx.rshb
 ```
 
@@ -115,7 +115,7 @@ Outside text editors, Ctrl+Z undoes a saved batch and Ctrl+Y or Ctrl+Shift+Z red
 
 Run `./rattle-native bench-paging --edits` to compare paste, undo, and redo on 100,000 books with and without FTS5. Each case uses a private database under `out/`. The CSV reports median and p95 runtime latency in milliseconds for 40 samples after four warmups. It excludes setup and drawing. On Linux, RSS in KiB measures the entire process, sampled between batches. The run queue percentage estimates time waiting for CPU scheduling.
 
-**Experimental desktop write queue.** Try `RSH_TABLE_WRITES=queued ./rattle-native demo-paging --fts` with temporary data. Saving stays synchronous by default. The queue works with `run` on paged SQLite tables. It accepts up to eight commands including the active one and reports overflow. Edits, pastes, undo, and redo run in order. The table updates only after each commit. Other input may wait for the queue to drain.
+**Experimental desktop write queue.** Try `RTN_TABLE_WRITES=queued ./rattle-native demo-paging --fts` with temporary data. Saving stays synchronous by default. The queue works with `run` on paged SQLite tables. It accepts up to eight commands including the active one and reports overflow. Edits, pastes, undo, and redo run in order. The table updates only after each commit. Other input may wait for the queue to drain.
 
 Closing waits for accepted writes. A failure keeps the window open and cancels later queued commands. Press Ctrl+S to retry only the failed command or Esc to acknowledge the error and return to the draft. Close again when ready.
 

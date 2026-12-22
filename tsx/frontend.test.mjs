@@ -10,10 +10,32 @@ const temp = mkdtempSync("out/tsx-test-");
 after(() => rmSync(temp, { recursive: true, force: true }));
 
 function bundle(source) {
-  const result = spawnSync("bazel-bin/compiler/rshc", [], { input: source });
+  const result = spawnSync("bazel-bin/compiler/rtnc", [], { input: source });
   assert.equal(result.status, 0, result.stderr.toString());
   return result.stdout;
 }
+
+test("rtnc and the legacy rshc path have identical output and diagnostics", () => {
+  const compile = (name, input) => spawnSync("bazel-bin/compiler/" + name, [], { input });
+  for (const [input, status] of [
+    [readFileSync("examples/counter.rsh"), 0],
+    ["states 0", 2],
+    [Buffer.from([0xff]), 2],
+    [Buffer.alloc(65537, 32), 2],
+  ]) {
+    const current = compile("rtnc", input);
+    const legacy = compile("rshc", input);
+    assert.equal(current.status, status);
+    assert.equal(legacy.status, status);
+    assert.deepEqual(legacy.stdout, current.stdout);
+    assert.deepEqual(legacy.stderr, current.stderr);
+    if (status === 0) assert.match(current.stdout.toString(), /^RSH2 9 Studio tally\n/);
+    else {
+      assert.equal(current.stdout.length, 0);
+      assert.ok(current.stderr.length > 0);
+    }
+  }
+});
 
 function inspect(bytes, ...actions) {
   const file = join(temp, "example.rshb");
@@ -22,6 +44,34 @@ function inspect(bytes, ...actions) {
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 }
+
+test("all launchers share TSX output and prefer RTN_TS_ENGINE when set", () => {
+  function transpile(command, settings) {
+    const env = { ...process.env };
+    delete env.RTN_TS_ENGINE;
+    delete env.RSH_TS_ENGINE;
+    return spawnSync(resolve(command), ["transpile", "examples/ui.tsx"], {
+      cwd: temp, env: { ...env, ...settings }, encoding: "utf8",
+    });
+  }
+  const original = transpile("rattle-native", {});
+  assert.equal(original.status, 0, original.stderr);
+  assert.ok(original.stdout.length > 0);
+  for (const [command, settings] of [
+    ["rtn", { RTN_TS_ENGINE: "tsrs", RSH_TS_ENGINE: "bad" }],
+    ["rsh", { RSH_TS_ENGINE: "tsgo" }],
+  ]) {
+    const result = transpile(command, settings);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, original.stdout);
+  }
+  const invalid = transpile("rtn", { RTN_TS_ENGINE: "", RSH_TS_ENGINE: "tsgo" });
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /RTN_TS_ENGINE must be/);
+  const legacy = transpile("rtn", { RSH_TS_ENGINE: "bad" });
+  assert.equal(legacy.status, 2);
+  assert.match(legacy.stderr, /RSH_TS_ENGINE must be/);
+});
 
 for (const engine of ["tsgo", "tsrs"]) {
   test(engine + " compiles scoped and legacy imports to the same SQLite table bundle", async () => {
@@ -240,7 +290,7 @@ test("Rattle diagnostics point back to TSX lines without partial output", () => 
     file,
     'import {App,Text} from "rsh";\nexport default <App title="D">\n<Text key="x">First</Text>\n<Text key="x">Second</Text>\n</App>',
   );
-  const result = spawnSync(process.execPath, ["tsx/cli.mjs", file, "bazel-bin/compiler/rshc"], {
+  const result = spawnSync(process.execPath, ["tsx/cli.mjs", file, "bazel-bin/compiler/rtnc"], {
     encoding: "utf8",
   });
   assert.notEqual(result.status, 0);
@@ -413,7 +463,7 @@ export function Other() { return <Row>
   <Text key="test">First</Text>
   <Text key="test">Second</Text>
 </Row>; }`);
-  const result = spawnSync(process.execPath, ["tsx/cli.mjs", entry, "bazel-bin/compiler/rshc"], {
+  const result = spawnSync(process.execPath, ["tsx/cli.mjs", entry, "bazel-bin/compiler/rtnc"], {
     encoding: "utf8",
   });
   assert.notEqual(result.status, 0);
@@ -429,7 +479,7 @@ test("the dev worker reports UTF-8 dependency paths even when compilation fails"
 import { Card } from "./工作 card";
 export default <App title="Test"><Card key="card" /></App>;`);
   for (const status of ["error", "ok"]) {
-    const result = spawnSync(process.execPath, ["tsx/cli.mjs", entry, "bazel-bin/compiler/rshc", "--worker"], {
+    const result = spawnSync(process.execPath, ["tsx/cli.mjs", entry, "bazel-bin/compiler/rtnc", "--worker"], {
       input: "watch\n",
     });
     assert.equal(result.status, 0, result.stderr.toString());

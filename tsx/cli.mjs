@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { createTranslator } from "./frontend.mjs";
 
@@ -11,7 +12,7 @@ async function compile(translator) {
   if (result.status !== 0) {
     throw new Error(
       result.stderr.trim().replace(/^line (\d+):/m, (_, n) => (locations[n - 1] ?? file) + ":")
-      || "rshc failed",
+      || basename(compiler) + " failed",
     );
   }
   return result.stdout;

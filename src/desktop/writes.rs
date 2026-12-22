@@ -75,7 +75,7 @@ impl Worker {
                     let result = write.apply(&mut ui);
                     if trace {
                         eprintln!(
-                            "rsh write: ok={} transaction_us={}",
+                            "rattle-native write: ok={} transaction_us={}",
                             result.is_ok(),
                             start.elapsed().as_micros()
                         );
@@ -135,7 +135,7 @@ impl Worker {
                 }
                 if trace {
                     eprintln!(
-                        "rsh write event: dispatch_us={} pending={}",
+                        "rattle-native write event: dispatch_us={} pending={}",
                         start.elapsed().as_micros(),
                         queue.pending.len() + 1
                     );

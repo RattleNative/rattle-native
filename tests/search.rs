@@ -1,4 +1,4 @@
-use rsh::Runtime;
+use rattle_native::Runtime;
 
 const SEARCH: &str = r#"RSH21 1 Search
 G project 20

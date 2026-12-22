@@ -4,6 +4,8 @@
 
 Rattle Native 是一个实验性的原生桌面应用框架。用 TSX 编写界面，由 Rattle 编译，再用 Rust 运行生成的 `.rshb` 文件。编译器在本地解析 `@rattlenative/core` 和 `@rattlenative/ui`。已有项目可以继续使用 `./rsh`、`rsh` 和 `rsh/ui`。
 
+可以用 `./rtn` 代替 `./rattle-native`，两个命令接受相同的参数。配置优先读取 `RTN_*`。例如，只有未设置 `RTN_RENDERER` 时才会读取 `RSH_RENDERER`。
+
 [TSX、组件与数据](tsx.md)
 
 ## 配置开发环境
@@ -22,7 +24,7 @@ npm ci
 使用 `./rattle-native` 调用项目中的脚本。没有图形环境时，只需运行第一条命令，即可查看初始状态和每次操作的结果。
 
 ```sh
-./rattle-native inspect examples/board.rsh @toggle @toggle
+./rtn inspect examples/board.rsh @toggle @toggle
 ./rattle-native run examples/board.rsh
 ```
 
@@ -53,6 +55,14 @@ npm ci
 将焦点移到表格，按 End 查看最后八条记录。终端输出中可以找到 `page 99992..100000 of 100000 (8 resident)`。按页数排序后仍会选中 ID 100000，接着搜索 `099999` 就只剩一本书符合条件。
 
 ![最后八本书，已选中 ID 100000](../paged.png)
+
+## Cargo 和 Bazel 依赖配置
+
+Cargo 包和 Bazel 模块名称为 `rattle_native`。若要保留 `use rsh::…`，请在 `Cargo.toml` 的 `rsh` 依赖项中添加 `package = "rattle_native"`。要保留 `@rsh//…` 标签，请使用 `bazel_dep(name = "rattle_native", repo_name = "rsh")`，并更新覆盖配置中的模块名称。
+
+启动脚本使用 `//compiler:rtnc`。现有脚本仍可构建 `//compiler:rshc`，在 `bazel-bin/compiler/rshc` 获得相同的编译器。
+
+[依赖配置示例](../../README.md#cargo-and-bazel-dependencies)
 
 ## 验证更改
 

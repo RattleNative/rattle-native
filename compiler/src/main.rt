@@ -516,7 +516,7 @@ fn emit(app: &App, version: u8) -> String {
 fn main() -> u8 {
     let mut input = String::new();
     if io::stdin().take(65537).read_to_string(&mut input).is_err() || input.len() > 65536 {
-        eprintln!("rshc expects UTF-8 source up to 64 KiB on stdin");
+        eprintln!("rtnc expects UTF-8 source up to 64 KiB on stdin");
         return 2;
     }
     let mut app = App {

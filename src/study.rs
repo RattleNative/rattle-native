@@ -1,17 +1,17 @@
 //! A local week of study sessions for examples/charts.tsx.
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Session { id: i64, day: String, subject: String, minutes: i64 }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Week { sessions: Vec<Session> }
 }
 
-rsh::bridge_record! {
+rattle_native::bridge_record! {
     struct Period { days: i64 }
 }
 
-pub fn register(bridge: &mut rsh::Bridge) -> Result<(), &'static str> {
+pub fn register(bridge: &mut rattle_native::Bridge) -> Result<(), &'static str> {
     bridge.register("loadStudyLog", |period: Period| {
         if !(1..=7).contains(&period.days) {
             return Err("Choose 1 to 7 days".into());

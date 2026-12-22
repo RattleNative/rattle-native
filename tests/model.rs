@@ -1,4 +1,4 @@
-use rsh::{Bridge, RowChange, Runtime, bridge_record};
+use rattle_native::{Bridge, RowChange, Runtime, bridge_record};
 
 bridge_record! { struct Folder { id: i64, name: String } }
 bridge_record! { struct Entry { id: i64, folder: i64 } }

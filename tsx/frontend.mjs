@@ -6,8 +6,13 @@ import { designSystem, utilities } from "./tailwind.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
-export async function createTranslator(path, engine = process.env.RSH_TS_ENGINE ?? "tsgo") {
-  if (!["tsgo", "tsrs"].includes(engine)) throw new Error("RSH_TS_ENGINE must be tsgo or tsrs");
+export async function createTranslator(path, engine) {
+  let setting = "TypeScript engine";
+  if (engine === undefined) {
+    setting = process.env.RTN_TS_ENGINE === undefined ? "RSH_TS_ENGINE" : "RTN_TS_ENGINE";
+    engine = process.env[setting] ?? "tsgo";
+  }
+  if (!["tsgo", "tsrs"].includes(engine)) throw new Error(setting + " must be tsgo or tsrs");
   const pkg = engine === "tsgo" ? "typescript" : "tsrs";
   const { API, formatDiagnostics } = await import(pkg + "/sync");
   const ast = await import(pkg + "/ast");
@@ -124,7 +129,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings) {
     persistence,
     nextKey = 0;
   function id(n) {
-    if (n?.kind !== K.Identifier || !/^[A-Za-z_]\w*$/.test(n.text)) fail(n ?? file, "expected rsh identifier");
+    if (n?.kind !== K.Identifier || !/^[A-Za-z_]\w*$/.test(n.text)) fail(n ?? file, "expected a Rattle Native identifier");
     return n.text;
   }
   function literal(n) {
@@ -367,7 +372,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings) {
     } else if (fn === "signal" || fn === "token") {
       if (arg.kind === K.StringLiteral) {
         const s = literal(arg);
-        if (s.includes('"')) fail(arg, "double quotes are not supported in rsh initializers");
+        if (s.includes('"')) fail(arg, "double quotes are not supported in Rattle Native initializers");
         if (fn === "token" && !/^#[a-fA-F0-9]{6}$/.test(s)) fail(arg, "expected #RRGGBB");
         rhs = fn === "token" ? s : '"' + s + '"';
       } else rhs = integer(arg);
@@ -896,7 +901,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings) {
         fail(open, "unsupported element inside a list template");
     } else if (tag === "Checkbox" && !attrs.has("bind")) fail(open, "Checkbox is only available in a List template unless bound to a NumberSignal");
     let key = keyNode ? literal(keyNode) : "";
-    if (keyNode && !/^[\w-]+$/.test(key)) fail(keyNode, "invalid rsh key");
+    if (keyNode && !/^[\w-]+$/.test(key)) fail(keyNode, "invalid Rattle Native key");
     if (css || styled || parts?.props.size) {
       const props = resolveStyle(styled, take, css);
       if (parts) for (const [k, v] of parts.props) props.set(k, v);
@@ -1079,7 +1084,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings) {
   function componentName(n) {
     const name = id(n);
     if (["App", "Screen", "Row", "Column", "Text", "Checkbox", "List", "DataTable", "Button", "Input", "Value", "Progress", "BarChart", "LineChart", ...overlays, ...dialogParts, "DropdownMenu", "Command", "Combobox", ...menuParts].includes(name))
-      fail(n, "component name conflicts with an rsh element");
+      fail(n, "component name conflicts with a Rattle Native element");
     return name;
   }
 
@@ -1142,7 +1147,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings) {
       else if (stmt.kind === K.VariableStatement) declaration(stmt);
       else if (stmt.kind === K.ExpressionStatement) {
         const expr = stmt.expression;
-        if (expr.kind !== K.CallExpression) fail(stmt, "expected a top-level rsh call");
+        if (expr.kind !== K.CallExpression) fail(stmt, "expected a top-level Rattle Native call");
         const op = id(expr.expression);
         if (op === "model") {
           if (persistence) fail(stmt, "only one model or persist declaration is allowed");
@@ -1173,7 +1178,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings) {
   const lines = [title, ...declarations, ...rules, ...components, ...view];
   for (const [n, line] of lines) {
     if (/[\r\n\0]/.test(line) || Buffer.byteLength(line.trim()) > 512)
-      fail(n, "invalid or oversized rsh instruction");
+      fail(n, "invalid or oversized Rattle Native instruction");
   }
   return {
     source: lines.map(([, s]) => s + "\n").join(""),

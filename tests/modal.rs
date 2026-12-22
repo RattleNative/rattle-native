@@ -1,4 +1,4 @@
-use rsh::Runtime;
+use rattle_native::Runtime;
 
 const DATA: &str = r#"RSH18 1 Demo
 Q draft ""
