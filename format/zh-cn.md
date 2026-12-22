@@ -176,6 +176,10 @@ Ctrl+Z 撤销一批，Ctrl+Shift+Z 或 Ctrl+Y 重做。单元格保存和批量�
 
 三种策略按六种顺序运行，每轮各写入 512 条。`events.csv` 和 `summary.csv` 中的 `after_limit` 表示各策略强制清理后的下一个请求。`after_control_limit` 按对照组触发的位置比较三种策略，`after_any_limit` 取三组触发位置的并集，均排除刻意安排的输入停顿。`recovery.csv` 涵盖第二段提交被否决、提交前和提交后中断。阈值仅用于无窗口测试副本。
 
+运行 `nice -n 15 ./tests/conformance/paged.sh --adaptive-retention-check`，在相同的 192 条上限下比较三种策略。`whole192` 一次清完符合条件的记录，`segment64` 每个事务最多清理 64 条，`adaptive192` 达到上限时先清理最多 64 条并检查输入，等到 5 毫秒没有输入或关闭时再一次清完剩余的过期或超量记录。完整清理后最多保留 128 条未满 60 个模拟秒的记录。这些设置只用于测试副本。
+
+每种输入节奏都运行六种顺序，每轮写入 512 条，模拟时间相同。`continuous-*.csv` 没有安排停顿，`gapped-*.csv` 每批 32 条之间暂停 8 毫秒。用 `after_any_limit` 比较任一策略强制清理后的相同请求位置，用 `after_pause` 比较每次暂停后的第一条响应。最后的计时事件与关闭合并计时。将 `run` 设为 `Retry evidence` 输出的本地目录，运行 `python3 -I tests/conformance/verify_adaptive.py "$run"`，即可核对清理顺序、逐条比较十万条数据，并用本地构建的两个运行时验证索引查询。
+
 ## 重放
 
 按[构建说明](../README.md#quick-start)与 [POC 说明](../poc/pure-rattle/docs/zh-cn.md)准备 x86-64 Linux、Node.js 依赖、Python 3 和离线 Cargo 缓存。在根目录执行 `./tests/conformance/run.sh --window`，省略 `--window` 可只运行无窗口测试。将第一个输出目录设为 `run`，可用 `./tests/conformance/window.sh "$run"` 重放，或自行打开窗口。

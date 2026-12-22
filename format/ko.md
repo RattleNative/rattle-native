@@ -176,6 +176,10 @@ Linux에서 창 테스트에 필요한 도구를 설치한 후 `nice -n 15 ./tes
 
 세 방식의 실행 순서를 여섯 가지로 바꿔 가며 각 회차에 방식별로 512건을 씁니다. `events.csv`와 `summary.csv`에서 `after_limit`은 각 방식의 강제 정리 직후 요청입니다. `after_control_limit`은 대조군의 발생 위치를, `after_any_limit`은 세 방식 전체의 발생 위치를 합쳐 같은 위치에서 비교합니다. 계획된 입력 중단은 제외합니다. `recovery.csv`는 두 번째 구간의 커밋 거부와 커밋 전후 중단을 검증합니다. 임계값은 창 없는 테스트 사본에만 적용합니다.
 
+`nice -n 15 ./tests/conformance/paged.sh --adaptive-retention-check`로 상한을 192건으로 통일해 세 방식을 비교합니다. `whole192`는 대상 전체를 한 번에 정리하고 `segment64`는 트랜잭션당 최대 64건을 정리합니다. `adaptive192`는 상한에 도달하면 최대 64건을 정리하고 입력을 확인합니다. 5밀리초 동안 입력이 없거나 종료할 때 남은 대상을 한 번에 정리합니다. 정리가 끝나면 모의 시간으로 60초 미만인 기록을 최대 128건 보관합니다. 이 설정은 테스트 사본에만 적용합니다.
+
+입력 패턴마다 여섯 가지 실행 순서를 모두 시험하며 동일한 모의 시간으로 회차당 512건을 씁니다. `continuous-*.csv`는 계획된 중단 없이 진행하며 `gapped-*.csv`는 32건씩 쓰고 8밀리초씩 쉽니다. `after_any_limit`으로 강제 정리 직후의 동일한 요청 위치를, `after_pause`로 중단 후 첫 응답을 비교합니다. 마지막 타이머 이벤트와 종료 시간은 함께 측정합니다. `Retry evidence`에 표시된 로컬 디렉터리를 `run`으로 지정하고 `python3 -I tests/conformance/verify_adaptive.py "$run"`으로 정리 순서와 10만 건 전체를 대조하고 로컬에서 빌드한 두 런타임의 인덱스 검색을 검증합니다.
+
 ## 재생
 
 [빌드 안내](../README.md#quick-start)와 [POC 안내](../poc/pure-rattle/docs/ko.md)에 따라 x86-64 Linux, Node.js 의존성, Python 3, 오프라인 Cargo 캐시를 준비하세요. 루트에서 `./tests/conformance/run.sh --window`를 실행합니다. 창 없이 테스트할 때는 `--window`를 생략합니다. 첫 출력 경로를 `run`에 설정하고 `./tests/conformance/window.sh "$run"`로 다시 테스트하거나 다음 명령으로 실행하세요.

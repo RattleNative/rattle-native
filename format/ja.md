@@ -176,6 +176,10 @@ Linux でウィンドウテストの依存関係を用意し、`nice -n 15 ./tes
 
 3 方式の実行順を全 6 通り試し、各回に 512 件ずつ書き込みます。`events.csv` と `summary.csv` の `after_limit` は各方式の強制整理直後の要求です。`after_control_limit` は対照方式での発生位置、`after_any_limit` はいずれかの方式での発生位置にそろえて比較します。いずれも意図的な入力休止を除きます。`recovery.csv` では第 2 区間のコミット拒否とコミット前後の中断を検証します。しきい値はヘッドレステスト用のコピーだけに適用します。
 
+`nice -n 15 ./tests/conformance/paged.sh --adaptive-retention-check` で、上限を 192 件に統一して 3 方式を比較します。`whole192` は対象を一括で整理し、`segment64` は 1 回のトランザクションで最大 64 件を整理します。`adaptive192` は上限に達すると最大 64 件を整理して入力を確認し、入力が 5 ミリ秒途絶えたときか終了時に残りの対象を一括で整理します。整理完了後は模擬時刻で 60 秒未満の記録を最大 128 件保持します。設定はテスト用のコピーに限ります。
+
+入力パターンごとに実行順を全 6 通り試し、同じ模擬時刻で各回 512 件を書き込みます。`continuous-*.csv` では休止を設けず、`gapped-*.csv` では 32 件ごとに 8 ミリ秒休止します。`after_any_limit` で各方式の強制整理直後の位置をそろえ、`after_pause` で休止後の最初の応答を比較します。最後のタイマーイベントと終了はまとめて計測します。`Retry evidence` に表示されたローカルディレクトリを `run` に設定し、`python3 -I tests/conformance/verify_adaptive.py "$run"` で整理順と全 10 万件を照合し、ローカルでビルドした両ランタイムで索引検索を検証します。
+
 ## 再生
 
 [ビルド手順](../README.md#quick-start)と [POC 手順](../poc/pure-rattle/docs/ja.md)に従い x86-64 Linux、Node.js の依存パッケージ、Python 3、オフライン用 Cargo キャッシュを用意します。ルートで `./tests/conformance/run.sh --window` を実行します。画面が不要なら `--window` を省略します。最初の出力先を `run` に設定し、`./tests/conformance/window.sh "$run"` で再試験するか、次の手順で起動します。

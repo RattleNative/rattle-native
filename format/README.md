@@ -225,6 +225,10 @@ Run `nice -n 15 ./tests/conformance/paged.sh --segment-check` to compare the def
 
 The test runs all six orders of the three policies with 512 writes per trial. In `events.csv` and `summary.csv`, `after_limit` identifies the next request after each policy’s forced cleanup. `after_control_limit` compares all policies at the control’s positions and `after_any_limit` uses the union of all such positions. These subsets exclude planned input pauses. `recovery.csv` covers a veto and exits before and after the second segment commits. The thresholds apply only to the headless test copies.
 
+Run `nice -n 15 ./tests/conformance/paged.sh --adaptive-retention-check` to compare three policies with the same ceiling of 192 receipts. `whole192` clears all eligible receipts in one transaction. `segment64` clears at most 64 per transaction. `adaptive192` clears up to 64 at the ceiling, checks for input and clears the remaining eligible receipts after 5 ms without input or on close. All three retain up to 128 receipts younger than 60 simulated seconds after a complete sweep. These settings apply only to test copies.
+
+Each profile runs all six policy orders, with 512 writes per trial and the same simulated clock. `continuous-*.csv` uses no planned pauses. `gapped-*.csv` inserts 8 ms between batches of 32. Compare the same request positions with `after_any_limit` for forced cleanup and `after_pause` for the first response after each planned gap. The timer and close are measured together. To verify the results, set `run` to the local directory printed after `Retry evidence` and run `python3 -I tests/conformance/verify_adaptive.py "$run"`. This checks the cleanup sequence, compares all 100,000 records and runs indexed searches with the two locally built runtimes.
+
 ## Reproduce
 
 Use the [repository toolchain](../README.md#quick-start) on x86-64 Linux, Node.js with `npm ci` dependencies, Python 3 and a populated Cargo cache for offline builds. Run from the repository root.

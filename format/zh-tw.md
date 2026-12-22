@@ -176,6 +176,10 @@ Ctrl+Z 復原一批，Ctrl+Shift+Z 或 Ctrl+Y 重做。單格儲存與批次貼�
 
 三種策略輪流跑完六種順序，每輪各寫入 512 筆。`events.csv` 與 `summary.csv` 的 `after_limit` 表示各策略強制清理後的下一筆請求。`after_control_limit` 以對照組觸發的位置比較三種策略，`after_any_limit` 則取三組觸發位置的聯集，均排除刻意安排的輸入停頓。`recovery.csv` 涵蓋第二段提交被否決、提交前與提交後中斷。門檻僅供無視窗測試副本使用。
 
+執行 `nice -n 15 ./tests/conformance/paged.sh --adaptive-retention-check`，在相同的 192 筆上限下比較三種策略。`whole192` 一次清完符合條件的紀錄，`segment64` 每次交易最多清 64 筆，`adaptive192` 達上限時先清最多 64 筆並檢查輸入，等到 5 毫秒沒有輸入或關閉時，再一次清完剩餘的到期或超量紀錄。完整清理後最多保留 128 筆未滿 60 個模擬秒的紀錄。這些設定只用於測試副本。
+
+每種輸入節奏都跑完六種順序，每輪寫入 512 筆，模擬時間相同。`continuous-*.csv` 沒有安排停頓，`gapped-*.csv` 每批 32 筆之間停 8 毫秒。用 `after_any_limit` 比較任一策略強制清理後的相同請求位置，用 `after_pause` 比較每次停頓後的第一筆回應。最後的計時事件與關閉合併計時。將 `run` 設為 `Retry evidence` 印出的本機目錄，執行 `python3 -I tests/conformance/verify_adaptive.py "$run"`，即可核對清理順序、逐筆比對十萬筆資料，並用本機建置的兩個執行環境驗證索引查詢。
+
 ## 重跑
 
 依[建置說明](../README.md#quick-start)與 [POC 說明](../poc/pure-rattle/docs/zh-tw.md)準備 x86-64 Linux、Node.js 相依套件、Python 3 及離線 Cargo 快取。從根目錄執行 `./tests/conformance/run.sh --window`，省略 `--window` 可只跑無視窗測試。將第一個輸出目錄設為 `run`，可用 `./tests/conformance/window.sh "$run"` 重播，或自行開窗。
