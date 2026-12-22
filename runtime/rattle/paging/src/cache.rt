@@ -1,0 +1,143 @@
+// The source owns one snapshot. Offsets are positions in its filtered order,
+// while IDs remain stable across filters and page boundaries.
+use crate::Checked;
+
+pub struct Row<T> {
+    pub id: u64,
+    pub data: T,
+}
+
+#[derive(Clone, Copy)]
+pub struct Count {
+    pub total: usize,
+    pub indexed: bool,
+}
+
+pub trait Source {
+    type Item;
+    fn check(&self) -> Checked<()>;
+    fn count(&self, query: &str) -> Checked<Count>;
+    fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Self::Item>>>;
+}
+
+// Owned data only. The source and its SQLite connection stay on their
+// original thread. A worker may hand off one validated block at a time.
+pub struct Block<T> {
+    visible: usize,
+    query: String,
+    count: Count,
+    first: usize,
+    start: usize,
+    rows: Vec<Row<T>>,
+}
+
+pub struct Cache<S: Source> {
+    source: S,
+    visible: usize,
+    query: String,
+    count: Option<Count>,
+    first: usize,
+    start: usize,
+    rows: Vec<Row<S::Item>>,
+}
+
+impl<S: Source> Cache<S> {
+    pub fn new(source: S, visible: usize) -> Checked<Self> {
+        if visible == 0 || visible > 32 { return Err("invalid: visible rows"); }
+        Ok(Self {
+            source, visible, query: String::new(), count: None, first: 0,
+            start: 0, rows: Vec::new(),
+        })
+    }
+
+    pub fn source(&self) -> &S { &self.source }
+    pub fn first(&self) -> usize { self.first }
+    pub fn total(&self) -> usize { self.count.as_ref().map_or(0, |c| c.total) }
+    pub fn indexed(&self) -> bool { self.count.as_ref().is_some_and(|c| c.indexed) }
+    pub fn resident(&self) -> usize { self.rows.len() }
+    pub fn window(&self) -> &[Row<S::Item>] {
+        let offset = self.first - self.start;
+        &self.rows[offset..(offset + self.visible).min(self.rows.len())]
+    }
+
+    pub fn take_block(&mut self) -> Checked<Block<S::Item>> {
+        let count = self.count.take().ok_or("empty cache")?;
+        let block = Block {
+            visible: self.visible, query: std::mem::take(&mut self.query), count,
+            first: self.first, start: self.start, rows: std::mem::take(&mut self.rows),
+        };
+        self.first = 0;
+        self.start = 0;
+        Ok(block)
+    }
+
+    pub fn install(&mut self, query: &str, block: Block<S::Item>) -> Checked<()> {
+        if self.visible != block.visible || block.query != query { return Err("unexpected page"); }
+        // data_version numbers from distinct connections cannot be compared.
+        // Recheck this reader's own snapshot before replacing the visible rows.
+        self.source.check()?;
+        self.publish(block);
+        Ok(())
+    }
+
+    // Only publish a block prepared on this cache after SQLite COMMIT.
+    pub(crate) fn publish(&mut self, block: Block<S::Item>) {
+        self.rows = block.rows;
+        self.count = Some(block.count);
+        self.query = block.query;
+        self.first = block.first;
+        self.start = block.start;
+    }
+
+    // Return true if the committed rows covered the entire new viewport.
+    pub fn update(&mut self, query: &str, delta: isize) -> Checked<bool> {
+        self.source.check()?;
+        let same = self.count.is_some() && self.query == query;
+        // A changed input resets the scroll position, even if normalization
+        // produces the same search term. Replaying identical text preserves it.
+        let term = query.trim().to_lowercase();
+        let count = if same { self.count.unwrap() } else { self.source.count(&term)? };
+        let total = count.total;
+        let origin = if same { self.first } else { 0 };
+        let first = origin.saturating_add_signed(delta).min(total.saturating_sub(self.visible));
+        let end = first.saturating_add(self.visible).min(total);
+        if same && self.start <= first && end <= self.start + self.rows.len() {
+            self.first = first;
+            return Ok(true);
+        }
+
+        self.publish(self.stage(query, &term, count, first)?);
+        Ok(false)
+    }
+
+    pub(crate) fn query(&self) -> &str { &self.query }
+
+    // A transaction must re-read even when the old window was a cache hit.
+    pub(crate) fn refresh(&self, reveal: Option<usize>) -> Checked<Block<S::Item>> {
+        let term = self.query.trim().to_lowercase();
+        let count = self.source.count(&term)?;
+        let mut first = self.first.min(count.total.saturating_sub(self.visible));
+        if let Some(i) = reveal {
+            if i >= count.total { return Err("invalid: selection rank"); }
+            first = first.clamp((i + 1).saturating_sub(self.visible), i);
+        }
+        self.stage(&self.query, &term, count, first)
+    }
+
+    fn stage(&self, query: &str, term: &str, count: Count, first: usize) -> Checked<Block<S::Item>> {
+        let total = count.total;
+        // Stage at most one additional block. Commit only after every read
+        // succeeds and the source confirms it still owns the same snapshot.
+        let size = (3 * self.visible).min(total);
+        let start = first.saturating_sub(self.visible).min(total - size);
+        let rows = if size == 0 { Vec::new() } else { self.source.read(term, start, size)? };
+        if rows.len() != size { return Err("invalid: incomplete page"); }
+        for (i, row) in rows.iter().enumerate() {
+            if row.id == 0 || rows[..i].iter().any(|previous| previous.id == row.id) {
+                return Err("invalid: row identity");
+            }
+        }
+        self.source.check()?;
+        Ok(Block { visible: self.visible, query: query.to_string(), count, first, start, rows })
+    }
+}
