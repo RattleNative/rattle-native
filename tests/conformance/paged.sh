@@ -25,10 +25,7 @@ fi
 cp bazel-bin/compiler/rtnc bazel-bin/runtime/rattle/paging/cache_test "$run/"
 "$run/cache_test" | tee "$run/results.txt"
 node tsx/cli.mjs tests/conformance/paged.tsx "$run/rtnc" >"$run/paged.rshb"
-cargo build --quiet --locked --offline -j 1 --lib --no-default-features --features sqlite \
-    --target-dir "$run/target"
-rustc --edition 2024 tests/conformance/page_reference.rs \
-    --extern rattle_native="$run/target/debug/librattle_native.rlib" -L dependency="$run/target/debug/deps" -o "$run/reference"
+python3 -I tests/conformance/build_reference.py "$run" tests/conformance/page_reference.rs --features sqlite
 # Keep the test image compiler paired with its interfaces even if another
 # build has replaced build/rattle. Honor an explicit toolchain root.
 mode=${1:-}

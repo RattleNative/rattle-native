@@ -14,9 +14,7 @@ if ! cargo --version >/dev/null 2>&1 && [[ -x "$HOME/.cargo/bin/cargo" ]]; then
     export PATH="$HOME/.cargo/bin:$PATH"
 fi
 "$bazel" build --jobs=2 //compiler:rtnc //runtime/rattle:replay
-cargo build --quiet --locked --offline -j 1 --lib --no-default-features --target-dir "$run/target"
-rustc --edition 2024 tests/conformance/reference.rs \
-    --extern rattle_native="$run/target/debug/librattle_native.rlib" -o "$run/reference"
+python3 -I tests/conformance/build_reference.py "$run" tests/conformance/reference.rs
 cp bazel-bin/runtime/rattle/replay "$run/replay"
 cp bazel-bin/compiler/rtnc "$run/rtnc"
 # Same compiler as ./rattle-native build, with no shared out/counter.rshb.
