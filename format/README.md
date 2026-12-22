@@ -1,0 +1,273 @@
+# Bundle contracts and optional Rattle window
+
+[English (US)](README.md) · [Español](es.md) · [日本語](ja.md) · [한국어](ko.md) · [简体中文](zh-cn.md) · [繁體中文](zh-tw.md)
+
+R3 supports resizable Linux windows, keyboard focus, resolved styles, single-line forms and in-memory task lists. Rust remains the default. The [Rattle loader](../runtime/rattle/src/bundle.rt) accepts a bundle on standard input. The [state machine](../runtime/rattle/src/state.rt) starts in state 0 and accepts zero-based button slots.
+
+## Records in file order
+
+UTF-8 input is limited to 4 MiB. The compiler emits one record per line, with one ASCII space between fields. Titles and labels occupy the remainder of the line, preserve internal spaces, and must have nonblank content and at most 512 UTF-8 bytes. Numbers are unsigned decimal integers fitting in u32.
+
+| Record | Meaning |
+| --- | --- |
+| `version count title` | RSH2, RSH4, RSH5, RSH6 or RSH16. Each version supports only the records listed here. The state count is 1–128. |
+| `Q name "text"`, `G name 0` or `G name 1` | RSH4, RSH5, RSH6 and RSH16. Up to 128 unique signals, before names and styles. A definition occupies at most 512 bytes. |
+| `J name` | RSH5 empty task list. Shares the signal namespace and the 128-signal limit. |
+| `Y selector property=value …` | RSH6 and RSH16, before names and nodes. The shared [style validator](../compiler/src/style.rt) checks the rule and resolves named overrides. |
+| `K key name` | Optional names before the node pool. Each key must appear in a snapshot. Both names and named keys are unique. Names are up to 512 bytes, with nonempty dot-separated ASCII segments containing letters, digits, underscores or hyphens. |
+| `N R`, `N C`, `N T text`, `N V number`, `N B label` | Row, column, text, state value or button. Pool indices start at 0 in declaration order. At most 64 × count nodes. |
+| `N I name placeholder`, `N L template` | Single-line input bound to a text signal and a label containing one or more `{name}` references. Available from RSH4 within the supported versions. |
+| `N X name label` | RSH16 checkbox bound to a numeric flag. Toggling changes 0 to 1 or 1 to 0. |
+| `N U name filter` | RSH5 view of a list. The filter is a text signal or a dash for no filter. |
+| `W …` | Row template immediately after its list node. R opens the row, C opens a label column, and E closes a group. T is literal text, L is a binding, X is a checkbox, and B declares a row button. |
+| `S key:parent:index …` | Exactly one snapshot per state in order, each with 1–64 nodes in preorder. Parent 0 is the root. Other parents must be open containers, with at most 16 nested containers. Keys are nonzero, unique in a snapshot and stable in kind across states. Every index must exist. Each visible V must equal the state number. |
+| `E from slot to op …` | Every visible button has exactly one navigation edge or action (clear or push) per state. Both states must exist. No other slot may have an edge. Edge order is immaterial. |
+| `A from slot clear name` | A button clears the text signal and updates all its bindings. Checkboxes toggle directly without an edge. |
+| `A from slot push name draft` | RSH5 button that appends the trimmed draft to the named list. |
+
+A patch contains one operation per destination slot. A dot keeps the original row at that slot. `Pkey:parent:index` writes a row. `Mkey:parent` moves the original keyed row and preserves its payload. Every move reads the same old tree. An unchanged row at the same slot requires a dot. The new length equals the operation count, so a shorter patch drops the old suffix. Replay must match the destination snapshot exactly, including keys and pool indices. A Put cannot replace a Keep or a Move that would reuse the same key and payload. All edges are checked before the initial frame. Each subsequent click replays the validated patch against the mounted rows.
+
+## Coverage and failure behavior
+
+| Capability | Rust | Rattle R3 subset |
+| --- | --- | --- |
+| Flat navigation, named keys, containers, Keep, Put and Move | Default runtime | Headless replay and optional window |
+| Desktop | Production layout and rendering paths | Resizable, pointer clicks, keyboard focus and vertical scrolling |
+| Forms | Existing controls | Text, composition, checkboxes, labels and clear actions |
+| Plain lists | Existing task API | RSH5 push, filter, toggle, move, remove, counts, stable IDs and virtualized layout |
+| RSH24 Book table | SQLite paging and editing | Separate [headless test](#read-only-sqlite-paging-experiment), [native viewer](#optional-native-book-table), and [editing](#single-cell-edits-on-a-test-copy) with [batch history](#paste-undo-and-redo) |
+| Other versions, derived expressions, typed collections, host commands and storage | Existing application paths | Unsupported |
+
+The adapter exits with code 2 and emits no initial frame on load failure. The diagnostic starts with `invalid:` for malformed supported records or `unsupported:` for features outside the subset. An unsupported diagnostic makes no claim about the rest of the input. An invalid click stops replay before the next frame. There is no fallback to Rust.
+
+## Style and input support
+
+The compiler resolves tokens before writing the bundle. A named rule such as `@add` overrides individual properties on top of the base rule. Unsupported properties stop loading.
+
+| Selector | Supported properties |
+| --- | --- |
+| canvas, marker | bg |
+| title | color, weight, size |
+| text, value, button | bg, color, weight, size, radius |
+| row | gap |
+| column | padding, gap, bg, radius |
+
+Tab and Shift+Tab cycle through mounted controls in snapshot order. Enter, keypad Enter and Space activate the focused key. Escape cancels pending composition or clears focus. Focus follows a button across moves and clears if it disappears. Resizing rebuilds the backing surface and hit rectangles. The window starts at 600 × 420, requests at least 380 × 420, and limits its backing store to 16,777,216 pixels. Tests cover 400 × 420, 600 × 420 and 800 × 520 at scale one.
+
+### Single-line editing
+
+[Mirror](../examples/mirror.rsh) shares one signal between two inputs. The [reading log](../tests/conformance/form.rsh) adds a checkbox and a scrollable form. Tab places the caret at the end of a field. Left, Right, Home, End, Backspace and Delete use UTF-8 byte offsets with Pango cursor boundaries. Committed values are limited to 512 UTF-8 bytes and cannot contain control characters. An invalid edit preserves the previous value. Preedit is underlined only in the active input. The host reports a caret rectangle to SDL and leaves candidate UI to the input method. Multiline editing and persistence remain outside this subset.
+
+Click to place the caret or drag to select. Hold Shift while clicking or using Left, Right, Home or End to extend the selection. Ctrl+A selects all. Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste through the SDL clipboard. A cut deletes text only after a successful copy. Empty, multiline or oversized pastes preserve the selection and its contents. During composition the editor ignores clipboard shortcuts and previews the replacement until confirmation. Canceling restores the selection.
+
+Wheel and Page Up/Down scroll the content under a fixed title. Tab brings off-screen controls into view. The window omits field contents from its log unless `--trace-fields` is explicitly supplied. Use that flag only for test data.
+
+## In-memory lists
+
+The [Studio checklist](../tests/conformance/tasks.tsx) uses a text filter. The [reading queue](../examples/queue.rsh) uses a label column and no filter. The default limit is 128 tasks per list. A successful push trims and clears the draft, assigns a new ID and appends an open task. A blank draft or a full list leaves the draft and rows intact. IDs increase across lists and survive filtering and reordering. Removing a task never frees its ID for reuse.
+
+Filter text is trimmed and matched as a lowercase Unicode substring. Moving a row swaps it with the adjacent visible row, leaving hidden records in place. Open and completed counts always include hidden rows. Checkbox edits change completion. Text renaming, persistence and host commands are outside this subset. The window cancels a click if a different task takes its place before release.
+
+The template is one row with a leading label, checkbox or column of up to four labels, followed by at most three buttons. Bindings may reference `item.text`, `item.id` and `item.done`. The headless adapters accept `slot:id:action` and emit D records for visible tasks and W records for rendered cells. The tests check row IDs against independent expectations and compare field values and rendered cell contents with Rust.
+
+Row buttons accept `up`, `down`, `toggle`, `remove`. An action must appear in the template. Static labels can reference `{name.open}` and `{name.done}`. Use the evidence directory from the reproduction steps below as `run`.
+
+```sh
+"$run/replay" draft=Map 2 draft=日記 2 query=map 7:1:toggle 5 < "$run/tasks.rshb"
+```
+
+## Virtual lists
+
+The optional Rattle adapters accept `--list-limit=N` from 1 to 10,000 and repeated `--prime=ACTION` arguments before the first frame. Use synthetic data only. Command arguments can be visible to other processes. The [demo](../tests/conformance/virtual.py) replays 10,000 ordinary drafts and pushes against the existing tasks bundle. Set `run` to the conformance directory printed by `run.sh`.
+
+Each fixed-height list reserves its full scroll extent. Layout builds only rows intersecting the content viewport below the title, including partially visible rows. Tab resolves the logical position of a control even when its row is off screen. All task text, lowercase search strings and ID positions remain in memory. A changed query scans the list once and caches matching positions. Scrolling reuses that result. Removal can still update a suffix of the source.
+
+`--trace-viewport` prints the list slot, match count, scroll offset, maximum scroll, number of constructed cells and visible `id:y` pairs. `--full` constructs every matching row and repaints the entire window. The tests check the IDs and coordinates against an independent scan and compare each capture with the full run. Evidence includes `virtual.json` and per-window `viewport.json` files. Counts describe layout work only. They do not measure elapsed time or resident memory.
+
+```sh
+./runtime/rattle/build.sh
+python3 -I tests/conformance/virtual.py "$run" --demo
+```
+
+## Read-only SQLite paging experiment
+
+Run `nice -n 15 ./tests/conformance/paged.sh` on x86-64 Linux with the tools below, SQLite development files, FTS5 trigram support and the offline Cargo dependencies for the `sqlite` feature. The script creates an isolated `out/paged.*` directory and compiles [one TSX fixture](../tests/conformance/paged.tsx) once. Rust creates the schema and builds the index. Python inserts 100,000 synthetic rows with IDs in a different order from source positions. Both readers use the same bundle and database. The [driver](../tests/conformance/paged.py) independently checks counts, scroll offsets, index use, IDs, titles and authors. Inspect `results.txt`, `*.expected`, `*.rust`, `*.rattle`, `*.cache` and `versions.txt`.
+
+The [Rattle cache](../runtime/rattle/paging/src/cache.rt) retains up to three viewports and stages one replacement block before swapping. Eight visible rows allow 24 committed rows. This limit excludes temporary rows, SQLite buffers and process memory. Changing the filter resets the offset in the headless test, which has no selected row. A failed refill or a changed database version stops replay before the next frame. The [SQLite reader](../runtime/rattle/paging/sqlite.rt) uses a read-only C connection. It seeks by position for unfiltered pages and binds a quoted phrase for eligible indexed queries. Short terms and missing, incompatible or invalidated indexes use a synchronous Unicode scan. The test supplies the writer's index format. It does not establish Unicode equivalence across toolchains.
+
+By default, the headless adapter accepts the fixture's read-only RSH24 Book table with 1–32 visible rows. The regular loader, window and defaults are unchanged. The pure cache test runs under Bazel. The standalone SQLite image uses `--unproved`.
+
+## Optional native Book table
+
+Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.
+
+```sh
+"$window/desktop" "$run/paged.rshb" "$run/viewer/table/books.sqlite3" "$(cat "$run/index-format.txt")"
+```
+
+Click a row or use Up and Down to select it. The wheel, Page Up, Page Down, Home and End scroll without changing the selected ID. Click the search box or press Tab to focus it. Text appends at the end, Backspace removes a grapheme and Esc cancels composition or clears the filter. Only committed text changes the results. A matching selection is brought back into view after filtering. Only use synthetic data because traces include filter text and visible rows. The window defaults to read-only mode in a separate test binary linked with `--unproved`.
+
+The [search worker](../runtime/rattle/paging/filter.rt) uses its own read-only connection. The input shows a draft immediately. After 120 ms without another edit the worker searches for the latest draft. While `Searching…` is visible, the count and rows still describe the committed filter. Changing the draft or selection invalidates the previous request. The [SQLite progress callback](../runtime/rattle/paging/progress.c) checks for cancellation every 256 virtual machine instructions. The UI checks the request generation and its own database version before installing a complete page. On failure, `Search failed` appears and the input returns to the committed text. Closing cancels outstanding work and joins the worker before tearing down SDL. Startup, ordinary scrolling and the headless adapter remain synchronous.
+
+The [overlap tests](../tests/conformance/filter_window.py) run with `--window`. A separate test image uses the same Rattle object and an instrumented C callback to pause a scan or hold a completed reply. The tests cover rapid edits, late replies, selection changes, cancellation, a real SQLite lock and retry, a write before display and closing during a scan. Inspect the scenario directories under `$window` for screenshots and `events.log`. The lock and write tests use separate copies. The wait during a test is artificial and provides no latency measurement.
+
+## Single-cell edits on a test copy
+
+Run `nice -n 15 ./tests/conformance/paged.sh --edit` with synthetic data only. Set `run` and `window` to the printed `Evidence` and `Window evidence` paths. The [editor](../runtime/rattle/paging/cell.rt) requires the [editable fixture](../tests/conformance/editable.tsx) and a new directory for each run. It opens the source read-only and writes only to the copy labeled `TEST COPY`.
+
+```sh
+"$window/desktop" "$run/editable.rshb" "$run/viewer/table/books.sqlite3" "$(cat "$run/index-format.txt")" --edit-copy "$window/manual-1"
+```
+
+Double-click Title or Pages, or click once and press Enter. Typing replaces the initial value. Enter saves and Esc cancels. Closing discards the draft. Title requires nonblank, single-line text of up to 120 Unicode code points. Pages accepts integers from 1 through 5000. ID and Author are read-only.
+
+Each [save](../runtime/rattle/paging/sqlite/write.rt) updates SQLite and FTS5 and prepares the filtered page in one synchronous transaction. The view changes only after commit. A row can leave the results while its ID remains selected. If the database is busy, the draft survives rollback. Press Enter to retry once the lock clears. [Rollback tests](../tests/conformance/editable.py) and [window tests](../tests/conformance/cell_window.py) cover both single cells and batches. The window test also requires `wl-copy` and `wl-paste` on its private Wayland display.
+
+### Paste, undo, and redo
+
+Select a visible row with the cell editor closed and press Ctrl+V. Each line supplies a title, optionally followed by a tab and the page count. All lines must have the same width. The rectangle starts at Title, skips Author, and must fit the visible rows. The example shows eight rows. A field error identifies the first rejected row ID and column. A failed batch saves nothing.
+
+Ctrl+Z undoes one batch. Ctrl+Shift+Z or Ctrl+Y redoes it. Single-cell saves and pastes share 32 history entries for the current session. Each replay uses the original IDs and reselects the first one, even when the current filter hides it. Only a new committed change clears the redo branch. Closing the window drops the history and leaves saved values in the copy.
+
+### Optional background writes
+
+The test window saves synchronously by default. Add `--async-writes` after the new copy directory to try the [write queue](../runtime/rattle/paging/queue.rt). It requires a serialized SQLite connection. The window keeps the last committed frame visible while a single worker processes up to eight commands in order, including the active command. An extra command is rejected. Each queued paste keeps the clipboard text and visible IDs captured at submission. If a target leaves the visible page, the paste fails. Navigation may wait for the queue to drain.
+
+```sh
+"$window/desktop" "$run/editable.rshb" "$run/viewer/table/books.sqlite3" "$(cat "$run/index-format.txt")" --edit-copy "$window/manual-2" --async-writes
+```
+
+With `--async-writes`, the worker publishes the reply before pushing a private SDL event. Only the UI thread consumes the reply. Duplicate events are harmless. A 250 ms safety timeout checks for a missed notification while a write is active. For comparison, replace `--async-writes` with `--poll-writes` to use the earlier 8 ms polling loop.
+
+Closing waits for accepted saves. A failure cancels the remaining commands and the close request. Ctrl+S retries only the failed command. Esc dismisses the message and returns to the cell draft if present. Close again when ready. The [window tests](../tests/conformance/write_window.py) include a separate test image that pauses before COMMIT to verify ordering, rollback, and shutdown. This pause provides no timing data.
+
+### Measuring write latency
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench` on Linux with the window test dependencies. The [driver](../tests/conformance/write_timing.py) creates fresh copies of 100,000 synthetic books with FTS5 on a private Wayland display. A cycle pastes eight titles and page counts, then undoes, redoes, and undoes the paste. `single` waits for each data frame before the next key. `burst` submits all four keys together. Each mode and pace has four runs with four warmup cycles and 25 measured cycles per run.
+
+The [timing host](../tests/conformance/write_timing.c) uses the same Rattle object as the normal viewer. In `summary.csv`, `dispatch_us` measures the wait in SDL's event queue. `first_us` ends at the first changed frame per input group, which may only show a saving notice. `data_us` ends at the committed row update for each key. `group_us` ends at the last data frame for the group. `transaction_us` spans BEGIN IMMEDIATE through COMMIT, including index and page preparation. Times end at the SDL surface API and exclude physical display latency. RSS covers the whole process in KiB.
+
+Each group compares synchronous writes (`sync`), 8 ms polling (`poll`), and SDL notifications (`queued`). `postcommit_us` measures the time from COMMIT returning to SDL submitting the updated rows. `safety_timeouts` counts safety checks, including warmup.
+
+`trials.csv` records host load for the three runs in each group. The driver repeats the group if any run has less than 50% CPU idle time, over 10% CPU pressure, or over 5% combined scheduler wait for the UI and writer relative to elapsed time. `events.csv` retains all measured events, including repeated groups. Only accepted groups enter the summary.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-journals` to compare the default `DELETE` rollback journal with `TRUNCATE` and `PERSIST` on synthetic copies. All three use SDL notifications and the same SQLite synchronous setting. `trials.csv` records the actual settings and journal size after closing. A persistent journal can retain old values. Only the test host switches modes. The `--edit` test also blocks COMMIT in each mode and checks rollback, FTS5, and retry.
+
+Both benchmarks split each transaction into BEGIN, statement preparation outside the page refresh, row updates, explicit FTS5 operations, page refresh, COMMIT, and remaining work. `commit_us` includes deferred SQLite work. `slowest.csv` contains the 20 slowest accepted transactions for each mode and pace. Compare the phases of those same transactions to explain delays.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-io` to repeat the journal comparison with a [test VFS](../tests/conformance/commit_io.h) on the copy writer only. This requires SQLite's Linux `unix` VFS with version 3 file methods. Within `commit_us`, `db_sync_us` and `journal_sync_us` measure time in `xSync`. The CSV files also record synchronization counts, time and bytes for successful writes, journal deletion or truncation, and the remaining time in `commit_other_us`. These values are part of COMMIT. They exclude earlier writes in the transaction. VFS call times include scheduling delays and cannot establish device latency or power-loss durability.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-wal` to compare DELETE with WAL using automatic checkpoint thresholds of 1,000 and 100 pages. The writer verifies `synchronous=FULL` on each test copy. In WAL mode, the journal metrics describe the WAL file. `checkpoints.csv` groups transactions by whether COMMIT wrote pages back to the main database. It cannot count checkpoint attempts that wrote no pages. `trials.csv` records WAL size before and after close and elapsed time from the close request to process exit.
+
+The [recovery test](../tests/conformance/wal_recovery.py) uses the 1,000-page threshold. It checks a reader holding an older snapshot, a vetoed undo, process exit before and after undo COMMIT, and reopening the same store with Rust and Rattle. This simulates process exit only. An external TRUNCATE checkpoint can change `data_version` and block undo even when the rows are unchanged. The test reports this as `LIMIT` and verifies the original safety check remains active. Keep the WAL and shared-memory files with the database while it is open. The normal runtime retains its existing journal settings.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --wal-check` to run recovery and conflict tests without timing or a window. The tests use Python 3.11+ with `sqlite3.Connection.serialize`. In `guard.csv`, `control` uses the original writer, `pin` holds a read snapshot between writes, and `late` lets a peer finish TRUNCATE before the reader starts. An external commit followed by a second commit that restores the original values can leave an identical database image. The test checks that undo still refuses to overwrite the external work.
+
+Only the [test host](../tests/conformance/wal_probe.c) holds the extra snapshot. It can block TRUNCATE and still miss a checkpoint immediately after COMMIT. Compare `idle-control.csv` and `idle-pin.csv` for WAL growth during 64 external commits with a PASSIVE checkpoint every 16 commits. The test verifies that TRUNCATE succeeds once the editor closes.
+
+The same command produces `managed.csv` and `cycles.csv`. The first compares PASSIVE and RESTART after a checkpoint alone, a rollback, or an external commit. The second records 163 edits per run (one paste and 81 undo/redo pairs), with and without a reader holding an old snapshot. A separate connection requests checkpoints with a zero busy timeout. The editor keeps its original snapshot check and holds no extra reader.
+
+Read `busy`, `frames`, and `copied` together. PASSIVE can return `busy=0` with frames still pending. RESTART can return `busy=1` with all frames copied while another writer holds the lock. These runs attempt TRUNCATE only after the editor exits and retry once after a blocking reader releases its snapshot. An unrelated tool can still truncate the WAL during editing and cause the earlier `LIMIT`.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-passive` to compare queued writes in DELETE, WAL with a 1,000-page automatic checkpoint, and WAL with a [test-only background worker](../tests/conformance/passive_worker.h) (`walbg`). All use FULL. The worker replaces automatic checkpoints on the copy writer. Its hook requests PASSIVE after 1,000 additional WAL frames and resets the count when it observes WAL reuse. Requests can merge. The threshold does not cap file size.
+
+Three untimed window tests force a request on every successful commit. They check close with queued undo/redo, a vetoed paste followed by retry, and an old reader blocking TRUNCATE. Shutdown joins the worker and closes the writer before attempting TRUNCATE. The test driver retries after releasing the reader. The timed runs include worker scheduling delays in the load check. In `trials.csv`, `bg_*` includes warmup. `checkpoint_write` in `events.csv` measures only main database writes inside the writer's COMMIT.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-hybrid` to compare automatic WAL checkpoints (`wal1000`), the background worker (`walbg`), and `walhybrid`. The hybrid test requests a background PASSIVE checkpoint after 50 ms without a commit. At 1,500 WAL frames, the writer also runs PASSIVE after COMMIT, within the measured writer interval. If the WAL keeps growing, it waits for 1,000 more frames before trying again. These experimental settings do not impose a size limit.
+
+`idle/idle.csv` and `stale-reader/idle.csv` show progress after individual shortcuts with and without an old snapshot. Closing skips the pending idle timer and waits for active work. Both hybrid benchmarks use Linux pidfd notifications for `close.csv`. Each median covers four runs, two per input pace. The optional 150 ms pause precedes the close request and is excluded from the duration. Earlier benchmarks poll for process exit, so their close times are not directly comparable.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-async-hybrid` to compare `walbg`, `walhybrid`, and `walasync`. In `walasync`, the same background thread handles both the 1,500-frame and 50 ms idle requests. The writer never waits for the checkpoint to finish. Closing still joins the worker. In `trials.csv`, `high_runs` counts background threshold attempts, `high_blocked` counts busy or incomplete attempts, and `high_overlap` counts attempts where the worker observed a newer commit before recording completion.
+
+The three extra controls in `gaps.csv` repeat 116 edits, pausing input for at least 150 ms every 16 edits to verify rows and FTS5. Each `gaps-*/boundaries.csv` records the WAL frame count at the last commit and the file size after the pause. Reusing frames can leave the file size unchanged. These controls are excluded from latency summaries.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-backpressure` to compare `walasync` (no wait), `walwait4` (4 ms), and `walwait10` (10 ms). Only the next write after a high-water request may wait, before BEGIN IMMEDIATE. The writer resumes when that background attempt returns, even if it was busy or incomplete, or when the monotonic deadline expires. The UI thread never waits on this condition. Shutdown still joins the worker.
+
+The wait is included in `begin_us` and `transaction_us`. In `events.csv`, a positive `ticket` identifies the request. Zero `backpressure_us` on a ticket means the worker had already finished. `timeout` records deadline expiration. Scheduling can delay wakeup beyond the budget. `trials.csv` includes warmup. The two wait modes also pause the worker during close to check that undo times out once and redo proceeds.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-adaptive` to compare no wait, a fixed 10 ms budget, and `waladaptive`. The adaptive writer skips the first 1,500-frame crossing. It may wait up to 10 ms before the next write only if the WAL grows by another 1,000 frames without observed reuse and the previous high-water checkpoint copied all frames. A drop in frame count resets the rule. Pending and incomplete attempts do not trigger a wait.
+
+Each adaptive run records its high-water decisions in `decisions.csv`. The driver replays the frame counts and checks which writes received a wait budget. In the untimed `stalled` control, the first eligible checkpoint stays paused until all 116 edits finish. The driver verifies a single timeout and checks the rows and FTS5 before releasing the worker. This test sets no hard limit on WAL size.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-soak` for 10,000 transactions in one `waladaptive` window on a fresh copy of 100,000 synthetic books. Each of ten rounds runs 600 edits continuously, searches and clears the filter, then runs four groups of 100 edits. Between groups the driver pauses for at least 150 ms. A separate reader checks rows and FTS5 in the same snapshot during writes. Rounds 3 and 8 also hold an older snapshot for 1,000 commits each. The test checks for WAL reuse after release and verifies integrity after shutdown.
+
+`spans.csv` records RSS, private memory, WAL frames, file size and host load at 50 boundaries. A reused WAL can retain its allocated size. The first 16 edits warm up the window. `events.csv` retains all subsequent edits. `summary.csv` groups latency by pace and snapshot status, excluding spans below 50% CPU idle, above 10% CPU pressure or above 5% combined scheduler wait across the UI, writer and checkpoint worker. The run never restarts to replace a busy span.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-reclaim` to compare three WAL policies on fresh synthetic copies. Each policy runs 1,000 edits three times in rotating order. A reader holds an older snapshot across commits 201–600. The driver checks search, undo/redo, FTS5, writer `data_version` and shutdown. All three policies use the same adaptive background checkpoints.
+
+- `retain` keeps the WAL available for reuse until close.
+- `idle` attempts TRUNCATE on the window thread using the original writer connection after every 100 edits and at least 150 ms of idle time. A busy reader defers reclamation until another interval. The test uses a private key to trigger each attempt.
+- `limit` sets `journal_size_limit` to 32 MiB on the writer. SQLite can shrink the WAL when it reuses the file. Active frames can exceed this experimental threshold.
+
+In `spans.csv`, compare `wal_bytes` before the idle attempt with `idle_bytes` afterward and `allocated_bytes` from filesystem blocks. `ui_checkpoint_us` measures the idle call separately from edit latency. In `events.csv`, `journal_truncate_us` falls inside COMMIT. The summary counts only actual truncations for this metric. Latency comparisons use corresponding intervals that passed the host-load checks for all three policies. These tests leave the normal journal settings unchanged.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --bench-limits` to repeat the 10,000-edit workload on four fresh copies in sequence. The writer uses unrestricted reuse (`retain`), then `journal_size_limit` values of 16, 32 and 64 MiB. Each run holds a read snapshot during edits 2,001–3,000 and 7,001–8,000. The limit applies on reuse. An active WAL may grow beyond it.
+
+Each trial’s `recovery.csv` shows the first observed drop in frame count after each reader release. `truncate_to` records the requested size of a successful SQLite VFS truncation in bytes. `spans.csv` samples file length and allocated bytes separately. `trials.csv` counts all truncations. The latency summary excludes warmup and uses only corresponding intervals that pass load checks in all four runs. Each policy runs once in a fixed order, so small timing differences need further testing.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --recover-limit` on the private Wayland display to test the 32 MiB adaptive policy. The driver holds a read snapshot until the WAL exceeds the limit, releases it, and waits for the background worker to copy every frame. The next operation either pastes eight rows or undoes the paste. Each operation has a normal close control and five process exits. The exits occur before COMMIT, during the first new WAL frame, immediately before and after the file is shortened, and after COMMIT returns but before the UI receives the result.
+
+The test preserves each interrupted database with its WAL and shared-memory files. Rust and Rattle each reopen a separate copy first. The driver checks search results, all 100,000 rows and every FTS5 posting against an independently rebuilt index. `recovery.csv` records the exit point, file sizes, UI completion count and both recovered states. `old` means the original books and `new` means the pasted values. With the tested SQLite build, the change is already recoverable just before truncation. A missing UI acknowledgment alone cannot establish that a retry is safe. This test exercises process exit with the OS still running. It does not simulate power loss or restore in-memory undo history.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --retry-check` for the headless Book retry experiment. Only fresh synthetic copies contain the test tables. The Rattle adapter takes the SQLite write lock and checks an operation ID, the expected sequence and the exact request. A test-only C wrapper turns the editor’s inner BEGIN into a savepoint. The original COMMIT publishes the receipt, rows and FTS5 changes together. A repeated request returns the recorded outcome without moving the history cursor. Reusing an ID for different bytes or submitting a new request against a stale sequence fails.
+
+`recovery.csv` covers a veto and process exits before and after COMMIT for paste, undo and redo. An uncommitted undo or redo cannot resume after history is lost. The experiment keeps full request text indefinitely and assumes every writer uses the same protocol. It does not enable automatic retries. `trials.csv` and `summary.csv` compare four accepted pairs of 416 commands per mode, excluding the first 16 from latency. Receipt storage includes its unique index and requires SQLite `dbstat`. These measurements use WAL, FULL synchronization, a 32 MiB reuse limit and SQLite’s automatic checkpoints. They exclude window rendering and the adaptive worker.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --retention-check` to compare keeping every receipt, keeping the latest 128 and deleting receipts at least 60 simulated seconds old. The test sweeps after each batch of 32 commands and after a final idle interval. Expiration occurs at the sweep. All three use IDs prefixed with the original base sequence. A separate row retains the last committed sequence and the last removed sequence even when no receipts remain. A retry of a removed request returns `expired request` without applying the edit. The original result is no longer available.
+
+`recovery.csv` covers competing writers, vetoes and process exits around cleanup. `sizes.csv` separates the pages allocated to receipt data, its index and sequence state from reusable pages across the database and the database file length. Deletion alone does not guarantee a smaller file or secure erasure. `summary.csv` separates write and sweep times for three accepted groups of 512 commands per policy. These thresholds and the simulated clock apply only to test copies.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --schedule-check` to compare inline and deferred cleanup in one headless Rattle writer. Each sweep keeps only the latest 128 receipts younger than 60 simulated seconds. The inline writer sweeps before acknowledging every 32nd write. The deferred writer acknowledges committed edits first, combines pending work and sweeps after 5 ms without input or after 128 writes since the last sweep. Both drain remaining work on close. The limits apply at cleanup, so more than 128 receipts may exist between sweeps.
+
+The driver alternates the order across four accepted pairs of 512 writes per mode. `events.csv` measures each request through acknowledgment, including any wait for the previous sweep. `sweeps.csv` records what triggered each sweep and the last sequence number removed. `trials.csv` includes peak receipt counts, host load and close times. `recovery.csv` checks cleanup failures on close. The driver supplies the final timer event and four real 25 ms input gaps. These are test settings. The experiment excludes the graphical window.
+
+Run `nice -n 15 ./tests/conformance/paged.sh --segment-check` to compare the deferred writer with 32- and 64-receipt segments. Each segment commits the deletion and its sequence update together. Between segments the writer checks for foreground input. At 160 or 192 outstanding receipts, respectively, it must finish one segment before processing another write. Closing drains all due segments. After an interruption the writer resumes from the last committed sequence and simulated time. A receipt remains available for retries until its segment commits.
+
+The test runs all six orders of the three policies with 512 writes per trial. In `events.csv` and `summary.csv`, `after_limit` identifies the next request after each policy’s forced cleanup. `after_control_limit` compares all policies at the control’s positions and `after_any_limit` uses the union of all such positions. These subsets exclude planned input pauses. `recovery.csv` covers a veto and exits before and after the second segment commits. The thresholds apply only to the headless test copies.
+
+## Reproduce
+
+Use the [repository toolchain](../README.md#quick-start) on x86-64 Linux, Node.js with `npm ci` dependencies, Python 3 and a populated Cargo cache for offline builds. Run from the repository root.
+
+```sh
+./tests/conformance/run.sh
+```
+
+The script builds both Bazel targets and a [Rust adapter](../tests/conformance/reference.rs) with default features disabled. It invokes the same `rtnc` as the launcher once per source and keeps the bytes in a new `out/conformance.*` directory. The two adapters receive identical bytes. Use the directory printed by the script to replay without recompiling.
+
+```sh
+python3 -I tests/conformance/check.py "$run"
+"$run/replay" 3 2 2 2 2 2 2 2 2 2 3 4 < "$run/counter.rshb"
+```
+
+Set `run` to that directory first. The adapter emits tab-separated H (count and title), S (state), K (key and name), Y (slot, resolved property and value), F (slot, signal and label) and N (slot, key, parent, kind and payload) records. The headless adapters also accept `name=value` arguments to update text signals. These are test observations. The final field can contain tabs. The [checker](../tests/conformance/check.py) compares structured frames, button slots and independent transition tables. It saves input sequences, expected and actual JSON, version and SHA-256 evidence, and the first differing frame on a mismatch.
+
+Tested against framework base `991ee72` and Rattle `5584ef617`. Studio tally covers 9 states and 27 edges. The [alternate](../tests/conformance/alternate.rsh) changes the title, state count, labels, slots, jump destination and hint timing. [Board](../examples/board.tsx) moves the same named card between columns and changes the button slot. Additional cases check sparse keys, invalid inputs, unsupported features and invalid clicks. The Bazel verdict checks the headless Rattle program under its declared contracts. The semantic comparisons are finite tests. They do not prove runtime equivalence or assess rendering or performance.
+
+## Optional Linux window
+
+Install the [POC dependencies](../poc/pure-rattle/README.md) and `wtype` and `wl-clipboard` for the private Wayland keyboard and clipboard. Run the complete suite with `./tests/conformance/run.sh --window`. With `run` set to an existing conformance output directory, these commands reuse its bundles.
+
+```sh
+./tests/conformance/window.sh "$run"
+./runtime/rattle/build.sh
+./out/rattle-window/desktop < "$run/counter.rshb"
+./out/rattle-window/desktop < "$run/board.rshb"
+./out/rattle-window/desktop < "$run/styled.rshb"
+./out/rattle-window/desktop < "$run/mirror.rshb"
+./out/rattle-window/desktop < "$run/form.rshb"
+./out/rattle-window/desktop < "$run/tasks.rshb"
+./out/rattle-window/desktop < "$run/queue.rshb"
+```
+
+[Layout](../runtime/rattle/src/layout.rt) stacks the root and columns vertically, divides rows evenly and uses the same rectangles for drawing and pointer hits. It rejects layouts that do not fit. The host rejects embedded NULs, missing glyphs and oversized labels. It repaints changed old and new bounds, then submits the rectangles together. SDL may update a larger region.
+
+The [window test](../tests/conformance/window.py) compares private Sway captures against a separate `--full` run and checks the actual click trace against Rust. The Rust test compares retained pixels with a fresh tree and backing store at the same viewport. The two engines use different font sizes and spacing. Cross-engine comparisons cover node content, keys, parents, slots, and transitions. They do not require identical pixels.
+
+The [test input method](../tests/conformance/ime.c) uses the private compositor’s input-method-v2 protocol to send preedit, cancellation and committed UTF-8 through SDL. [Form checks](../tests/conformance/controls.py) compare the resulting committed values against Rust after each step. The editing suite also checks selection endpoints, replaces selected text through the IME, and exchanges test text with wl-copy and wl-paste on the private Wayland socket. It does not exercise the candidate dictionaries of a specific desktop IME.
+
+### Linux FFI boundary
+
+The [host](../runtime/rattle/platform/linux/main.rt) owns the SDL window and Cairo image. SDL borrows the ARGB32 pixels for an ARGB8888 surface, with Cairo's stride and the current pixel height. The host flushes Cairo before blitting and reacquires SDL's borrowed window surface for each presentation. Rectangle storage remains live through the synchronous call. On resize and exit the host destroys the borrowing surface before the image. On exit it also destroys the window and quits SDL. The [event adapter](../runtime/rattle/platform/linux/events.c) reads the SDL union on the stack and copies up to 512 text bytes before SDL can reuse the event storage. It also translates wheel direction and key events. The grapheme helper reads a bounded UTF-8 slice and uses at most 513 Pango cursor entries.
+
+[Painting](../runtime/rattle/platform/linux/paint.rt) passes NUL-terminated font descriptions and explicit UTF-8 text byte counts. It releases each font description, layout and Cairo context before returning. Host errors go to stderr with exit code 2. The C image links directly to the native libraries. The compiler embeds AnTT built with Rust. The window uses the standalone `--unproved` link and has no proof verdict. Inspect the image map, imports, symbols, dynamic dependencies and loaded libraries in the window evidence directory.
