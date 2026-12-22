@@ -1785,3 +1785,163 @@ S 1:0:0"#;
     drop(db);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+#[ignore = "uses bundles from tests/conformance/window.sh"]
+fn conformance_window_replay() {
+    let root = std::path::PathBuf::from(std::env::var_os("RATTLE_CONFORMANCE_DIR").unwrap());
+    let size = (600, 420);
+    for (name, slots, states) in [
+        (
+            "counter",
+            &[3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4][..],
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 7, 0][..],
+        ),
+        ("styled", &[2, 2, 3, 4], &[1, 2, 1, 0]),
+        ("alternate", &[4, 2, 2, 2, 2, 4, 0], &[0, 1, 2, 3, 3, 2, 1]),
+        ("board", &[5, 8, 5, 8], &[1, 0, 1, 0]),
+    ] {
+        let bundle = std::fs::read_to_string(root.join(format!("{name}.rshb"))).unwrap();
+        let mut view = View::new(Runtime::load(&bundle).unwrap());
+        compare(&mut view, size, size);
+        for (&slot, &state) in slots.iter().zip(states) {
+            let bounds = view
+                .hits
+                .iter()
+                .find(|hit| hit.slot == slot)
+                .unwrap()
+                .bounds;
+            view.mouse = (bounds.x + bounds.w / 2., bounds.y + bounds.h / 2.);
+            let hit = view.hit().unwrap();
+            assert_eq!(hit.slot, slot);
+            view.focus(Some(hit.target.clone()));
+            view.activate();
+            assert!(view.error.is_none());
+            assert_eq!(view.ui.state(), state);
+            compare(&mut view, size, size);
+        }
+    }
+
+    // Check the same tab order and keyed focus across a resize and reparent.
+    for name in ["styled", "board"] {
+        let bundle = std::fs::read_to_string(root.join(format!("{name}.rshb"))).unwrap();
+        let mut view = View::new(Runtime::load(&bundle).unwrap());
+        compare(&mut view, size, size);
+        view.navigate(false, 420.);
+        if name == "styled" {
+            assert_eq!(view.focused().unwrap().slot, 2);
+            view.navigate(true, 420.);
+            assert_eq!(view.focused().unwrap().slot, 4);
+            view.navigate(false, 420.);
+            assert_eq!(view.focused().unwrap().slot, 2);
+        } else {
+            assert_eq!(view.focused().unwrap().slot, 5);
+        }
+        compare(&mut view, size, size);
+        view.activate();
+        assert_eq!(view.ui.state(), 1);
+        for viewport in [(400, 420), (800, 520), size] {
+            compare(&mut view, viewport, viewport);
+            let expected = if name == "styled" { 2 } else { 8 };
+            assert_eq!(view.focused().unwrap().slot, expected);
+        }
+        view.activate();
+        assert_eq!(view.ui.state(), if name == "styled" { 2 } else { 0 });
+        compare(&mut view, size, size);
+    }
+
+    for name in ["mirror", "form"] {
+        let bundle = std::fs::read_to_string(root.join(format!("{name}.rshb"))).unwrap();
+        let mut view = View::new(Runtime::load(&bundle).unwrap());
+        compare(&mut view, size, size);
+        view.navigate(false, 420.);
+        let signal = if name == "mirror" { "word" } else { "book" };
+        view.edit.preedit = "ni".into();
+        compare(&mut view, size, size);
+        assert_eq!(view.ui.text(signal), Some(""));
+        view.edit.preedit.clear();
+        view.edit(|edit| edit.replace("你"));
+        compare(&mut view, size, size);
+        assert_eq!(view.ui.text(signal), Some("你"));
+        view.navigate(false, 420.);
+        if name == "form" {
+            view.activate();
+            compare(&mut view, size, size);
+            assert_eq!(view.ui.value("finished"), Some(1));
+            view.navigate(false, 420.);
+            compare(&mut view, size, size);
+            assert!(view.scroll > 0.);
+        }
+        view.edit(|edit| edit.replace("好"));
+        compare(&mut view, size, size);
+        view.navigate(false, 420.);
+        view.activate();
+        compare(&mut view, size, size);
+        assert_eq!(view.ui.text(signal), Some(""));
+    }
+
+    // Use the same list bundles and compare retained Rust pixels with a fresh
+    // layout after each mutation, including a move across a filtered-out row.
+    for (name, signal, slot) in [("tasks", "draft", 7), ("queue", "title", 3)] {
+        let bundle = std::fs::read_to_string(root.join(format!("{name}.rshb"))).unwrap();
+        let mut view = View::new(Runtime::load(&bundle).unwrap());
+        compare(&mut view, size, size);
+        for text in ["Map", "日記", "MAP notes"] {
+            view.ui.set_text(signal, text).unwrap();
+            compare(&mut view, size, size);
+            view.ui.click(2).unwrap();
+            compare(&mut view, size, size);
+        }
+        if name == "tasks" {
+            view.ui.set_text("query", "ma").unwrap();
+            compare(&mut view, size, size);
+            view.ui.toggle_task(slot, 3).unwrap();
+            compare(&mut view, size, size);
+        }
+        view.ui.list_action(slot, 1, ListAction::Down).unwrap();
+        compare(&mut view, size, size);
+        if name == "tasks" {
+            view.ui.click(5).unwrap();
+            compare(&mut view, size, size);
+            assert_eq!(view.ui.tasks(slot).unwrap()[1].id, 2);
+        }
+        view.ui.remove_task(slot, 1).unwrap();
+        compare(&mut view, size, size);
+        assert_eq!(view.ui.tasks(slot).unwrap().len(), 2);
+    }
+
+    // The large RSH5 fixture also exercises the default Rust renderer.
+    let bundle = std::fs::read_to_string(root.join("tasks.rshb")).unwrap();
+    let mut ui = Runtime::load_with_list_limit(&bundle, None, 10_000).unwrap();
+    for id in 1..=10_000 {
+        let label = match id {
+            1 | 5000 | 10_000 => "Map 地圖".to_owned(),
+            _ => format!("Task {id}"),
+        };
+        ui.set_text("draft", &label).unwrap();
+        ui.click(2).unwrap();
+    }
+    let mut view = View::new(ui);
+    compare(&mut view, size, size);
+    let end = view.max_scroll;
+    assert!(end > 10_000.);
+    for scroll in [end / 2., end] {
+        view.scroll = scroll;
+        assert!(compare(&mut view, size, size).scene.order.len() < 200);
+    }
+    assert!(
+        view.hits
+            .iter()
+            .any(|hit| { hit.target == Target::Task("tasks".into(), 10_000, ListAction::Remove) })
+    );
+    view.ui.remove_task(7, 10_000).unwrap();
+    view.ui.set_text("query", "map").unwrap();
+    compare(&mut view, size, size);
+    assert_eq!(view.ui.list_view(7).unwrap().len(), 2);
+    assert_eq!(view.scroll, view.max_scroll);
+    assert!(view.scroll < f64::from(size.1));
+    view.ui.list_action(7, 5000, ListAction::Up).unwrap();
+    view.ui.set_text("query", "").unwrap();
+    compare(&mut view, size, size);
+    assert_eq!(view.ui.list_view(7).unwrap().position(5000), Some(0));
+}

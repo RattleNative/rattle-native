@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-if (( $# > 0 )); then
-    echo "usage: $0" >&2
+if (( $# > 1 )) || [[ -n ${1:-} && $1 != --window ]]; then
+    echo "usage: $0 [--window]" >&2
     exit 2
 fi
 mkdir -p out
@@ -40,3 +40,6 @@ node tsx/cli.mjs examples/board.tsx "$run/rtnc" >"$run/board.rshb"
 ) >"$run/versions.txt"
 python3 -I tests/conformance/check.py "$run" | tee "$run/results.txt"
 python3 -I tests/conformance/virtual.py "$run" | tee -a "$run/results.txt"
+if [[ ${1:-} == --window ]]; then
+    tests/conformance/window.sh "$run"
+fi

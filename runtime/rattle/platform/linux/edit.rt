@@ -1,0 +1,129 @@
+use crate::ffi::*;
+use crate::{Checked, form, state::Runtime};
+
+#[derive(Default)]
+pub struct Editor {
+    pub field: Option<usize>,
+    pub cell: (usize, usize),
+    pub cursor: usize,
+    pub anchor: usize,
+    pub pan: i32,
+    pub preedit: String,
+    pub scroll: i32,
+    pub maximum: i32,
+    pub trace_fields: bool,
+    pub trace_viewport: bool,
+    pub keyboard: bool,
+}
+
+impl Editor {
+    // Each focus change ends the old IME session. Two fields may share a
+    // committed value but never a pending composition.
+    pub fn sync(&mut self, window: Handle, ui: &Runtime) -> Checked<()> {
+        let field = ui.focused_slot().filter(|&slot| ui.pool[ui.mounted[slot].id].kind == b'I');
+        if self.field == field { return Ok(()); }
+        self.preedit.clear();
+        if self.field.is_some() && !unsafe { SDL_StopTextInput(window) } {
+            return Err("SDL_StopTextInput failed");
+        }
+        self.field = field;
+        self.pan = 0;
+        if let Some(slot) = field {
+            let key = &ui.form.fields[&ui.mounted[slot].id];
+            self.select(ui.form.strings[key].len(), false);
+            if !unsafe { SDL_StartTextInput(window) } { return Err("SDL_StartTextInput failed"); }
+        }
+        Ok(())
+    }
+
+    pub fn select(&mut self, pos: usize, extend: bool) {
+        self.cursor = pos;
+        if !extend { self.anchor = pos; }
+    }
+
+    pub fn range(&self) -> (usize, usize) {
+        (self.cursor.min(self.anchor), self.cursor.max(self.anchor))
+    }
+
+    pub fn input(&mut self, ui: &mut Runtime, event: i32, incoming: &str, extend: bool) -> Checked<()> {
+        let Some(slot) = self.field else { return Ok(()); };
+        let key = ui.form.fields[&ui.mounted[slot].id].clone();
+        let value = &ui.form.strings[&key];
+        if event == PREEDIT {
+            if form::valid(incoming) { self.preedit = incoming.to_string(); }
+            println!("preedit {}", self.preedit.len());
+            return Ok(());
+        }
+        if event != COMMIT && !self.preedit.is_empty() { return Ok(()); }
+        let (mut start, mut end) = self.range();
+        let pasted;
+        let mut insert = incoming;
+        match event {
+            SELECT_ALL => {
+                self.anchor = 0;
+                self.cursor = value.len();
+                return Ok(());
+            }
+            COPY | CUT => {
+                if start == end { return Ok(()); }
+                let text = format!("{}\0", &value[start..end]);
+                if !unsafe { SDL_SetClipboardText(text.as_ptr()) } {
+                    println!("copy failed");
+                    return Ok(());
+                }
+                if event == COPY { return Ok(()); }
+            }
+            PASTE => {
+                let Some(text) = clipboard() else {
+                    println!("rejected paste");
+                    return Ok(());
+                };
+                pasted = text;
+                insert = pasted.as_str();
+            }
+            LEFT | RIGHT => {
+                let pos = if !extend && start != end {
+                    if event == LEFT { start } else { end }
+                } else { boundary(value, self.cursor, event == RIGHT) };
+                self.select(pos, extend);
+                return Ok(());
+            }
+            HOME | END => {
+                self.select(if event == HOME { 0 } else { value.len() }, extend);
+                return Ok(());
+            }
+            BACKSPACE | DELETE_NEXT if start == end => {
+                if event == BACKSPACE { start = boundary(value, start, false); }
+                else { end = boundary(value, end, true); }
+            }
+            _ => {}
+        }
+        self.preedit.clear();
+        let next = format!("{}{}{}", &value[..start], insert, &value[end..]);
+        if !form::valid(&next) { println!("rejected text"); return Ok(()); }
+        ui.form.set(&key, &next)?;
+        // Edits can join adjacent graphemes. Snap forward to a valid caret.
+        let at = start + insert.len();
+        self.select(if at == 0 { 0 } else { boundary(&next, at - 1, true) }, false);
+        println!("edited {} {}", slot, next.len());
+        Ok(())
+    }
+}
+
+fn boundary(value: &str, at: usize, forward: bool) -> usize {
+    unsafe { desktop_boundary(value.as_ptr(), value.len() as i32, at as i32, forward) as usize }
+}
+
+// SDL owns the allocation until SDL_free. Never truncate an oversized paste
+// or let an empty clipboard erase the current selection.
+fn clipboard() -> Option<String> {
+    unsafe {
+        let ptr = SDL_GetClipboardText();
+        if ptr.is_null() { return None; }
+        let n = SDL_strnlen(ptr, 513);
+        let text = if n == 0 || n > 512 { None }
+            else { std::str::from_utf8(std::slice::from_raw_parts(ptr, n)).ok().map(|s| s.to_string()) };
+        SDL_free(ptr);
+        text
+    }
+}

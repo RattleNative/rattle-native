@@ -1,0 +1,295 @@
+//! Optional FFI host. The entire input is validated before opening a window.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod bundle;
+mod form;
+mod list;
+mod state;
+mod style;
+mod theme;
+mod trace;
+mod layout;
+mod ffi;
+mod paint;
+mod edit;
+
+use std::io::{self, Read};
+use ffi::*;
+use layout::WINDOW;
+use state::Runtime;
+
+type Checked<T> = Result<T, &'static str>;
+
+fn size(window: Handle) -> Checked<layout::Bounds> {
+    let mut r = WINDOW;
+    if !unsafe { SDL_GetWindowSizeInPixels(window, &mut r.w, &mut r.h) }
+        || r.w < 1 || r.h < 1 || r.w as i64 * r.h as i64 > 16777216 {
+        return Err("unsupported: window size");
+    }
+    Ok(r)
+}
+
+// Return on resize so the old SDL wrapper and Cairo buffer are released together.
+fn run(ui: &mut Runtime, canvas: &paint::Canvas, full: bool,
+       editor: &mut edit::Editor, first: bool) -> Checked<bool> {
+    let area = canvas.viewport;
+    let mut items = layout::layout(ui, area, editor.keyboard, editor.cell, &mut editor.scroll, &mut editor.maximum, true, full)?;
+    let mut pressed = None;
+    canvas.draw(ui, &items, &[area], editor)?;
+    if editor.trace_viewport { layout::report(ui, &items, editor.scroll, editor.maximum, area.h); }
+    println!("size {} {}", area.w, area.h);
+    if first {
+        println!("H\t{}\t{}", ui.count, ui.title);
+        if editor.trace_fields || (ui.form.fields.is_empty() && ui.form.lists.is_empty()) { trace::frame(ui); }
+        println!("ready");
+    }
+    loop {
+        let mut x = 0.0f32;
+        let mut y = 0.0f32;
+        let mut bytes = [0u8; 512];
+        let mut length = 0;
+        let raw = unsafe { desktop_wait_ui(&mut x, &mut y, bytes.as_mut_ptr(), 512, &mut length) };
+        if raw < 0 { return Err("SDL_WaitEvent failed"); }
+        let extend = raw & EXTEND != 0;
+        let event = raw & !EXTEND;
+        if event == CLOSE { return Ok(false); }
+        if event == OTHER { continue; }
+        if size(canvas.window)? != area { return Ok(true); }
+        if event == PRESS || event == RELEASE || event == DRAG {
+            let mut w = 0;
+            let mut h = 0;
+            if !unsafe { SDL_GetWindowSize(canvas.window, &mut w, &mut h) } || w <= 0 || h <= 0 {
+                return Err("SDL window size unavailable");
+            }
+            x = x * area.w as f32 / w as f32;
+            y = y * area.h as f32 / h as f32;
+        }
+        let previous_keyboard = editor.keyboard;
+        let mut action = None;
+        let mut reveal = false;
+        let mut edit_dirty = false;
+        let old_scroll = (editor.scroll, editor.maximum);
+        match event {
+            ffi::REPAINT => {
+                canvas.draw(ui, &items, &[area], editor)?;
+                continue;
+            }
+            ffi::PRESS | ffi::DRAG => {
+                if event == PRESS { pressed = layout::hit(&items, x, y).map(|i| items[i]); }
+                let Some(item) = pressed else { continue; };
+                let slot = item.slot;
+                if item.kind != b'I' {
+                    if event == PRESS && editor.trace_fields && item.task != 0 {
+                        println!("pressed {} {}", item.task, item.part);
+                    }
+                    continue;
+                }
+                let same = editor.field == Some(slot);
+                if event == DRAG && !same { continue; }
+                if !editor.preedit.is_empty() {
+                    unsafe { SDL_ClearComposition(canvas.window); }
+                    editor.preedit.clear();
+                }
+                let value = &ui.form.strings[&ui.form.fields[&item.id]];
+                let pos = paint::hit_text(canvas, &item, value, if same { editor.pan } else { 0 }, x as i32);
+                editor.cell = (0, 0);
+                ui.focus = Some(item.key);
+                editor.keyboard = false;
+                editor.sync(canvas.window, ui)?;
+                editor.select(pos, same && (extend || event == DRAG));
+                edit_dirty = true;
+                reveal = true;
+            }
+            ffi::RELEASE => {
+                let down = pressed.take();
+                if let Some(item) = down {
+                    if item.kind == b'I' { continue; }
+                }
+                // Compare identities as well as rectangles. Filtering between
+                // press and release must never activate a replacement row.
+                let up = layout::hit(&items, x, y).map(|i| items[i]);
+                if down != up || up.is_none() {
+                    println!("ignored");
+                    continue;
+                }
+                editor.keyboard = false;
+                action = up;
+            }
+            ffi::NEXT | ffi::PREVIOUS => {
+                pressed = None;
+                editor.keyboard = true;
+                reveal = true;
+                layout::tab(ui, &items, &mut editor.cell, event == PREVIOUS);
+            }
+            ffi::CLEAR | ffi::BLUR => {
+                pressed = None;
+                if event == CLEAR && !editor.preedit.is_empty() {
+                    unsafe { SDL_ClearComposition(canvas.window); }
+                    editor.preedit.clear();
+                    edit_dirty = true;
+                } else {
+                    editor.keyboard = false;
+                    if event == CLEAR || editor.field.is_some() { ui.focus = None; editor.cell = (0, 0); }
+                }
+            }
+            ffi::ACTIVATE => {
+                pressed = None;
+                if editor.field.is_some() { continue; }
+                editor.keyboard = true;
+                reveal = true;
+                action = layout::focused(ui, &items, editor.cell);
+            }
+            ffi::WHEEL | ffi::PAGE_UP | ffi::PAGE_DOWN => {
+                let delta = if event == WHEEL { (-y * 48.0).clamp(-4096.0, 4096.0) as i32 }
+                    else if event == PAGE_UP { 96 - area.h } else { area.h - 96 };
+                editor.scroll += delta;
+                pressed = None;
+            }
+            ffi::COMMIT | ffi::PREEDIT | ffi::BACKSPACE | ffi::DELETE_NEXT |
+            ffi::LEFT | ffi::RIGHT | ffi::HOME | ffi::END |
+            ffi::SELECT_ALL | ffi::COPY | ffi::CUT | ffi::PASTE => {
+                if editor.field.is_none() { continue; }
+                let text = std::str::from_utf8(&bytes[..length as usize]).map_err(|_| "invalid: SDL UTF-8")?;
+                editor.input(ui, event, text, extend)?;
+                edit_dirty = true;
+                reveal = true;
+            }
+            ffi::OVERSIZE => {
+                editor.preedit.clear();
+                println!("rejected text");
+                edit_dirty = true;
+            }
+            _ => return Err("SDL_WaitEvent failed"),
+        }
+        if let Some(item) = action {
+            if item.task == 0 {
+                match ui.click(item.slot) {
+                    Err(reason) if reason == "invalid: empty task" || reason == "invalid: list full" => {
+                        editor.keyboard = previous_keyboard;
+                        println!("rejected {}", reason);
+                        continue;
+                    }
+                    result => result?,
+                }
+                editor.cell = (0, 0);
+            } else {
+                let op = ui.form.templates[&item.id].cells[item.part].action.clone();
+                ui.task_action(item.slot, item.task, &op)?;
+                if op == "remove" {
+                    ui.focus = None;
+                    editor.cell = (0, 0);
+                } else {
+                    ui.focus = Some(item.key);
+                    editor.cell = (item.task, item.part);
+                }
+            }
+        }
+        editor.sync(canvas.window, ui)?;
+        let next = layout::layout(ui, area, editor.keyboard, editor.cell, &mut editor.scroll, &mut editor.maximum, reveal, full)?;
+        let mut dirty = if full || old_scroll != (editor.scroll, editor.maximum) { vec![area] }
+            else { layout::damage(&items, &next, area.h) };
+        if edit_dirty && dirty.is_empty() {
+            if let Some(slot) = editor.field { dirty.push(next[slot].bounds); }
+        }
+        canvas.draw(ui, &next, &dirty, editor)?;
+        if editor.trace_viewport { layout::report(ui, &next, editor.scroll, editor.maximum, area.h); }
+        if old_scroll != (editor.scroll, editor.maximum) { println!("scroll {}", editor.scroll); }
+        items = next;
+        if let Some(item) = action {
+            if editor.trace_fields || (ui.form.fields.is_empty() && ui.form.lists.is_empty()) { trace::frame(ui); }
+            if item.task == 0 { println!("click {}", item.slot); }
+            else { println!("row {} {} {}", item.slot, item.task, item.part); }
+        }
+        if edit_dirty && editor.trace_fields {
+            trace::frame(ui);
+            println!("selection {} {}", editor.anchor, editor.cursor);
+        }
+        if event != RELEASE || editor.field.is_some() {
+            if editor.cell.0 != 0 { println!("cell {} {}", editor.cell.0, editor.cell.1); }
+            println!("focus {}", ui.focus.unwrap_or(0));
+        }
+    }
+}
+
+fn session(ui: &mut Runtime, window: Handle, full: bool, trace_fields: bool, trace_viewport: bool) -> Checked<()> {
+    if !unsafe { SDL_SetWindowMinimumSize(window, 380, 420) } {
+        return Err("SDL minimum window size failed");
+    }
+    let mut first = true;
+    let mut editor = edit::Editor::default();
+    editor.trace_fields = trace_fields;
+    editor.trace_viewport = trace_viewport;
+    loop {
+        let viewport = size(window)?;
+        let mut result = Err("surface creation failed");
+        unsafe {
+            let image = cairo_image_surface_create(ARGB32, viewport.w, viewport.h);
+            if cairo_surface_status(image) == 0 {
+                let pixels = SDL_CreateSurfaceFrom(viewport.w, viewport.h, ARGB8888,
+                    cairo_image_surface_get_data(image), cairo_image_surface_get_stride(image));
+                if !pixels.is_null() {
+                    let canvas = paint::Canvas { window, viewport, image, pixels };
+                    result = run(ui, &canvas, full, &mut editor, first);
+                    SDL_DestroySurface(pixels);
+                }
+            }
+            cairo_surface_destroy(image);
+        }
+        if result != Ok(true) {
+            if editor.field.is_some() { unsafe { SDL_StopTextInput(window); } }
+            return result.map(|_| ());
+        }
+        first = false;
+    }
+}
+
+fn window(ui: &mut Runtime, full: bool, trace_fields: bool, trace_viewport: bool) -> Checked<()> {
+    if ui.title.contains('\0') || ui.pool.iter().any(|node| node.text.contains('\0')) {
+        return Err("unsupported: embedded NUL");
+    }
+    let title = format!("{}\0", ui.title);
+    let mut result = Err("window or surface creation failed");
+    unsafe {
+        SDL_SetHint("SDL_IME_IMPLEMENTED_UI\0".as_ptr(), "composition\0".as_ptr());
+        if !SDL_Init(VIDEO) { return Err("SDL_Init failed"); }
+        let window = SDL_CreateWindow(title.as_ptr(), WINDOW.w, WINDOW.h, RESIZABLE);
+        if !window.is_null() {
+            result = session(ui, window, full, trace_fields, trace_viewport);
+            SDL_DestroyWindow(window);
+        }
+        SDL_Quit();
+    }
+    result
+}
+
+fn start() -> Checked<()> {
+    let mut input = String::new();
+    io::stdin().take((bundle::MAX_BYTES + 1) as u64).read_to_string(&mut input)
+        .map_err(|_| "invalid: expected UTF-8")?;
+    let mut ui = bundle::load(&input)?;
+    let mut full = false;
+    let mut trace_fields = false;
+    let mut trace_viewport = false;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--full" => full = true,
+            "--trace-fields" => trace_fields = true,
+            "--trace-viewport" => trace_viewport = true,
+            _ => {
+                if !trace::prepare(&mut ui, &arg)? {
+                    return Err("usage: desktop [--full] [--trace-fields] [--trace-viewport] [--list-limit=N] [--prime=ACTION] < FILE.rshb");
+                }
+            }
+        }
+    }
+    ui.focus = None;
+    window(&mut ui, full, trace_fields, trace_viewport)
+}
+
+fn main() -> u8 {
+    match start() {
+        Ok(()) => { println!("exit 0"); 0 }
+        Err(message) => { eprintln!("{}", message); 2 }
+    }
+}
