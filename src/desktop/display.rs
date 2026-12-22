@@ -85,8 +85,9 @@ impl Viewport {
     }
 }
 
+/// Straight (unpremultiplied) 0xRRGGBB and opacity in 0..=1. A u32 converts to opaque ink.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Ink {
+pub struct Ink {
     pub rgb: u32,
     pub alpha: f64,
 }
@@ -150,7 +151,7 @@ impl<T> Layer<T> {
             ink: ink.into(),
         });
     }
-    pub fn stroke(&mut self, bounds: Bounds, radius: f64, width: f64, ink: u32) {
+    pub fn stroke(&mut self, bounds: Bounds, radius: f64, width: f64, ink: impl Into<Ink>) {
         self.commands.push(Command::Stroke {
             bounds,
             radius,

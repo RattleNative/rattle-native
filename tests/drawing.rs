@@ -1,6 +1,6 @@
 #![cfg(feature = "desktop")]
 
-use rattle_native::desktop::drawing::{Bounds, Canvas, PixelFormat, Pixels, Viewport};
+use rattle_native::desktop::drawing::{Bounds, Canvas, Ink, PixelFormat, Pixels, Slot, Viewport};
 
 const VP: Viewport = Viewport {
     size: (8, 4),
@@ -126,4 +126,95 @@ fn resize_is_atomic_and_checks_both_sizes() {
             })
             .unwrap()
     );
+}
+
+#[test]
+fn ordered_layers_restore_clips_and_erase_moved_content() {
+    let mut canvas = Canvas::new(Viewport {
+        size: (10, 8),
+        pixels: (10, 8),
+    })
+    .unwrap();
+    let all = Bounds::new(0., 0., 10., 8.);
+    let left = Bounds::new(0., 0., 5., 8.);
+    let right = Bounds::new(5., 0., 5., 8.);
+    canvas
+        .set_layer(Slot::Background, all, |l| l.fill(all, 0., 0xff0000))
+        .unwrap();
+    assert!(canvas.set_layer(Slot::Content(1), all, |_| {}).is_err());
+    canvas
+        .set_layer(Slot::Content(0), left, |l| l.fill(all, 0., 0x00ff00))
+        .unwrap();
+    canvas
+        .set_layer(Slot::Content(1), all, |l| {
+            l.clipped(left, |l| {
+                l.clipped(Bounds::new(0., 0., 1., 1.), |l| l.fill(all, 0., 0x0000ff));
+                l.fill(Bounds::new(0., 1., 10., 1.), 0., 0xffffff);
+            });
+            l.stroke(Bounds::new(1., 3., 8., 4.), 1., 2., 0x112233);
+        })
+        .unwrap();
+    canvas
+        .set_layer(Slot::Overlay, all, |l| {
+            l.polyline(&[(0., 4.5), (10., 4.5)], 1., 0xabcdef)
+        })
+        .unwrap();
+    canvas.replay_full().unwrap();
+    assert_eq!(pixel(&mut canvas, 0, 0), 0xff0000ff);
+    assert_eq!(pixel(&mut canvas, 3, 1), 0xffffffff);
+    assert_eq!(pixel(&mut canvas, 6, 1), 0xffff0000);
+    assert_eq!(pixel(&mut canvas, 3, 0), 0xff00ff00);
+    assert_eq!(pixel(&mut canvas, 6, 3), 0xff112233);
+    assert_eq!(pixel(&mut canvas, 6, 4), 0xffabcdef);
+    let moved = canvas
+        .set_layer(Slot::Content(0), right, |l| l.fill(all, 0., 0x00ff00))
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved, canvas.viewport().full());
+    canvas.replay(&[moved]).unwrap();
+    assert_eq!(pixel(&mut canvas, 3, 0), 0xffff0000);
+    assert_eq!(pixel(&mut canvas, 6, 0), 0xff00ff00);
+    assert_eq!(pixel(&mut canvas, 0, 0), 0xff0000ff);
+    canvas.clear_content();
+    canvas.replay_full().unwrap();
+    assert_eq!(pixel(&mut canvas, 0, 0), 0xffff0000);
+    assert_eq!(pixel(&mut canvas, 6, 4), 0xffabcdef);
+}
+
+#[test]
+fn overlapping_damage_blends_once_and_preserves_the_gap() {
+    let mut canvas = Canvas::new(VP).unwrap();
+    canvas.replay_full().unwrap();
+    let all = Bounds::new(0., 0., 8., 4.);
+    canvas
+        .set_layer(Slot::Content(0), all, |l| {
+            l.fill(all, 0., Ink::new(0xff0000, 0.5))
+        })
+        .unwrap();
+    canvas
+        .replay(&[
+            Pixels {
+                x: 0,
+                y: 0,
+                w: 6,
+                h: 3,
+            },
+            Pixels {
+                x: 4,
+                y: 1,
+                w: 6,
+                h: 7,
+            },
+        ])
+        .unwrap();
+    assert_eq!(pixel(&mut canvas, 0, 0), 0xff800000);
+    assert_eq!(pixel(&mut canvas, 4, 1), 0xff800000);
+    assert_eq!(pixel(&mut canvas, 9, 7), 0xff800000);
+    assert_eq!(pixel(&mut canvas, 2, 5), 0xff000000);
+    let erased = canvas
+        .set_layer(Slot::Content(0), Bounds::new(-3., 0., 2., 1.), |_| {})
+        .unwrap();
+    assert_eq!(erased, Some(VP.full()));
+    canvas.replay_full().unwrap();
+    assert_eq!(pixel(&mut canvas, 4, 1), 0xff000000);
 }
