@@ -1,6 +1,8 @@
 #![cfg(feature = "desktop")]
 
-use rattle_native::desktop::drawing::{Bounds, Canvas, Ink, PixelFormat, Pixels, Slot, Viewport};
+use rattle_native::desktop::drawing::{
+    Bounds, Canvas, Font, Ink, PixelFormat, Pixels, Slot, Viewport,
+};
 
 const VP: Viewport = Viewport {
     size: (8, 4),
@@ -217,4 +219,64 @@ fn overlapping_damage_blends_once_and_preserves_the_gap() {
     assert_eq!(erased, Some(VP.full()));
     canvas.replay_full().unwrap();
     assert_eq!(pixel(&mut canvas, 4, 1), 0xff000000);
+}
+
+#[test]
+fn layout_is_immutable_and_cursors_use_utf8_offsets() {
+    let canvas = Canvas::new(VP).unwrap();
+    let context = canvas.text_context();
+    let font = Font::new("Monospace", 15.);
+    let text = "中文e\u{301}👩‍💻";
+    let run = context.layout(text, font).unwrap();
+    let size = run.size();
+    assert!(size.0 > 0. && size.1 > 0.);
+    for i in 0..=text.len() {
+        assert_eq!(run.cursor(i).is_some(), text.is_char_boundary(i));
+    }
+    assert!(run.cursor(usize::MAX).is_none());
+    assert!(run.cursor(text.len()).unwrap().x > 0.);
+    assert!(run.cursor(0).unwrap().h > 0.);
+    let bold = Font {
+        bold: true,
+        italic: true,
+        ..font
+    };
+    let long = context.layout(&"a\nb".repeat(100), bold).unwrap();
+    assert!(long.size().0 > 100.);
+    assert_eq!(long.cursor(0).unwrap().y, long.cursor(300).unwrap().y);
+    assert_eq!(run.clone().size(), size);
+    assert!(context.layout("a\0b", font).is_err());
+    assert!(context.layout("x", Font::new("Mono", f64::NAN)).is_err());
+}
+
+#[test]
+fn stale_runs_cannot_replace_or_append_layers() {
+    let mut canvas = Canvas::new(VP).unwrap();
+    let old = canvas
+        .text_context()
+        .layout("x", Font::new("Sans", 8.))
+        .unwrap();
+    let size = old.size();
+    let all = Bounds::new(0., 0., 8., 4.);
+    canvas
+        .set_layer(Slot::Content(0), all, |l| l.text((0., 0.), &old, 0xffffff))
+        .unwrap();
+    canvas
+        .resize(Viewport {
+            size: (16, 8),
+            pixels: (20, 16),
+        })
+        .unwrap();
+    let stale = |l: &mut rattle_native::desktop::drawing::Layer<'_>| {
+        l.clipped(all, |l| l.text((0., 0.), &old, 0xffffff));
+    };
+    assert!(canvas.set_layer(Slot::Content(0), all, stale).is_err());
+    assert!(canvas.set_layer(Slot::Content(1), all, |_| {}).is_err());
+    canvas
+        .set_layer(Slot::Content(0), all, |l| l.fill(all, 0., 0xff0000))
+        .unwrap();
+    assert!(canvas.set_layer(Slot::Content(0), all, stale).is_err());
+    canvas.replay_full().unwrap();
+    assert_eq!(pixel(&mut canvas, 2, 2), 0xffff0000);
+    assert_eq!(old.size(), size);
 }

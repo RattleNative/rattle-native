@@ -5,9 +5,9 @@ pub use super::display::{Bounds, Ink, Pixels, Viewport};
 use super::{
     cairo_backend::CairoBackend,
     display::{self, Command, DisplayList},
-    layout::TextRun,
+    layout,
 };
-use pangocairo::cairo;
+use pangocairo::{cairo, pango};
 use std::fmt;
 
 #[derive(Debug)]
@@ -51,6 +51,88 @@ impl PixelBuffer<'_> {
     }
 }
 
+/// A font with an absolute size in logical units.
+#[derive(Debug, Clone, Copy)]
+pub struct Font<'a> {
+    pub family: &'a str,
+    pub size: f64,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl<'a> Font<'a> {
+    pub fn new(family: &'a str, size: f64) -> Self {
+        Self {
+            family,
+            size,
+            bold: false,
+            italic: false,
+        }
+    }
+}
+
+/// A cloneable handle to the canvas's current text metrics.
+#[derive(Clone)]
+pub struct TextContext(pango::Context);
+
+const SCALE: f64 = pango::SCALE as f64;
+
+impl TextContext {
+    /// Shape one unwrapped paragraph with automatic direction disabled. Place
+    /// separate runs at cell origins to control advances, including wide cells.
+    pub fn layout(&self, text: &str, font: Font<'_>) -> Result<TextRun, Error> {
+        if text.contains('\0') || text.len() > i32::MAX as usize || font.family.contains('\0') {
+            return Err(Error("invalid text or font family".into()));
+        }
+        if !(0. < font.size && font.size * SCALE <= i32::MAX as f64) {
+            return Err(Error("invalid font size".into()));
+        }
+        let mut desc = pango::FontDescription::new();
+        desc.set_family(font.family);
+        desc.set_absolute_size(font.size * SCALE);
+        if font.bold {
+            desc.set_weight(pango::Weight::Bold);
+        }
+        if font.italic {
+            desc.set_style(pango::Style::Italic);
+        }
+        let layout = pango::Layout::new(&self.0);
+        layout.set_font_description(Some(&desc));
+        layout.set_auto_dir(false);
+        layout.set_single_paragraph_mode(true);
+        layout.set_text(text);
+        Ok(TextRun(layout))
+    }
+}
+
+/// Immutable, cheaply cloned and reusable across frames on the same target.
+/// Old runs remain measurable after resize but cannot be recorded on the new target.
+#[derive(Clone, Debug)]
+pub struct TextRun(pango::Layout);
+
+impl TextRun {
+    /// Logical width and height before clipping.
+    pub fn size(&self) -> (f64, f64) {
+        let (w, h) = self.0.size();
+        (w as f64 / SCALE, h as f64 / SCALE)
+    }
+
+    /// Strong caret relative to the run origin, in logical units. The index is
+    /// a UTF-8 byte offset, including the end. Invalid boundaries return None.
+    pub fn cursor(&self, byte: usize) -> Option<Bounds> {
+        if !self.0.text().is_char_boundary(byte) {
+            return None;
+        }
+        let r = self.0.cursor_pos(byte as i32).0;
+        Some(Bounds::new(
+            r.x() as f64 / SCALE,
+            r.y() as f64 / SCALE,
+            r.width() as f64 / SCALE,
+            r.height() as f64 / SCALE,
+        ))
+    }
+}
+
 /// Paint order is background, numbered content layers in ascending order, overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -61,7 +143,9 @@ pub enum Slot {
 
 /// A command recorder. Coordinates, radii and line widths are in logical units.
 pub struct Layer<'a> {
-    inner: &'a mut display::Layer<TextRun>,
+    inner: &'a mut display::Layer<layout::TextRun>,
+    context: &'a TextContext,
+    stale: &'a mut bool,
 }
 
 impl Layer<'_> {
@@ -81,17 +165,34 @@ impl Layer<'_> {
         });
     }
 
+    /// Draw a cached run with its top left at an absolute logical position.
+    /// A run from another target causes the entire layer replacement to fail.
+    pub fn text(&mut self, origin: (f64, f64), run: &TextRun, ink: impl Into<Ink>) {
+        if run.0.context() != self.context.0 {
+            *self.stale = true;
+            return;
+        }
+        self.inner
+            .text(origin, layout::TextRun::capture(&run.0), ink);
+    }
+
     /// Intersect the current clip for the duration of this closure.
     pub fn clipped(&mut self, bounds: Bounds, record: impl FnOnce(&mut Layer<'_>)) {
-        self.inner
-            .clipped(bounds, |inner| record(&mut Layer { inner }));
+        self.inner.clipped(bounds, |inner| {
+            record(&mut Layer {
+                inner,
+                context: self.context,
+                stale: self.stale,
+            })
+        });
     }
 }
 
 /// A retained target. Record changes first, then replay the affected rectangles.
 pub struct Canvas {
-    list: DisplayList<TextRun>,
+    list: DisplayList<layout::TextRun>,
     backend: CairoBackend,
+    context: TextContext,
 }
 
 impl Canvas {
@@ -106,6 +207,7 @@ impl Canvas {
         list.background.commands.push(Command::Clear(0));
         Ok(Self {
             list,
+            context: TextContext(layout::text_context(viewport).map_err(backend_error)?),
             backend: CairoBackend::new(viewport.pixels).map_err(backend_error)?,
         })
     }
@@ -114,7 +216,12 @@ impl Canvas {
         self.list.viewport
     }
 
-    /// A change of either size discards all layers and pixels. Record the new
+    /// Cache this handle and its runs until the next successful resize.
+    pub fn text_context(&self) -> TextContext {
+        self.context.clone()
+    }
+
+    /// A change of either size discards all layers, text context and pixels. Record the new
     /// scene and replay it in full. An unchanged or invalid viewport preserves it.
     pub fn resize(&mut self, viewport: Viewport) -> Result<bool, Error> {
         if viewport == self.viewport() {
@@ -141,25 +248,38 @@ impl Canvas {
         let coverage = self.viewport().rect(bounds, 0.);
         let mut next = display::Layer::empty();
         next.coverage = coverage;
+        if let Slot::Content(index) = slot
+            && index > self.list.nodes.len()
+        {
+            return Err(Error("content index would leave a gap".into()));
+        }
+        if slot == Slot::Background {
+            next.commands.push(self.list.background.commands[0].clone());
+        }
+        if coverage.is_some() {
+            let mut stale = false;
+            next.clipped(bounds, |inner| {
+                record(&mut Layer {
+                    inner,
+                    context: &self.context,
+                    stale: &mut stale,
+                })
+            });
+            if stale {
+                return Err(Error(
+                    "text run belongs to another canvas or viewport".into(),
+                ));
+            }
+        }
         let previous = match slot {
-            Slot::Background => {
-                next.commands.push(self.list.background.commands[0].clone());
-                &mut self.list.background
+            Slot::Background => &mut self.list.background,
+            Slot::Content(index) if index == self.list.nodes.len() => {
+                self.list.nodes.push(next);
+                return Ok(coverage);
             }
-            Slot::Content(index) => {
-                if index > self.list.nodes.len() {
-                    return Err(Error("content index would leave a gap".into()));
-                }
-                if index == self.list.nodes.len() {
-                    self.list.nodes.push(display::Layer::empty());
-                }
-                &mut self.list.nodes[index]
-            }
+            Slot::Content(index) => &mut self.list.nodes[index],
             Slot::Overlay => &mut self.list.overlay,
         };
-        if coverage.is_some() {
-            next.clipped(bounds, |inner| record(&mut Layer { inner }));
-        }
         let damage = match (previous.coverage, coverage) {
             (Some(a), Some(b)) => Some(a.union(b)),
             (old, new) => old.or(new),
