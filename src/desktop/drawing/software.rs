@@ -804,27 +804,20 @@ mod tests {
         renderer.draw(vp, &[vp.full()], commands.iter()).unwrap();
         let full = renderer.retained.clone();
         // Before the logical clip, row 1 is [40,40,80,120,120,160,200,200,0].
-        for (y, row) in full.chunks_exact(9 * 4).enumerate() {
-            for (x, pixel) in row.chunks_exact(4).enumerate() {
-                let red = if y == 1 {
-                    [0, 40, 80, 120, 120, 0, 0, 0, 0][x]
-                } else {
-                    0
-                };
-                assert_eq!(
-                    pixel,
-                    (0xff000000u32 | red << 16).to_ne_bytes(),
-                    "({x}, {y})"
-                );
-            }
+        let mut expected = [0u8; 27];
+        expected[9..18].copy_from_slice(&[0, 40, 80, 120, 120, 0, 0, 0, 0]);
+        let pixels = full.as_chunks::<4>().0;
+        for (i, &pixel) in pixels.iter().enumerate() {
+            let argb = 0xff000000 | (u32::from(expected[i]) << 16);
+            assert_eq!(u32::from_ne_bytes(pixel), argb, "pixel {i}");
         }
 
         renderer.retained.fill(0xa5);
         let strip = |x, w| Pixels { x, y: 0, w, h: 3 };
         renderer.draw(vp, &[strip(2, 2)], commands.iter()).unwrap();
-        for (i, pixel) in renderer.retained.chunks_exact(4).enumerate() {
+        for (i, &pixel) in renderer.retained.as_chunks::<4>().0.iter().enumerate() {
             if (2..4).contains(&(i % 9)) {
-                assert_eq!(pixel, &full[i * 4..i * 4 + 4]);
+                assert_eq!(pixel, pixels[i]);
             } else {
                 assert_eq!(pixel, [0xa5; 4]);
             }
