@@ -1,0 +1,111 @@
+//! Test-only adapter for the Book table. No general RSH24 dispatch.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod cache;
+mod sqlite;
+mod table;
+mod fixture;
+use std::io;
+type Checked<T> = Result<T, &'static str>;
+
+fn change(action: &str, page: &mut cache::Cache<sqlite::Books>, spec: &table::Table,
+          history: &mut sqlite::write::History) -> Checked<Option<u64>> {
+    if action == "undo" || action == "redo" { return history.replay(page, action == "undo"); }
+    if let Some(input) = action.strip_prefix("paste=") {
+        let (id, text) = input.split_once(':').ok_or("missing paste")?;
+        let id = id.parse::<u64>().map_err(|_| "invalid row")?;
+        history.paste(page, spec, id, text).map_err(|e| e.reason)?;
+        return Ok(Some(id));
+    }
+    let mut edits = Vec::new();
+    let lines = if let Some(text) = action.strip_prefix("edit=") { vec![text] }
+        else { action.strip_prefix("batch=").ok_or("missing batch")?.lines().collect() };
+    for line in lines {
+        let (id, cell) = line.split_once(':').ok_or("missing cell")?;
+        let id = id.parse::<u64>().map_err(|_| "invalid row")?;
+        let (key, text) = cell.split_once(':').ok_or("missing value")?;
+        edits.push((id, key, text));
+    }
+    history.edit(page, spec, &edits).map_err(|e| e.reason)?;
+    Ok(Some(edits[0].0))
+}
+
+fn replay() -> Checked<()> {
+    let mut args = std::env::args().skip(1);
+    let file = args.next().ok_or("missing bundle")?;
+    let path = args.next().ok_or("missing fixture")?;
+    let format = args.next().ok_or("missing index format")?;
+    let mut args = args.peekable();
+    let editing = args.peek().is_some_and(|s| s == "--edit-copy");
+    let fixture = fixture::load(&file, editing)?;
+    let visible = fixture.spec.visible;
+    let db = if editing {
+        args.next();
+        sqlite::write::copy(&path, &format, &args.next().ok_or("missing copy directory")?)?.0
+    } else { sqlite::Books::open(&path, &format)? };
+    let mut selected = 0;
+    let mut history = sqlite::write::History::new();
+    let mut page = cache::Cache::new(db, visible)?;
+    let mut query = String::new();
+    let mut hit = page.update(&query, 0)?;
+    loop {
+        println!("P\t{}\t{}\t{}", page.total(), page.first(), page.indexed() as u8);
+        for row in page.window() {
+            if editing {
+                println!("R\t{}\t{}\t{}\t{}", row.id, row.data.title, row.data.author, row.data.pages);
+            } else {
+                println!("R\t{}\t{}\t{}", row.id, row.data.title, row.data.author);
+            }
+        }
+        if editing { println!("S\t{}\t{}", selected, query); }
+        eprintln!("cache {} {}", page.resident(), hit as u8);
+        let mut action = match args.next() { Some(a) => a, None => break };
+        if editing && action == "--pause" {
+            eprintln!("paused");
+            let mut line = String::new();
+            if io::stdin().read_line(&mut line).map_err(|_| "invalid: resume")? == 0 {
+                return Err("invalid: resume");
+            }
+            action = args.next().ok_or("missing action")?;
+        }
+        let delta;
+        if let Some(text) = action.strip_prefix("query=") {
+            if text.len() > 512 || text.chars().any(|c| c.is_control()) { return Err("invalid: filter"); }
+            delta = if text == query { 0 } else {
+                page.source().rank(text, selected)?.map_or(0, |i| (i + 1).saturating_sub(visible)) as isize
+            };
+            query = text.to_string();
+        } else if editing && (action.starts_with("edit=") || action.starts_with("paste=")
+                    || action.starts_with("batch=") || action == "undo" || action == "redo") {
+            match change(&action, &mut page, &fixture.spec, &mut history) {
+                Ok(Some(id)) => { selected = id; println!("E\tok"); }
+                Ok(None) => println!("E\tempty"),
+                Err("rollback failed") => return Err("rollback failed"),
+                Err(reason) => { println!("E\t{}", reason); }
+            }
+            hit = false;
+            continue;
+        } else if let Some(value) = action.strip_prefix("scroll=") {
+            delta = value.parse::<isize>().map_err(|_| "invalid: scroll")?;
+        } else if action == "--wait" {
+            // The conformance driver commits an external edit before resuming.
+            let mut line = String::new();
+            if io::stdin().read_line(&mut line).map_err(|_| "invalid: resume")? == 0 {
+                return Err("invalid: resume");
+            }
+            delta = 1;
+        } else {
+            return Err("unsupported: action");
+        }
+        hit = page.update(&query, delta)?;
+    }
+    Ok(())
+}
+
+fn main() -> u8 {
+    match replay() {
+        Ok(()) => 0,
+        Err(message) => { eprintln!("{}", message); 2 }
+    }
+}

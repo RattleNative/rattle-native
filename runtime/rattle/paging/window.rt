@@ -1,0 +1,349 @@
+//! Optional Linux viewer and test-copy editor for the isolated Book fixture.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod cache;
+mod sqlite;
+mod table;
+mod fixture;
+mod ffi;
+mod grid;
+mod filter;
+mod cell;
+mod queue;
+use std::sync::Arc;
+
+unsafe extern "C" {
+    fn SDL_WaitEventTimeout(event: Handle, timeout: i32) -> bool;
+}
+use ffi::*;
+type Checked<T> = Result<T, &'static str>;
+const UNDO: i32 = 30;
+const REDO: i32 = 31;
+const DOUBLE_RELEASE: i32 = 29;
+const UP: i32 = 27;
+const DOWN: i32 = 28;
+
+struct View {
+    fixture: fixture::Fixture,
+    page: Option<cache::Cache<sqlite::Books>>,
+    frozen: Vec<grid::Band>,
+    selected: u64,
+    editable: bool,
+    column: usize,
+    cell: Option<cell::Editor>,
+    history: sqlite::write::History,
+    notice: Option<(String, bool)>,
+    query: String,
+    draft: String,
+    pending: Option<u64>,
+    failed: bool,
+    search: Arc<filter::Search>,
+    preedit: String,
+    searching: bool,
+}
+
+impl View {
+    fn focus(&mut self, window: Handle, state: bool) -> Checked<()> {
+        if self.searching == state { return Ok(()); }
+        let ok = unsafe { if state { SDL_StartTextInput(window) } else { SDL_StopTextInput(window) } };
+        if !ok { return Err("SDL input failed"); }
+        self.searching = state;
+        self.preedit.clear();
+        Ok(())
+    }
+
+    fn submit(&mut self) {
+        let draft = if self.draft == self.query { None } else { Some(self.draft.as_str()) };
+        let generation = self.search.submit(draft, self.selected);
+        self.pending = draft.map(|_| generation);
+        self.failed = false;
+        if self.pending.is_some() {
+            println!("filter queued {}", generation);
+        } else {
+            println!("filter cancelled {}", generation);
+        }
+    }
+
+    fn filter(&mut self, next: String) {
+        if self.draft != next {
+            self.draft = next;
+            self.submit();
+        }
+    }
+
+    fn poll(&mut self, generation: u64) -> bool {
+        let Some(reply) = self.search.poll(generation) else { return false; };
+        self.pending = None;
+        match reply.and_then(|block| self.page.as_mut().unwrap().install(&self.draft, block)) {
+            Ok(()) => {
+                self.query = self.draft.clone();
+                println!("filter applied {}", generation);
+            }
+            Err(reason) => {
+                self.draft = self.query.clone();
+                self.failed = true;
+                println!("filter failed {} {}", generation, reason);
+            }
+        }
+        true
+    }
+
+    fn navigate(&mut self, down: bool) -> Checked<()> {
+        let page = self.page.as_mut().unwrap();
+        let rows = page.window();
+        if rows.is_empty() { return Ok(()); }
+        let current = rows.iter().position(|r| r.id == self.selected);
+        let first = page.first();
+        let index = match current {
+            Some(i) if down => (first + i + 1).min(page.total() - 1),
+            Some(i) => (first + i).saturating_sub(1),
+            None if down => first,
+            None => first + rows.len() - 1,
+        };
+        let delta = if index < first { -1 } else if index >= first + rows.len() { 1 } else { 0 };
+        page.update(&self.query, delta)?;
+        self.selected = page.window()[index - page.first()].id;
+        Ok(())
+    }
+
+    fn trace(&self) {
+        let page = self.page.as_ref().unwrap();
+        println!("P\t{}\t{}\t{}", page.total(), page.first(), page.indexed() as u8);
+        for row in page.window() {
+            if self.editable {
+                println!("R\t{}\t{}\t{}\t{}", row.id, row.data.title, row.data.author, row.data.pages);
+            } else {
+                println!("R\t{}\t{}\t{}", row.id, row.data.title, row.data.author);
+            }
+        }
+        println!("S\t{}\t{}", self.selected, self.query);
+        println!("frame {} {} {}", page.first(), self.selected, self.preedit.len());
+    }
+}
+
+fn size(window: Handle) -> Checked<(i32, i32)> {
+    let mut w = 0;
+    let mut h = 0;
+    if !unsafe { SDL_GetWindowSizeInPixels(window, &mut w, &mut h) } {
+        return Err("SDL size failed");
+    }
+    Ok((w, h))
+}
+
+fn session(window: Handle, view: &mut View, full: bool, mut queue: Option<queue::Queue>) -> Checked<()> {
+    let visible = view.fixture.spec.visible;
+    if !unsafe { SDL_SetWindowMinimumSize(window, grid::MIN_WIDTH, grid::min_height(visible)) } { return Err("SDL input failed"); }
+    let (w, h) = size(window)?;
+    let mut canvas = grid::Canvas::new(window, w, h, visible)?;
+    let mut pressed = None;
+    canvas.draw(view, true)?;
+    view.trace();
+    println!("ready");
+    loop {
+        if view.page.is_none() {
+            let q = queue.as_mut().unwrap();
+            if q.poll(view, window, &mut canvas, full)? { return Ok(()); }
+            if view.page.is_none() && !q.wait_for_event() { continue; }
+        }
+        if let Some(generation) = view.pending {
+            if view.poll(generation) {
+                pressed = None;
+                canvas.draw(view, full)?;
+                view.trace();
+            } else if !unsafe { SDL_WaitEventTimeout(std::ptr::null_mut(), 16) } {
+                continue;
+            }
+        }
+        let input = match &mut queue {
+            Some(q) => q.next(view.page.is_none())?,
+            None => queue::Input::read()?,
+        };
+        if input.event == OTHER { continue; }
+        let (w, h) = size(window)?;
+        if (w, h) != (canvas.width, canvas.height) {
+            pressed = None;
+            canvas = grid::Canvas::new(window, w, h, visible)?;
+            canvas.draw(view, true)?;
+            println!("size {} {}", w, h);
+        }
+        if input.event == REPAINT { canvas.draw(view, true)?; continue; }
+        let input = if let Some(q) = &mut queue {
+            let Some(input) = q.handle(view, input) else {
+                pressed = None;
+                canvas.draw(view, full)?;
+                continue;
+            };
+            input
+        } else { input };
+        let queue::Input { event, x, y, text } = input;
+        if event == CLOSE { return Ok(()); }
+        let text = text.as_str();
+        if view.cell.is_some() {
+            view.cell_event(window, event, text)?;
+            canvas.draw(view, full)?;
+            view.trace();
+            continue;
+        }
+        if matches!(event, PRESS | UP | DOWN | NEXT | PREVIOUS | ACTIVATE | CLEAR | WHEEL | PAGE_UP | PAGE_DOWN | HOME | END) {
+            view.notice = None;
+        }
+        let selected = view.selected;
+        match event {
+            ffi::PRESS => {
+                pressed = canvas.hit(view, x, y)?;
+                if canvas.search_hit(x, y)? {
+                    view.focus(window, true)?;
+                    canvas.draw(view, full)?;
+                    println!("search focus");
+                }
+                println!("pressed {}", pressed.unwrap_or(0));
+                continue;
+            }
+            ffi::RELEASE | DOUBLE_RELEASE => {
+                let up = canvas.hit(view, x, y)?;
+                let down = pressed.take();
+                if up.is_none() || down != up { println!("ignored"); continue; }
+                view.page.as_mut().unwrap().update(&view.query, 0)?;
+                view.focus(window, false)?;
+                view.selected = up.unwrap();
+                if view.editable {
+                    view.column = canvas.column(view, x)?;
+                    if event == DOUBLE_RELEASE { view.begin_cell(window)?; }
+                }
+            }
+            ffi::WHEEL | ffi::PAGE_UP | ffi::PAGE_DOWN | ffi::HOME | ffi::END => {
+                let delta = match event {
+                    ffi::WHEEL => (-y * 3.0).round().clamp(-4096.0, 4096.0) as isize,
+                    ffi::PAGE_UP => -(visible as isize),
+                    ffi::PAGE_DOWN => visible as isize,
+                    ffi::HOME => isize::MIN,
+                    _ => isize::MAX,
+                };
+                view.page.as_mut().unwrap().update(&view.query, delta)?;
+            }
+            UP | DOWN => view.navigate(event == DOWN)?,
+            ffi::ACTIVATE => view.begin_cell(window)?,
+            ffi::PASTE | UNDO | REDO if view.editable && !view.searching => {
+                pressed = None;
+                view.batch_event(event)?;
+            }
+            ffi::LEFT | ffi::RIGHT if view.editable && !view.searching => {
+                view.column = if event == LEFT { 1 } else { 3 };
+            }
+            ffi::NEXT | ffi::PREVIOUS => { view.focus(window, !view.searching)?; }
+            ffi::PREEDIT | ffi::COMMIT => {
+                if !view.searching { continue; }
+                view.preedit.clear();
+                if view.draft.len() + text.len() > 512 || text.chars().any(|c| c.is_control()) {
+                    println!("rejected text");
+                } else if event == PREEDIT {
+                    view.preedit.push_str(text);
+                } else {
+                    view.filter(format!("{}{}", view.draft, text));
+                }
+            }
+            ffi::BACKSPACE => {
+                if !view.searching || !view.preedit.is_empty() { continue; }
+                let n = view.draft.len() as i32;
+                let at = unsafe { desktop_boundary(view.draft.as_ptr(), n, n, false) };
+                view.filter(view.draft[..at as usize].to_string());
+            }
+            ffi::CLEAR => {
+                if view.preedit.is_empty() { view.filter(String::new()); }
+                else { unsafe { SDL_ClearComposition(window); } view.preedit.clear(); }
+            }
+            ffi::BLUR => { pressed = None; view.focus(window, false)?; }
+            ffi::OVERSIZE => { pressed = None; view.preedit.clear(); }
+            _ => continue,
+        }
+        if view.pending.is_some() && selected != view.selected { view.submit(); }
+        canvas.draw(view, full)?;
+        if let Some(generation) = view.pending {
+            println!("draft {} {} {}", generation, view.draft.len(), view.selected);
+        } else {
+            view.trace();
+        }
+    }
+}
+
+fn run_window(window: Handle, view: &mut View, full: bool, queued: bool, polling: bool) -> Checked<()> {
+    if !queued { return session(window, view, full, None); }
+    let writer = Arc::new(queue::Writer::new(view.page.as_ref().unwrap(), !polling)?);
+    let worker = Arc::clone(&writer);
+    let spec = view.fixture.spec.clone();
+    let handle = std::thread::Builder::new().spawn(move || worker.run(spec))
+        .map_err(|_| "cannot start writer")?;
+    let result = session(window, view, full, Some(queue::Queue::new(Arc::clone(&writer))));
+    writer.shutdown();
+    let _ = handle.join();
+    println!("writer joined");
+    result
+}
+
+fn start() -> Checked<()> {
+    let mut args = std::env::args().skip(1);
+    let file = args.next().ok_or("missing bundle")?;
+    let path = args.next().ok_or("missing fixture")?;
+    let format = args.next().ok_or("missing index format")?;
+    let mut args = args.peekable();
+    let editable = args.peek().is_some_and(|s| s == "--edit-copy");
+    let fixture = fixture::load(&file, editable)?;
+    let output = if editable {
+        args.next();
+        Some(args.next().ok_or("missing new directory")?)
+    } else { None };
+    let polling = editable && args.peek().is_some_and(|s| s == "--poll-writes");
+    let queued = polling || (editable && args.peek().is_some_and(|s| s == "--async-writes"));
+    if queued { args.next(); }
+    let full = match args.next() {
+        None => false,
+        Some(arg) if arg == "--full" && args.next().is_none() => true,
+        _ => return Err("unsupported: option"),
+    };
+    let (db, path) = match output {
+        Some(root) => sqlite::write::copy(&path, &format, &root)?,
+        None => (sqlite::Books::open(&path, &format)?, path),
+    };
+    let mut page = cache::Cache::new(db, fixture.spec.visible)?;
+    page.update("", 0)?;
+    let title = format!("{}\0", fixture.title);
+    let height = grid::min_height(fixture.spec.visible).max(600);
+    let visible = fixture.spec.visible;
+    let search = Arc::new(filter::Search::new());
+    let mut view = View {
+        history: sqlite::write::History::new(), notice: None,
+        fixture, page: Some(page), frozen: Vec::new(), selected: 0, editable, column: 1, cell: None, query: String::new(), draft: String::new(),
+        pending: None, failed: false, search: Arc::clone(&search), preedit: String::new(), searching: false,
+    };
+    let mut result = Err("SDL window failed");
+    unsafe {
+        SDL_SetHint("SDL_IME_IMPLEMENTED_UI\0".as_ptr(), "composition\0".as_ptr());
+        if !SDL_Init(VIDEO) { return Err("SDL init failed"); }
+        let window = SDL_CreateWindow(title.as_ptr(), 840, height, RESIZABLE);
+        if !window.is_null() {
+            let worker = Arc::clone(&search);
+            result = match std::thread::Builder::new().spawn(move || worker.run(&path, &format, visible)) {
+                Ok(handle) => {
+                    let outcome = run_window(window, &mut view, full, queued, polling);
+                    search.shutdown();
+                    let _ = handle.join();
+                    println!("filter joined");
+                    outcome
+                }
+                Err(_) => Err("cannot start filter worker"),
+            };
+            SDL_StopTextInput(window);
+            SDL_DestroyWindow(window);
+        }
+        SDL_Quit();
+    }
+    result
+}
+
+fn main() -> u8 {
+    match start() {
+        Ok(()) => { println!("exit 0"); 0 }
+        Err(message) => { eprintln!("{}", message); 2 }
+    }
+}

@@ -1,0 +1,41 @@
+use crate::{Checked, table};
+use std::io::Read;
+
+pub struct Fixture {
+    pub title: String,
+    pub placeholder: String,
+    pub spec: table::Table,
+}
+
+pub fn load(file: &str, editing: bool) -> Checked<Fixture> {
+    let mut bundle = String::new();
+    std::fs::File::open(file).map_err(|_| "invalid: bundle file")?
+        .take(4097).read_to_string(&mut bundle).map_err(|_| "invalid: UTF-8")?;
+    const OTHER: &str = "unsupported: expected read-only Book table";
+    if bundle.len() > 4096 || bundle.contains('\0') { return Err("invalid: bundle"); }
+    let lines: Vec<_> = bundle.lines().collect();
+    if lines.len() != 13 || !lines[0].starts_with("RSH24 1 ") || lines[0][8..].trim().is_empty()
+        || lines[1] != "V books Book id:number,title:string,author:string,pages:number"
+        || lines[2] != "G selected 0" || lines[3] != "Q filter \"\""
+        || lines[4] != "P books table" || lines[5] != "B matches count books filter - - all"
+        || lines[6] != "K 2 catalog" || lines[7] != "K 1 filter" || lines[8] != "K 3 matches"
+        || !lines[9].starts_with("N I filter ") || lines[9][11..].trim().is_empty()
+        || lines[11] != "N L Matches · {matches}" || lines[12] != "S 1:0:0 2:0:1 3:0:2" {
+        return Err(OTHER);
+    }
+    table::check_paging(&bundle)?;
+    let mut spec = table::Table::parse(lines[10].strip_prefix("N G ").ok_or(OTHER)?)?;
+    if spec.source != "books filter" || spec.signal != "selected" || spec.columns.len() != if editing { 4 } else { 3 }
+        || spec.columns[0].key != "id" || spec.columns[1].key != "title" || spec.columns[2].key != "author"
+        || spec.columns[2].editable || spec.columns[1].editable != editing {
+        return Err("unsupported: Book columns or editing mode");
+    }
+    if editing && (spec.columns[3].key != "pages" || !spec.columns[3].editable) {
+        return Err("unsupported: expected editable title and pages");
+    }
+    for col in &mut spec.columns {
+        col.numeric = col.key == "id" || col.key == "pages";
+        col.check_rules(col.numeric)?;
+    }
+    Ok(Fixture { title: lines[0][8..].to_string(), placeholder: lines[9][11..].to_string(), spec })
+}

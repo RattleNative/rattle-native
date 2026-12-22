@@ -1,0 +1,201 @@
+// A single transient draft. Its target is pinned until Enter or Escape.
+use crate::{Checked, View, ffi::*, sqlite::write::Rejection, UNDO};
+
+pub fn field_error(col: &crate::table::Column, reason: &str) -> String {
+    match reason {
+        "this field requires nonblank text" => format!("{} is required.", col.header),
+        "text exceeds the column length limit" =>
+            format!("{} allows up to {} characters.", col.header, col.max_length.unwrap()),
+        _ => match (col.min, col.max) {
+            (Some(lo), Some(hi)) => format!("{} must be a whole number from {} to {}.", col.header, lo, hi),
+            _ => format!("{} · {}", col.header, reason),
+        },
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Editor {
+    pub id: u64,
+    pub column: usize,
+    pub text: String,
+    pub preedit: String,
+    pub replace: bool,
+    pub error: Option<&'static str>,
+}
+
+impl Editor {
+    pub fn prefix(&self) -> &str {
+        if self.replace && !self.preedit.is_empty() { "" } else { &self.text }
+    }
+
+    pub fn message(&self, col: &crate::table::Column) -> String {
+        match self.error {
+            None => "Enter to save   ·   Esc to cancel".to_string(),
+            Some("SQLite busy") => "Database busy. Press Enter to retry.".to_string(),
+            Some("invalid: SQLite snapshot changed") => "The database changed. Reopen the copy.".to_string(),
+            Some("invalid: SQLite store") => "Save failed. Your draft is still here.".to_string(),
+            Some(reason) => field_error(col, reason),
+        }
+    }
+
+    fn input(&mut self, event: i32, text: &str) {
+        match event {
+            PREEDIT | COMMIT => {
+                self.preedit.clear();
+                let size = if self.replace { 0 } else { self.text.len() };
+                if size + text.len() > 512 || text.chars().any(|c| c.is_control()) {
+                    self.error = Some("expected single-line text up to 512 bytes");
+                    return;
+                }
+                if event == PREEDIT {
+                    self.preedit.push_str(text);
+                    return;
+                }
+                if self.replace { self.text.clear(); }
+                self.replace = false;
+                self.text.push_str(text);
+            }
+            SELECT_ALL => { self.replace = true; }
+            BACKSPACE if self.preedit.is_empty() => {
+                let n = self.text.len() as i32;
+                let at = if self.replace { 0 } else { unsafe { desktop_boundary(self.text.as_ptr(), n, n, false) } };
+                self.text.truncate(at as usize);
+                self.replace = false;
+            }
+            OVERSIZE => {
+                self.preedit.clear();
+                self.error = Some("expected single-line text up to 512 bytes");
+                return;
+            }
+            _ => return,
+        }
+        self.error = None;
+    }
+}
+
+impl View {
+    pub fn begin_cell(&mut self, window: Handle) -> Checked<()> {
+        if !self.editable || self.searching || self.pending.is_some() { return Ok(()); }
+        let column = &self.fixture.spec.columns[self.column];
+        if !column.editable { return Ok(()); }
+        let Some(row) = self.page.as_ref().unwrap().window().iter().find(|r| r.id == self.selected) else { return Ok(()); };
+        let text = if column.numeric { row.data.pages.to_string() } else { row.data.title.clone() };
+        if !unsafe { SDL_StartTextInput(window) } { return Err("SDL input failed"); }
+        self.cell = Some(Editor {
+            id: row.id, column: self.column, text, preedit: String::new(), replace: true, error: None,
+        });
+        println!("cell open {} {}", row.id, column.key);
+        Ok(())
+    }
+
+    pub fn cell_event(&mut self, window: Handle, event: i32, text: &str) -> Checked<()> {
+        let cell = self.cell.as_mut().ok_or("missing cell")?;
+        if event == CLEAR && !cell.preedit.is_empty() {
+            unsafe { SDL_ClearComposition(window); }
+            cell.preedit.clear();
+        } else if event == BLUR {
+            cell.preedit.clear();
+        } else if event == CLEAR {
+            println!("cell cancelled");
+            self.cell = None;
+        } else if event == ACTIVATE && cell.preedit.is_empty() {
+            let spec = &self.fixture.spec;
+            let key = &spec.columns[cell.column].key;
+            match self.history.edit(self.page.as_mut().unwrap(), spec, &[(cell.id, key, &cell.text)]).map_err(|e| e.reason) {
+                Ok(changed) => {
+                    if changed { self.search.reset_reader(); }
+                    self.failed = false;
+                    println!("cell saved {} {} {}", cell.id, key, changed as u8);
+                    self.cell = None;
+                }
+                Err("rollback failed") => return Err("rollback failed"),
+                Err(reason) => {
+                    cell.error = Some(reason);
+                    println!("cell rejected {}", reason);
+                }
+            }
+        } else {
+            cell.input(event, text);
+            println!("cell draft {} {}", cell.text.len(), cell.preedit.len());
+        }
+        if self.cell.is_none() && !unsafe { SDL_StopTextInput(window) } {
+            return Err("SDL input failed");
+        }
+        Ok(())
+    }
+}
+
+// Bound the whole rectangle independently of individual cell validation.
+// SDL owns the allocation until SDL_free, including on invalid UTF-8.
+pub fn clipboard() -> Checked<String> {
+    const MAX: usize = 32 * (2 * 512 + 3);
+    unsafe {
+        let ptr = SDL_GetClipboardText();
+        if ptr.is_null() { return Err("Clipboard unavailable"); }
+        let n = SDL_strnlen(ptr, MAX + 1);
+        let result = if n > MAX { Err("Clipboard exceeds the table limit") } else {
+            std::str::from_utf8(std::slice::from_raw_parts(ptr, n))
+                .map(|s| s.to_string()).map_err(|_| "Invalid clipboard text")
+        };
+        SDL_free(ptr);
+        result
+    }
+}
+
+impl View {
+    fn batch(&mut self, event: i32) -> Result<&'static str, Rejection> {
+        if self.pending.is_some() { return Err("Wait for the search to finish".into()); }
+        if event == PASTE {
+            if self.selected == 0 { return Err("Select a row before pasting".into()); }
+            let text = clipboard()?;
+            if !self.history.paste(self.page.as_mut().unwrap(), &self.fixture.spec, self.selected, &text)? {
+                return Ok("No changes");
+            }
+        } else {
+            let Some(id) = self.history.replay(self.page.as_mut().unwrap(), event == UNDO)? else {
+                return Ok(if event == UNDO { "Nothing to undo" } else { "Nothing to redo" });
+            };
+            self.selected = id;
+        }
+        self.search.reset_reader();
+        self.failed = false;
+        Ok(match event {
+            PASTE => "Pasted",
+            UNDO => "Undone",
+            _ => "Redone",
+        })
+    }
+
+    pub fn batch_event(&mut self, event: i32) -> Checked<()> {
+        self.notice = Some(match self.batch(event) {
+            Ok(status) => {
+                println!("batch {}", status);
+                let text = match status {
+                    "Undone" => "Undone   ·   Ctrl+Shift+Z to redo",
+                    "Redone" => "Redone   ·   Ctrl+Z to undo",
+                    "Pasted" => "Pasted   ·   Ctrl+Z to undo",
+                    _ => status,
+                };
+                (text.to_string(), false)
+            }
+            Err(error) => {
+                let reason = error.reason;
+                if reason == "rollback failed" { return Err(reason); }
+                println!("batch rejected {}", reason);
+                let text = if let Some((id, col)) = error.cell {
+                    println!("batch invalid {} {}", id, self.fixture.spec.columns[col].key);
+                    format!("Row #{} · {}", id, field_error(&self.fixture.spec.columns[col], reason))
+                } else {
+                    match reason {
+                        "SQLite busy" => "Database busy. Retry when the lock clears.".to_string(),
+                        "invalid: SQLite snapshot changed" => "The database changed. Reopen the copy.".to_string(),
+                        "invalid: SQLite store" => "Save failed. No changes saved.".to_string(),
+                        _ => format!("No changes saved · {}", reason),
+                    }
+                };
+                (text, true)
+            }
+        });
+        Ok(())
+    }
+}

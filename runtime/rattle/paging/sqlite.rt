@@ -1,0 +1,229 @@
+// SQLite C ABI. Writers are restricted to a fresh test copy. All SQL and identifiers are internal constants.
+// The caller supplies the index format from the matching Rust fixture writer.
+pub mod write;
+use crate::{Checked, cache::{Count, Row, Source}};
+use std::ptr::{null, null_mut};
+type Handle = *mut std::ffi::c_void;
+const INVALID: &str = "invalid: SQLite store";
+const CHANGED: &str = "invalid: SQLite snapshot changed";
+const BUSY: &str = "SQLite busy";
+
+unsafe extern "C" {
+    fn sqlite3_open_v2(path: *const u8, db: &mut Handle, flags: i32, vfs: *const u8) -> i32;
+    fn sqlite3_close(db: Handle) -> i32;
+    fn sqlite3_prepare_v2(db: Handle, sql: *const u8, len: i32, stmt: &mut Handle, tail: *mut *const u8) -> i32;
+    fn sqlite3_bind_text(stmt: Handle, n: i32, s: *const u8, len: i32, destructor: Handle) -> i32;
+    fn sqlite3_bind_int64(stmt: Handle, n: i32, value: i64) -> i32;
+    fn sqlite3_step(stmt: Handle) -> i32;
+    fn sqlite3_column_type(stmt: Handle, n: i32) -> i32;
+    fn sqlite3_column_int64(stmt: Handle, n: i32) -> i64;
+    fn sqlite3_column_text(stmt: Handle, n: i32) -> *const u8;
+    fn sqlite3_column_bytes(stmt: Handle, n: i32) -> i32;
+    fn sqlite3_finalize(stmt: Handle) -> i32;
+}
+
+struct Connection(Handle);
+impl Drop for Connection {
+    fn drop(&mut self) { unsafe { sqlite3_close(self.0); } }
+}
+
+// SQLITE_STATIC borrows the parameter until finalize. Keep both it and the
+// connection alive for the entire statement, including early returns.
+struct Statement<'a> {
+    raw: Handle,
+    _db: &'a Connection,
+    _parameter: &'a str,
+}
+impl Drop for Statement<'_> {
+    fn drop(&mut self) { unsafe { sqlite3_finalize(self.raw); } }
+}
+
+impl Connection {
+    fn prepare<'a>(&'a self, sql: &str, parameter: Option<&'a str>) -> Checked<Statement<'a>> {
+        let mut raw = null_mut();
+        unsafe {
+            let result = sqlite3_prepare_v2(self.0, sql.as_ptr(), sql.len() as i32, &mut raw, null_mut());
+            if result == 5 || result == 6 { return Err(BUSY); }
+            if result != 0 || raw.is_null() { return Err(INVALID); }
+            let stmt = Statement { raw, _db: self, _parameter: parameter.unwrap_or("") };
+            if let Some(text) = parameter {
+                if sqlite3_bind_text(raw, 1, text.as_ptr(), text.len() as i32, null_mut()) != 0 {
+                    return Err(INVALID);
+                }
+            }
+            Ok(stmt)
+        }
+    }
+
+    fn scalar(&self, sql: &str, parameter: Option<&str>) -> Checked<usize> {
+        let stmt = self.prepare(sql, parameter)?;
+        if !stmt.next()? { return Err(INVALID); }
+        let n = stmt.integer(0)?;
+        if stmt.next()? { return Err(INVALID); }
+        Ok(n)
+    }
+}
+
+impl Statement<'_> {
+    fn next(&self) -> Checked<bool> {
+        match unsafe { sqlite3_step(self.raw) } {
+            5 | 6 => Err(BUSY),
+            9 => Err("SQLite interrupted"),
+            100 => Ok(true),
+            101 => Ok(false),
+            _ => Err(INVALID),
+        }
+    }
+    fn integer(&self, n: i32) -> Checked<usize> {
+        unsafe {
+            if sqlite3_column_type(self.raw, n) != 1 { return Err(INVALID); }
+            let value = sqlite3_column_int64(self.raw, n);
+            if value < 0 { return Err(INVALID); }
+            Ok(value as usize)
+        }
+    }
+    fn text(&self, n: i32) -> Checked<String> {
+        unsafe {
+            if sqlite3_column_type(self.raw, n) != 3 { return Err(INVALID); }
+            let p = sqlite3_column_text(self.raw, n);
+            let len = sqlite3_column_bytes(self.raw, n) as usize;
+            if p.is_null() || len > 512 { return Err(INVALID); }
+            let s = std::str::from_utf8(std::slice::from_raw_parts(p, len)).map_err(|_| INVALID)?;
+            if s.chars().any(|c| c.is_control()) { return Err(INVALID); }
+            Ok(s.to_string())
+        }
+    }
+    fn row(&self) -> Checked<Row<Book>> {
+        if unsafe { sqlite3_column_type(self.raw, 3) } != 1 { return Err(INVALID); }
+        let pages = unsafe { sqlite3_column_int64(self.raw, 3) };
+        Ok(Row { id: self.integer(0)? as u64, data: Book { title: self.text(1)?, author: self.text(2)?, pages } })
+    }
+}
+
+pub struct Book {
+    pub title: String,
+    pub author: String,
+    pub pages: i64,
+}
+
+pub struct Books {
+    db: Connection,
+    version: usize,
+    indexed: bool,
+    writer_format: Option<String>,
+}
+
+const MATCH: &str = "SELECT rowid FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1";
+const FIELDS: &str = "SELECT id,f2_title,f0_author,f1_pages FROM records";
+const SCHEMA: &str = "rsh-1 Book id INTEGER PRIMARY KEY CHECK(id>0), position INTEGER NOT NULL CHECK(position>=0), done INTEGER NOT NULL CHECK(done IN (0,1)), f0_author TEXT NOT NULL, f1_pages INTEGER NOT NULL, f2_title TEXT NOT NULL";
+
+fn use_index(indexed: bool, query: &str) -> bool {
+    indexed && query.chars().nth(2).is_some()
+}
+
+fn phrase(query: &str) -> String {
+    format!("\"{}\"", query.replace('"', "\"\""))
+}
+
+impl Books {
+    pub fn open(path: &str, format: &str) -> Checked<Self> {
+        let name = format!("{}\0", path);
+        let mut raw = null_mut();
+        let status = unsafe { sqlite3_open_v2(name.as_ptr(), &mut raw, 1, null()) }; // SQLITE_OPEN_READONLY
+        let db = Connection(raw);
+        if status != 0 { return Err("invalid: cannot open SQLite fixture"); }
+        Self::validate(db, format, false)
+    }
+
+    fn validate(db: Connection, format: &str, editing: bool) -> Checked<Self> {
+        let version = db.scalar("PRAGMA data_version", None)?;
+        if db.scalar("SELECT count(*) FROM metadata WHERE singleton=1 AND schema_key=?1", Some(SCHEMA))? != 1
+            || db.scalar("SELECT count(*)=0 OR (min(position)=0 AND max(position)=count(*)-1 AND count(DISTINCT position)=count(*) AND min(id)>0 AND max(id)<=(SELECT last_id FROM metadata)) FROM records", None)? != 1 {
+            return Err(INVALID);
+        }
+        let indexed = db.scalar("SELECT EXISTS(SELECT 1 FROM rsh_fts_ready WHERE source='records' AND format=?1)", Some(format)).unwrap_or(0) == 1
+            && db.prepare(MATCH, None).is_ok();
+        Ok(Self { db, version, indexed, writer_format: if editing { Some(format.to_string()) } else { None } })
+    }
+
+    // Borrowed for synchronous progress-handler registration on the owning thread.
+    pub(crate) fn handle(&self) -> Handle { self.db.0 }
+
+    // The Rust table reveals a still-matching selection after changing the
+    // filter. Resolve the stable ID in the new order without retaining an ID list.
+    pub fn rank(&self, text: &str, id: u64) -> Checked<Option<usize>> {
+        if id == 0 { return Ok(None); }
+        let query = text.trim().to_lowercase();
+        if query.is_empty() {
+            return Ok(Some(self.db.scalar("SELECT position FROM records WHERE id=?1", Some(&id.to_string()))?));
+        }
+        if use_index(self.indexed, &query) {
+            let term = phrase(&query);
+            let stmt = self.db.prepare(&format!("SELECT id FROM records WHERE id IN ({}) ORDER BY position", MATCH), Some(&term))?;
+            let mut index = 0;
+            while stmt.next()? {
+                if stmt.integer(0)? as u64 == id { return Ok(Some(index)); }
+                index += 1;
+            }
+            return Ok(None);
+        }
+        Ok(self.scan(&query, 0, 0, id)?.2)
+    }
+
+    // Stream the literal fallback one record at a time. SQLite lower() only
+    // handles ASCII. Use Rattle's Unicode mapping for both fields together.
+    fn scan(&self, query: &str, start: usize, size: usize, target: u64) -> Checked<(usize, Vec<Row<Book>>, Option<usize>)> {
+        let stmt = self.db.prepare(&format!("{} ORDER BY position", FIELDS), None)?;
+        let mut total = 0;
+        let mut rows = Vec::new();
+        while stmt.next()? {
+            let row = stmt.row()?;
+            if format!("{} {}", row.data.author, row.data.title).to_lowercase().contains(query) {
+                if row.id == target { return Ok((total, rows, Some(total))); }
+                total += 1;
+                if total > start && size > 0 {
+                    rows.push(row);
+                    if rows.len() == size { break; }
+                }
+            }
+        }
+        Ok((total, rows, None))
+    }
+}
+
+impl Source for Books {
+    type Item = Book;
+    fn check(&self) -> Checked<()> {
+        if self.db.scalar("PRAGMA data_version", None)? != self.version { return Err(CHANGED); }
+        Ok(())
+    }
+    fn count(&self, query: &str) -> Checked<Count> {
+        let indexed = use_index(self.indexed, query);
+        let total = if query.is_empty() {
+            self.db.scalar("SELECT count(*) FROM records", None)?
+        } else if indexed {
+            self.db.scalar("SELECT count(*) FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1", Some(&phrase(query)))?
+        } else {
+            self.scan(query, 0, 0, 0)?.0
+        };
+        Ok(Count { total, indexed })
+    }
+    fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Book>>> {
+        let term = phrase(query);
+        let stmt = if query.is_empty() {
+            // Dense source positions permit a direct seek, even at the tail.
+            self.db.prepare(&format!("{} WHERE position>=?1 ORDER BY position LIMIT ?2", FIELDS), None)?
+        } else if use_index(self.indexed, query) {
+            self.db.prepare(&format!("{} WHERE id IN ({}) ORDER BY position LIMIT ?2 OFFSET ?3", FIELDS, MATCH), Some(&term))?
+        } else {
+            return Ok(self.scan(query, start, size, 0)?.1);
+        };
+        unsafe {
+            if sqlite3_bind_int64(stmt.raw, if query.is_empty() { 1 } else { 3 }, start as i64) != 0
+                || sqlite3_bind_int64(stmt.raw, 2, size as i64) != 0 { return Err(INVALID); }
+        }
+        let mut rows = Vec::new();
+        while stmt.next()? { rows.push(stmt.row()?); }
+        Ok(rows)
+    }
+}

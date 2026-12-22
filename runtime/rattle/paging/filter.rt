@@ -1,0 +1,130 @@
+// One replaceable request, one active query and one replaceable reply.
+// Never run a query or wait for the worker while holding the mailbox lock.
+use crate::{Checked, cache::{Block, Cache}, sqlite::{Book, Books}};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+unsafe extern "C" {
+    fn paged_watch(db: crate::ffi::Handle, generation: u64);
+    fn paged_unwatch(db: crate::ffi::Handle, generation: u64);
+    fn paged_invalidate(generation: u64);
+}
+
+struct Request {
+    text: String,
+    selected: u64,
+    edited: Instant,
+}
+
+type Reply = Checked<Block<Book>>;
+
+struct Mailbox {
+    generation: u64,
+    next: Option<Request>,
+    reply: Option<(u64, Reply)>,
+    closed: bool,
+    reopen: bool,
+}
+
+pub struct Search {
+    state: Mutex<Mailbox>,
+    changed: Condvar,
+}
+
+impl Search {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(Mailbox { generation: 0, next: None, reply: None, closed: false, reopen: false }),
+            changed: Condvar::new(),
+        }
+    }
+
+    pub fn submit(&self, text: Option<&str>, selected: u64) -> u64 {
+        let mut state = self.state.lock().unwrap();
+        state.generation += 1;
+        let generation = state.generation;
+        unsafe { paged_invalidate(generation); }
+        state.reply = None;
+        state.next = text.map(|s| Request { text: s.to_string(), selected, edited: Instant::now() });
+        self.changed.notify_one();
+        generation
+    }
+
+    pub fn poll(&self, current: u64) -> Option<Reply> {
+        let mut state = self.state.lock().unwrap();
+        let (generation, reply) = state.reply.take()?;
+        if current == generation { Some(reply) } else { None }
+    }
+
+    // A commit from the UI connection invalidates the worker's data_version.
+    // Editing starts only with a settled query. Reopen on the worker thread.
+    pub fn reset_reader(&self) {
+        self.state.lock().unwrap().reopen = true;
+    }
+
+    pub fn shutdown(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        state.next = None;
+        unsafe { paged_invalidate(0); }
+        self.changed.notify_one();
+    }
+
+    fn next(&self) -> Option<(u64, Request, bool)> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if state.closed { return None; }
+            if let Some(job) = &state.next {
+                // Match the Rust viewer's trailing-edge debounce.
+                if let Some(left) = Duration::from_millis(120).checked_sub(job.edited.elapsed()) {
+                    state = self.changed.wait_timeout(state, left).unwrap().0;
+                } else {
+                    let reopen = state.reopen;
+                    state.reopen = false;
+                    return Some((state.generation, state.next.take().unwrap(), reopen));
+                }
+            } else {
+                state = self.changed.wait(state).unwrap();
+            }
+        }
+    }
+
+    pub fn run(&self, path: &str, format: &str, visible: usize) {
+        let mut reader = None;
+        while let Some((generation, job, reopen)) = self.next() {
+            if reopen { reader = None; }
+            println!("filter start {}", generation);
+            let result = load(&mut reader, path, format, visible, generation, &job);
+            let mut state = self.state.lock().unwrap();
+            if !state.closed && generation == state.generation {
+                state.reply = Some((generation, result));
+            } else {
+                drop(state);
+                let reason = match result {
+                    Ok(_) => "completed",
+                    Err(message) => message,
+                };
+                println!("filter discarded {} {}", generation, reason);
+            }
+        }
+    }
+}
+
+fn load(reader: &mut Option<Cache<Books>>, path: &str, format: &str, visible: usize,
+        generation: u64, job: &Request) -> Reply {
+    if reader.is_none() {
+        *reader = Some(Cache::new(Books::open(path, format)?, visible)?);
+    }
+    let page = reader.as_mut().unwrap();
+    unsafe { paged_watch(page.source().handle(), generation); }
+    let result = prepare(page, job, visible);
+    unsafe { paged_unwatch(page.source().handle(), generation); }
+    result
+}
+
+fn prepare(page: &mut Cache<Books>, job: &Request, visible: usize) -> Reply {
+    let rank = page.source().rank(&job.text, job.selected)?;
+    let first = rank.map_or(0, |i| (i + 1).saturating_sub(visible));
+    page.update(&job.text, first as isize)?;
+    page.take_block()
+}

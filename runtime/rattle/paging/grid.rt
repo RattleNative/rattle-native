@@ -1,0 +1,391 @@
+// A band is the smallest redraw unit. Offscreen rows never become paint data.
+use crate::{Checked, View, ffi::*};
+
+const TOP: i32 = 176;
+const BOTTOM: i32 = 56;
+pub const MIN_WIDTH: i32 = 640;
+
+pub fn min_height(rows: usize) -> i32 { TOP + BOTTOM + 32 * rows as i32 }
+
+#[derive(Clone, PartialEq)]
+pub struct Band {
+    cells: Vec<String>,
+    active: bool,
+    focus: Option<usize>,
+    editor: Option<crate::cell::Editor>,
+}
+
+pub fn bands(view: &View) -> Vec<Band> {
+    let mut out = Vec::new();
+    let Some(page) = view.page.as_ref() else {
+        // The worker owns the entire cache. Repaint the previous frame, even
+        // after a resize, without touching the active connection.
+        let mut frame = view.frozen.clone();
+        frame.last_mut().unwrap().cells[2] = view.notice.as_ref().unwrap().0.clone();
+        return frame;
+    };
+    let cols = &view.fixture.spec.columns;
+    out.push(Band { cells: vec![view.fixture.title.clone()], active: false, focus: None, editor: None });
+    out.push(Band {
+        cells: vec![view.draft.clone(), view.preedit.clone(), format!("Matches · {}", page.total()),
+            if view.pending.is_some() { "Searching…".to_string() }
+            else if view.failed { "Search failed".to_string() } else { String::new() }],
+        active: view.searching, focus: None, editor: None,
+    });
+    out.push(Band { cells: cols.iter().map(|c| c.header.clone()).collect(), active: false, focus: None, editor: None });
+    for i in 0..view.fixture.spec.visible {
+        if let Some(row) = page.window().get(i) {
+            let mut cells = vec![row.id.to_string(), row.data.title.clone(), row.data.author.clone()];
+            if view.editable { cells.push(row.data.pages.to_string()); }
+            let active = row.id == view.selected;
+            out.push(Band {
+                cells, active,
+                focus: if active && view.editable { Some(view.column) } else { None },
+                editor: if active { view.cell.clone() } else { None },
+            });
+        } else {
+            let cells = if i == 0 { vec!["No matching books".to_string()] } else { Vec::new() };
+            out.push(Band { cells, active: false, focus: None, editor: None });
+        }
+    }
+    let first = if page.total() == 0 { 0 } else { page.first() + 1 };
+    let range = format!("{}–{} of {}", first, page.first() + page.window().len(), page.total());
+    let selected = if view.selected == 0 { "Click a row to select".to_string() }
+        else { format!("Selected ID   {}", view.selected) };
+    let message = if let Some((text, _)) = &view.notice { text.clone() }
+    else if let Some(cell) = &view.cell {
+        cell.message(&cols[cell.column])
+    } else { String::new() };
+    out.push(Band { cells: vec![range, selected, message], active: false, focus: None, editor: None });
+    out
+}
+
+pub struct Canvas {
+    window: Handle,
+    image: Handle,
+    pixels: Handle,
+    pub width: i32,
+    pub height: i32,
+    rows: usize,
+    previous: Vec<Band>,
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            SDL_DestroySurface(self.pixels);
+            cairo_surface_destroy(self.image);
+        }
+    }
+}
+
+impl Canvas {
+    pub fn new(window: Handle, w: i32, h: i32, rows: usize) -> Checked<Self> {
+        if w < MIN_WIDTH || h < min_height(rows) || w as i64 * h as i64 > 16777216 {
+            return Err("unsupported: table viewport size");
+        }
+        unsafe {
+            let image = cairo_image_surface_create(ARGB32, w, h);
+            if cairo_surface_status(image) != 0 {
+                cairo_surface_destroy(image);
+                return Err("Cairo image failed");
+            }
+            let pixels = SDL_CreateSurfaceFrom(w, h, ARGB8888, cairo_image_surface_get_data(image),
+                cairo_image_surface_get_stride(image));
+            if pixels.is_null() {
+                cairo_surface_destroy(image);
+                return Err("SDL surface failed");
+            }
+            Ok(Self { window, image, pixels, width: w, height: h, rows, previous: Vec::new() })
+        }
+    }
+
+    fn rect(&self, index: usize) -> Rect {
+        let edge = |i: usize| TOP + (self.height - TOP - BOTTOM) * i as i32 / self.rows as i32;
+        let (y, h) = match index {
+            0 => (0, 64),
+            1 => (64, 72),
+            2 => (136, 40),
+            i if i == self.rows + 3 => (self.height - BOTTOM, BOTTOM),
+            i => (edge(i - 3), edge(i - 2) - edge(i - 3)),
+        };
+        Rect { x: 0, y, w: self.width, h }
+    }
+
+    fn coordinates(&self, x: f32, y: f32) -> Checked<(f32, f32)> {
+        let mut w = 0;
+        let mut h = 0;
+        if !unsafe { SDL_GetWindowSize(self.window, &mut w, &mut h) } || w < 1 || h < 1 {
+            return Err("SDL size unavailable");
+        }
+        Ok((x * self.width as f32 / w as f32, y * self.height as f32 / h as f32))
+    }
+
+    pub fn search_hit(&self, x: f32, y: f32) -> Checked<bool> {
+        let (x, y) = self.coordinates(x, y)?;
+        Ok(x >= 26.0 && x < (self.width - 220) as f32 && y >= 79.0 && y < 121.0)
+    }
+
+    pub fn column(&self, view: &View, x: f32) -> Checked<usize> {
+        let (x, _) = self.coordinates(x, 0.0)?;
+        let mut left = 28;
+        for (i, col) in view.fixture.spec.columns.iter().enumerate() {
+            let width = column_width(view, self.width, col.weight);
+            if x >= left as f32 && x < (left + width) as f32 { return Ok(i); }
+            left += width;
+        }
+        Ok(0)
+    }
+
+    pub fn hit(&self, view: &View, x: f32, y: f32) -> Checked<Option<u64>> {
+        let (x, y) = self.coordinates(x, y)?;
+        if x < 0.0 || x >= self.width as f32 { return Ok(None); }
+        for (i, row) in view.page.as_ref().unwrap().window().iter().enumerate() {
+            let r = self.rect(i + 3);
+            if y >= r.y as f32 && y < (r.y + r.h) as f32 { return Ok(Some(row.id)); }
+        }
+        Ok(None)
+    }
+
+    pub fn draw(&mut self, view: &View, full: bool) -> Checked<()> {
+        let next = bands(view);
+        let mut dirty = Vec::new();
+        unsafe {
+            for (i, band) in next.iter().enumerate() {
+                if !full && self.previous.get(i) == Some(band) { continue; }
+                let rect = self.rect(i);
+                let cr = cairo_create(self.image);
+                cairo_rectangle(cr, 0.0, rect.y as f64, rect.w as f64, rect.h as f64);
+                cairo_clip(cr);
+                let result = paint(cr, rect, i, band, view, self.window);
+                let ok = cairo_status(cr) == 0;
+                cairo_destroy(cr);
+                result?;
+                if !ok { return Err("Cairo paint failed"); }
+                dirty.push(rect);
+            }
+            if dirty.is_empty() { return Ok(()); }
+            if dirty.len() == next.len() {
+                dirty = vec![Rect { x: 0, y: 0, w: self.width, h: self.height }];
+            }
+            cairo_surface_flush(self.image);
+            let target = SDL_GetWindowSurface(self.window);
+            if target.is_null() { return Err("SDL surface unavailable"); }
+            for r in &dirty {
+                if !SDL_BlitSurface(self.pixels, r, target, r) { return Err("SDL blit failed"); }
+            }
+            if !SDL_UpdateWindowSurfaceRects(self.window, dirty.as_ptr(), dirty.len() as i32) {
+                return Err("SDL presentation failed");
+            }
+        }
+        for r in dirty { println!("present {} {} {} {}", r.x, r.y, r.w, r.h); }
+        self.previous = next;
+        Ok(())
+    }
+}
+
+const INK: u32 = 0x172942;
+const MUTED: u32 = 0x53667c;
+const TEAL: u32 = 0x00776b;
+const WHITE: u32 = 0xffffff;
+const BODY: &str = "Sans 11\0";
+const SMALL: &str = "Sans Medium 10\0";
+
+fn color(cr: Handle, rgb: u32) {
+    let c = |n: u32| (n & 255) as f64 / 255.0;
+    unsafe { cairo_set_source_rgb(cr, c(rgb >> 16), c(rgb >> 8), c(rgb)); }
+}
+
+fn fill(cr: Handle, x: i32, y: i32, w: i32, h: i32, rgb: u32) {
+    color(cr, rgb);
+    unsafe {
+        cairo_rectangle(cr, x as f64, y as f64, w as f64, h as f64);
+        cairo_fill(cr);
+    }
+}
+
+fn label(cr: Handle, r: Rect, x: i32, w: i32, text: &str, font: &str, rgb: u32) -> Checked<()> {
+    if w <= 0 { return Ok(()); }
+    unsafe {
+        let layout = pango_cairo_create_layout(cr);
+        let desc = pango_font_description_from_string(font.as_ptr());
+        pango_layout_set_font_description(layout, desc);
+        pango_font_description_free(desc);
+        pango_layout_set_text(layout, text.as_ptr(), text.len() as i32);
+        pango_layout_set_width(layout, w * 1024);
+        pango_layout_set_ellipsize(layout, 3);
+        pango_layout_set_single_paragraph_mode(layout, 1);
+        let mut width = 0;
+        let mut height = 0;
+        pango_layout_get_pixel_size(layout, &mut width, &mut height);
+        if pango_layout_get_unknown_glyphs_count(layout) != 0 || height > r.h {
+            g_object_unref(layout);
+            return Err("unsupported: table glyph or font size");
+        }
+        color(cr, rgb);
+        cairo_move_to(cr, x as f64, (r.y + (r.h - height) / 2) as f64);
+        pango_cairo_show_layout(cr, layout);
+        g_object_unref(layout);
+    }
+    Ok(())
+}
+
+fn cursor(layout: Handle, at: usize) -> i32 {
+    let mut strong = Rect { x: 0, y: 0, w: 0, h: 0 };
+    let mut weak = strong;
+    unsafe { pango_layout_get_cursor_pos(layout, at as i32, &mut strong, &mut weak); }
+    strong.x / 1024
+}
+
+// This fixture edits at the end of the query. Keep the caret visible on
+// long searches and underline pending input without sending it to SQLite.
+fn search(cr: Handle, r: Rect, view: &View, window: Handle) -> Checked<()> {
+    let empty = view.draft.is_empty() && view.preedit.is_empty();
+    let text = if empty { view.fixture.placeholder.clone() }
+        else { format!("{}{}", view.draft, view.preedit) };
+    if !view.searching {
+        return label(cr, r, 70, r.w - 310, &text, BODY, if empty { MUTED } else { INK });
+    }
+    input(cr, r, window, 70, r.w - 352, &text, view.draft.len(), view.preedit.len(), empty, false)
+}
+
+fn column_width(view: &View, width: i32, weight: u32) -> i32 {
+    let total: u32 = view.fixture.spec.columns.iter().map(|c| c.weight).sum();
+    (width - 48) * weight as i32 / total as i32
+}
+
+fn input(cr: Handle, r: Rect, window: Handle, left: i32, span: i32, text: &str,
+         committed: usize, pending: usize, empty: bool, replace: bool) -> Checked<()> {
+    if span < 1 { return Err("unsupported: narrow cell"); }
+    unsafe {
+        let layout = pango_cairo_create_layout(cr);
+        let font = pango_font_description_from_string(BODY.as_ptr());
+        pango_layout_set_font_description(layout, font);
+        pango_font_description_free(font);
+        pango_layout_set_single_paragraph_mode(layout, 1);
+        pango_layout_set_text(layout, text.as_ptr(), text.len() as i32);
+        let mut width = 0;
+        let mut height = 0;
+        pango_layout_get_pixel_size(layout, &mut width, &mut height);
+        if pango_layout_get_unknown_glyphs_count(layout) != 0 || height > 36 {
+            g_object_unref(layout);
+            return Err("unsupported: search glyph or font size");
+        }
+        let end = cursor(layout, committed + pending);
+        let start = cursor(layout, committed);
+        let x = left - (end - span).max(0);
+        let y = r.y + (r.h - height) / 2;
+        cairo_save(cr);
+        cairo_rectangle(cr, (left - 2) as f64, r.y as f64, (span + 5) as f64, r.h as f64);
+        cairo_clip(cr);
+        if replace { fill(cr, x, y, width, height, 0xb6e3f8); }
+        color(cr, if empty { MUTED } else { INK });
+        cairo_move_to(cr, x as f64, y as f64);
+        pango_cairo_show_layout(cr, layout);
+        g_object_unref(layout);
+        if pending > 0 { fill(cr, x + start, y + height, end - start, 2, TEAL); }
+        fill(cr, x + end, y, 2, height, TEAL);
+        cairo_restore(cr);
+        let mut w = 0;
+        let mut h = 0;
+        if !SDL_GetWindowSize(window, &mut w, &mut h) { return Err("SDL text area size"); }
+        let (pw, ph) = crate::size(window)?;
+        if pw < 1 || ph < 1 { return Err("SDL text area size"); }
+        let area = Rect { x: left * w / pw, y: y * h / ph, w: span * w / pw, h: height * h / ph };
+        if !SDL_SetTextInputArea(window, &area, (x + end - left) * w / pw) { return Err("SDL text area"); }
+    }
+    Ok(())
+}
+
+fn paint(cr: Handle, r: Rect, i: usize, band: &Band, view: &View, window: Handle) -> Checked<()> {
+    let cells = &band.cells;
+    let cols = &view.fixture.spec.columns;
+    let w = r.w;
+    let bg = match i {
+        0 => INK,
+        2 => 0xeaf0f6,
+        j if j == view.fixture.spec.visible + 3 => 0xf0f5fa,
+        _ if band.active && i > 2 => 0xd2f4ec,
+        _ if i > 2 && i % 2 == 0 => 0xf8fafc,
+        _ => WHITE,
+    };
+    fill(cr, 0, r.y, w, r.h, bg);
+    if i == 0 {
+        fill(cr, 28, 22, 5, 20, 0x71e8d3);
+        fill(cr, 36, 17, 5, 25, 0x71e8d3);
+        fill(cr, 44, 25, 5, 17, 0x71e8d3);
+        label(cr, r, 64, w - 240, &cells[0], "Sans Bold 16\0", WHITE)?;
+        label(cr, r, w - 118, 100, if view.editable { "TEST COPY" } else { "READ ONLY" }, "Sans Bold 10\0", 0x94e6d9)?;
+    } else if i == 1 {
+        if band.active { fill(cr, 25, 78, w - 244, 44, TEAL); }
+        else { fill(cr, 26, 79, w - 246, 42, 0x76b7ae); }
+        fill(cr, 27, 80, w - 248, 40, 0xf7fcfb);
+        color(cr, TEAL);
+        unsafe {
+            cairo_set_line_width(cr, 2.0);
+            cairo_arc(cr, 48.0, 98.0, 6.0, 0.0, 6.283185307);
+            cairo_move_to(cr, 52.0, 102.0);
+            cairo_line_to(cr, 58.0, 108.0);
+            cairo_stroke(cr);
+        }
+        search(cr, r, view, window)?;
+        if band.active { label(cr, r, w - 265, 40, "Esc", SMALL, TEAL)?; }
+        let status = !cells[3].is_empty();
+        let top = if status { Rect { h: 40, ..r } } else { r };
+        label(cr, top, w - 190, 172, &cells[2], "Sans Bold 11\0", TEAL)?;
+        if status {
+            label(cr, Rect { y: r.y + 32, h: 32, ..r }, w - 190, 172, &cells[3], SMALL,
+                if view.failed { 0xa63524 } else { MUTED })?;
+        }
+    } else if i == view.fixture.spec.visible + 3 {
+        label(cr, r, 28, 200, &cells[0], "Sans Bold 10\0", INK)?;
+        if let Some((_, error)) = &view.notice {
+            if let Some((reason, hint)) = cells[2].split_once('\n') {
+                label(cr, Rect { h: 28, ..r }, 222, w - 244, reason, SMALL, 0xa63524)?;
+                label(cr, Rect { y: r.y + 28, h: 28, ..r }, 222, w - 244, hint, SMALL, INK)?;
+            } else {
+                label(cr, r, 222, w - 244, &cells[2], SMALL, if *error { 0xa63524 } else { TEAL })?;
+            }
+        } else if let Some(cell) = &view.cell {
+            label(cr, r, 222, w - 244, &cells[2], SMALL, if cell.error.is_some() { 0xa63524 } else { TEAL })?;
+        } else {
+            label(cr, r, w / 2 - 88, 208, &cells[1], SMALL, TEAL)?;
+            if view.editable {
+                label(cr, r, w - 218, 204, "Enter to edit   ·   Ctrl+V to paste", SMALL, MUTED)?;
+            } else {
+                label(cr, r, w - 156, 136, "PgUp  /  PgDn", SMALL, MUTED)?;
+            }
+        }
+    } else if cells.len() == cols.len() {
+        if band.active { fill(cr, 0, r.y, 5, r.h, TEAL); }
+        let mut x = 28;
+        for j in 0..cols.len() {
+            let cw = column_width(view, w, cols[j].weight);
+            if let Some(cell) = &band.editor {
+                if cell.column == j {
+                    let border = if cell.error.is_some() { 0xb23e24 } else { TEAL };
+                    fill(cr, x - 6, r.y + 2, cw - 4, r.h - 4, border);
+                    fill(cr, x - 4, r.y + 4, cw - 8, r.h - 8, WHITE);
+                    let prefix = cell.prefix();
+                    let value = format!("{}{}", prefix, cell.preedit);
+                    input(cr, r, window, x + 2, cw - 20, &value, prefix.len(), cell.preedit.len(),
+                        false, cell.replace && cell.preedit.is_empty())?;
+                    x += cw;
+                    continue;
+                }
+            }
+            if band.focus == Some(j) && cols[j].editable {
+                fill(cr, x, r.y + r.h - 3, cw - 12, 2, TEAL);
+            }
+            let font = if i == 2 { "Sans Bold 10\0" }
+                else if j == 0 { "Monospace 10\0" }
+                else if j == 1 { "Sans Medium 11\0" } else { BODY };
+            let ink = if band.active { TEAL } else if j == 1 && i > 2 { INK } else { MUTED };
+            label(cr, r, x, cw - 12, &cells[j], font, ink)?;
+            x += cw;
+        }
+    } else if !cells.is_empty() {
+        label(cr, r, 28, w - 56, &cells[0], BODY, MUTED)?;
+    }
+    Ok(())
+}
