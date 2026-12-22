@@ -298,12 +298,17 @@ if len(sys.argv) > 4 or mode not in (*options, "--regression-check"):
 try:
     states = {changed: expected_state(h, changed) for changed in (False, True)}
     if mode == "--regression-check":
+        import regression
+
         for name, (check_suite, _) in suites.items():
             output = run / name
             output.mkdir()
             print(f"Checking {name}", flush=True)
             check_suite()
             print(f"PASS suite {name}", flush=True)
+        output = run / "controls"
+        output.mkdir()
+        regression.controls(h)
     else:
         output = run
         check_suite, benchmark = suites[options[mode]]
@@ -311,3 +316,6 @@ try:
         benchmark()
 finally:
     assert hashlib.sha256(source.read_bytes()).digest() == original
+
+if mode == "--regression-check":
+    regression.report(run)
