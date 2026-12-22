@@ -61,7 +61,7 @@ pub struct Font<'a> {
 }
 
 impl<'a> Font<'a> {
-    pub fn new(family: &'a str, size: f64) -> Self {
+    pub const fn new(family: &'a str, size: f64) -> Self {
         Self {
             family,
             size,

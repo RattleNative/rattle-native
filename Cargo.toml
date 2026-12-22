@@ -35,3 +35,8 @@ debug = 0
 [[example]]
 name = "host"
 required-features = ["desktop"]
+
+[[example]]
+name = "drawing"
+required-features = ["desktop"]
+test = true
