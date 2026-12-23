@@ -43,6 +43,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 ソフトウェア描画のウィンドウで [Tailwind のセマンティックカラー](../../README.md#semantic-tailwind-colors)を試せます。両方のコマンドに `--theme-pair` を付けて F6 を押すと、背景、文字、ボタン、入力欄の枠の色が切り替わります。`bg-[#0f766e]` のように直接指定した色は変わりません。
 
+[Studio notes](../../README.md#styled-controls-in-the-software-window) で `@rattlenative/ui` の Button、Input、Card、Badge を試せます。`--disabled=clear` を指定すると、ボタンを無効にした状態を確認できます。タイトル欄に複数行のテキストを貼り付けると、枠の色が変わり入力エラーを示します。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

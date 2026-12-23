@@ -43,6 +43,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 在软件绘制窗口试用 [Tailwind 语义颜色](../../README.md#semantic-tailwind-colors)。两条命令都加上 `--theme-pair`，按 F6 即可切换背景、文字、按钮和输入框边框的配色。`bg-[#0f766e]` 等直接指定的颜色保持不变。
 
+打开 [Studio notes](../../README.md#styled-controls-in-the-software-window)，试用 `@rattlenative/ui` 的 Button、Input、Card 和 Badge。加上 `--disabled=clear` 可预览禁用按钮。在标题输入框中粘贴多行文字即可看到输入错误提示和红色边框。
+
 ## 用键盘操作组件
 
 在[多层菜单示例](../../examples/layers.tsx)中体验对话框内的菜单，或在[搜索示例](../../examples/search.tsx)中按 Ctrl+K 打开命令面板。这些带有预设样式的组件来自 `@rattlenative/ui`。

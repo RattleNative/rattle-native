@@ -217,6 +217,21 @@ Define a light variable such as `--primary` and its `--dark-primary` override in
 
 Use `--theme-pair` on both sides of the pipe. The frontend checks one TSX snapshot and runs the compiler twice. The stream contains two standard RSH6 bundles, light first, with a combined 4 MiB limit. Rattle validates both before painting, rejects differences outside style colors and keeps one live UI with two style sheets. Switching does not invoke Node or the compiler. The stream is private to the software examples. Normal builds and saved bundles still use a single palette.
 
+#### Styled controls in the software window
+
+The [Studio notes example](examples/controls.tsx) imports Button, Input, Card, CardTitle, CardDescription and Badge directly from [@rattlenative/ui](tsx/ui.tsx). After the [window build](#interactive-software-window) and `npm ci`, run both commands in this pipeline from the repository root.
+
+```sh
+node tsx/cli.mjs examples/controls.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair --disabled=clear
+```
+
+Type a title, open **Preview**, then choose **Edit title**. Try **Title tips** and press F6 to see the same variants in the other palette. Paste multiple lines into the input to see its validation border. A valid edit clears the error.
+
+The optional `--disabled=clear` flag previews one named button on the initial RSH6 screen. It stays in the Tab order and ignores activation by keyboard and pointer, even after leaving the screen and returning. Omit the flag to enable **Clear**. This setting belongs to the software preview only.
+
+The stock button recipes produce heights of 34 (`sm`), 40 (`default`) and 46 (`lg`) logical pixels. Font size and padding determine the hit area. Cards pass their text color to plain labels. A label's own color takes priority. The software font API renders `semibold` as bold. This example covers the four button variants and a subset of the component library. Rows still give children equal widths.
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.

@@ -43,6 +43,8 @@ Usa cadenas estáticas en `className` y define los colores en [theme.css](../../
 
 Prueba los [colores semánticos de Tailwind](../../README.md#semantic-tailwind-colors) en la ventana de renderizado por software. Añade `--theme-pair` a ambos comandos y pulsa F6. Cambian el fondo, el texto, el botón y el borde del campo. Un color explícito como `bg-[#0f766e]` se mantiene fijo.
 
+Abre [Studio notes](../../README.md#styled-controls-in-the-software-window) para probar Button, Input, Card y Badge de `@rattlenative/ui`. Usa `--disabled=clear` para ver un botón desactivado. Pega varias líneas en el título para ver el borde de error.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

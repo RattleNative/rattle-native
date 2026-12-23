@@ -43,6 +43,8 @@ Use static `className` strings and define colors in [theme.css](../../tsx/theme.
 
 Try [semantic Tailwind colors](../../README.md#semantic-tailwind-colors) in the software window. Pass `--theme-pair` to both commands and press F6. The background, text, button and input border switch palettes. A literal color such as `bg-[#0f766e]` stays fixed.
 
+Open [Studio notes](../../README.md#styled-controls-in-the-software-window) to try Button, Input, Card and Badge from `@rattlenative/ui`. Use `--disabled=clear` to preview a disabled button. Paste multiple lines into the title field to see the validation border.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.
