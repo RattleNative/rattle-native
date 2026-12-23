@@ -202,6 +202,21 @@ bazel-bin/compiler/rtnc < examples/counter.rsh |
   target/debug/examples/rattle-frame --check > out/dark.ppm
 ```
 
+#### Semantic Tailwind colors
+
+After building the [interactive software window](#interactive-software-window) and running `npm ci`, try the [profile example](examples/semantic.tsx).
+
+```sh
+node tsx/cli.mjs examples/semantic.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair
+```
+
+Type a name and press **F6**. In light mode, **Clear name** and the fixed swatch share the same teal. In dark mode, `bg-primary` changes to mint and `bg-[#0f766e]` stays teal. Hover over the button to see `hover:bg-primary-hover`. The field uses `border-input` when idle and the focus color while editing. Add `--theme=dark` to the window command to start in dark mode.
+
+Define a light variable such as `--primary` and its `--dark-primary` override in [theme.css](tsx/theme.css). The TSX frontend resolves semantic variables for each palette. Colors without a dark override keep their original values. The software example supports a panel background on `App`, button hover backgrounds and input backgrounds, text and borders. Other controls and layout properties still depend on the software renderer's supported subset.
+
+Use `--theme-pair` on both sides of the pipe. The frontend checks one TSX snapshot and runs the compiler twice. The stream contains two standard RSH6 bundles, light first, with a combined 4 MiB limit. Rattle validates both before painting, rejects differences outside style colors and keeps one live UI with two style sheets. Switching does not invoke Node or the compiler. The stream is private to the software examples. Normal builds and saved bundles still use a single palette.
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.

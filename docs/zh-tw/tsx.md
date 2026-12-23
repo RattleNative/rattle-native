@@ -41,6 +41,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 用靜態字串設定 `className`，並在 [theme.css](../../tsx/theme.css) 定義顏色。編譯時會將支援的 Tailwind 類別轉成原生樣式，遇到不支援的類別就會報錯。執行時不需瀏覽器、JavaScript 或 GPUI。
 
+在軟體繪圖視窗試用 [Tailwind 語意色彩](../../README.md#semantic-tailwind-colors)。兩個指令都加上 `--theme-pair`，按 F6 即可切換背景、文字、按鈕和輸入框邊線的配色。`bg-[#0f766e]` 等直接指定的色彩會維持原樣。
+
 ## 用鍵盤操作元件
 
 用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。

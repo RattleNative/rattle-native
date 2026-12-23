@@ -41,6 +41,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 `className`에는 정적 문자열을 사용하고 색상은 [theme.css](../../tsx/theme.css)에 정의합니다. 지원되는 Tailwind 클래스는 네이티브 스타일로 변환됩니다. 지원하지 않는 클래스가 있으면 빌드가 실패합니다. 실행할 때 브라우저, JavaScript, GPUI는 필요하지 않습니다.
 
+소프트웨어 렌더링 창에서 [Tailwind 시맨틱 색상](../../README.md#semantic-tailwind-colors)을 사용해 보세요. 두 명령에 모두 `--theme-pair`를 추가하고 F6을 누르면 배경, 텍스트, 버튼과 입력란 테두리 색상이 바뀝니다. `bg-[#0f766e]`처럼 직접 지정한 색상은 유지됩니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

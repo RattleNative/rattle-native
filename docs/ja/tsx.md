@@ -41,6 +41,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 `className` には静的な文字列を指定し、色は [theme.css](../../tsx/theme.css) で定義します。対応する Tailwind クラスはネイティブのスタイルに変換されます。未対応のクラスがあるとビルドは失敗します。実行時にブラウザ、JavaScript、GPUI は不要です。
 
+ソフトウェア描画のウィンドウで [Tailwind のセマンティックカラー](../../README.md#semantic-tailwind-colors)を試せます。両方のコマンドに `--theme-pair` を付けて F6 を押すと、背景、文字、ボタン、入力欄の枠の色が切り替わります。`bg-[#0f766e]` のように直接指定した色は変わりません。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

@@ -41,6 +41,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 Usa cadenas estáticas en `className` y define los colores en [theme.css](../../tsx/theme.css). Las clases de Tailwind compatibles se convierten en estilos nativos. Si alguna clase no es compatible, la compilación falla. Para ejecutar la interfaz no necesitas navegador, JavaScript ni GPUI.
 
+Prueba los [colores semánticos de Tailwind](../../README.md#semantic-tailwind-colors) en la ventana de renderizado por software. Añade `--theme-pair` a ambos comandos y pulsa F6. Cambian el fondo, el texto, el botón y el borde del campo. Un color explícito como `bg-[#0f766e]` se mantiene fijo.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

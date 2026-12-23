@@ -41,6 +41,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 Use static `className` strings and define colors in [theme.css](../../tsx/theme.css). Supported Tailwind utilities become native styles. Unsupported classes fail the build. The runtime draws the UI without a browser, JavaScript, or GPUI.
 
+Try [semantic Tailwind colors](../../README.md#semantic-tailwind-colors) in the software window. Pass `--theme-pair` to both commands and press F6. The background, text, button and input border switch palettes. A literal color such as `bg-[#0f766e]` stays fixed.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.
