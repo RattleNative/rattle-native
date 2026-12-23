@@ -48,10 +48,13 @@ fn disabled(ui: &Runtime, item: Item) -> bool {
     }
 }
 
-fn surface(color: &str, control: Control, palette: &tokens::Palette) -> String {
+fn surface(color: &str, hover: Option<&str>, control: Control, palette: &tokens::Palette) -> String {
     let strength = match control {
         Control::Disabled => return palette.disabled.to_string(),
-        Control::Hover => tokens::HOVER_PERCENT,
+        Control::Hover => {
+            if let Some(ink) = hover { return ink.to_string(); }
+            tokens::HOVER_PERCENT
+        }
         Control::Pressed => tokens::PRESS_PERCENT,
         _ => return color.to_string(),
     };
@@ -68,7 +71,8 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
     let palette = &theme.palette();
     // Leave light frames byte-for-byte compatible with existing captures.
     let mode = if theme == Theme::Dark { " dark" } else { "" };
-    let bg = ui.styles.get("canvas", None).get("bg").unwrap_or(palette.background);
+    let bg = ui.styles.get("panel", None).get("bg")
+        .or_else(|| ui.styles.get("canvas", None).get("bg")).unwrap_or(palette.background);
     out.push_str(&format!("frame {} {}{}\n", ui.state, bg, mode));
     for r in damage {
         // Row damage may extend under the fixed title or past the bottom.
@@ -106,8 +110,13 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
             let text = if hint { &ui.pool[item.id].text } else { value };
             if !form::valid(text) { return Err("unsupported: input label"); }
             let field = if item.control == Control::Invalid { "invalid-field" } else { "field" };
-            out.push_str(&format!("{} {} {} {} {} {} {} {}\n", field, r.x, r.y, r.w, r.h, item.key,
-                if hint { "hint" } else { "value" }, text));
+            let rule = ui.style(item.key, item.kind);
+            out.push_str(&format!("{} {} {} {} {} {} ", field, r.x, r.y, r.w, r.h, item.key));
+            if !rule.values.is_empty() {
+                out.push_str(&format!("colors {} {} {} ", rule.get("bg").unwrap_or(palette.card),
+                    rule.get("color").unwrap_or(palette.foreground), rule.get("border").unwrap_or(palette.border)));
+            }
+            out.push_str(&format!("{} {}\n", if hint { "hint" } else { "value" }, text));
             continue;
         }
         let row = item.task != 0;
@@ -134,7 +143,7 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
                 }
             }
             if !visible(bounds, area) { continue; }
-            panel(out, bounds, &surface(color, item.control, palette), radius);
+            panel(out, bounds, &surface(color, rule.get("hover"), item.control, palette), radius);
         }
         if item.kind == b'C' { continue; }
         let (color, size, weight) = match item.kind {
@@ -176,6 +185,7 @@ struct Scene {
     ui: Runtime,
     theme: Theme,
     painted_theme: Theme,
+    alternate: Option<style::Sheet>,
     area: Bounds,
     items: Vec<Item>,
     keyboard: bool,
@@ -382,13 +392,45 @@ impl Scene {
             if damage.len() == 128 { damage = vec![body]; }
             damage.push(Bounds { h: 72, ..self.area });
         }
-        self.painted_theme = self.theme;
+        if self.painted_theme != self.theme {
+            if let Some(sheet) = self.alternate.as_mut() {
+                std::mem::swap(&mut self.ui.styles, sheet);
+            }
+            self.painted_theme = self.theme;
+        }
         self.painted_error = self.editor.error;
         self.editor.dirty = false;
         frame(out, &self.ui, self.area, &next, &self.editor, self.theme, &damage, self.scroll, self.maximum)?;
         self.items = next;
         Ok(())
     }
+}
+
+// A pair is two ordinary RSH6 outputs in light/dark order. Both must pass
+// the loader. Only color values may differ, so retain just one runtime.
+fn paired(input: &str) -> Checked<(Runtime, style::Sheet)> {
+    let (first, _) = input.split_once("\nRSH6 ").ok_or("invalid: missing dark bundle")?;
+    let second = &input[first.len() + 1..];
+    let mismatch = "invalid: mismatched theme pair";
+    let mut dark = second.lines();
+    for line in first.lines() {
+        let other = dark.next().ok_or(mismatch)?;
+        if line == other { continue; }
+        if !line.starts_with("Y ") || !other.starts_with("Y ") { return Err(mismatch); }
+        let mut words = other.split_whitespace();
+        for word in line.split_whitespace() {
+            let next = words.next().ok_or(mismatch)?;
+            if word == next { continue; }
+            let (name, _) = word.split_once('=').ok_or(mismatch)?;
+            if !matches!(name, "bg" | "color" | "hover" | "border")
+                || next.split_once('=').ok_or(mismatch)?.0 != name { return Err(mismatch); }
+        }
+        if words.next().is_some() { return Err(mismatch); }
+    }
+    if dark.next().is_some() { return Err(mismatch); }
+    let ui = bundle::load_with_styles(first, true)?;
+    let alternate = bundle::load_with_styles(second, true)?;
+    Ok((ui, alternate.styles))
 }
 
 fn draw() -> Checked<()> {
@@ -404,32 +446,43 @@ fn draw() -> Checked<()> {
     io::stdin().take(limit as u64).read_to_string(&mut input)
         .map_err(|_| "invalid: expected UTF-8")?;
     if live && input.len() != limit { return Err("invalid: truncated bundle"); }
-    let mut ui = bundle::load(&input)?;
+    if input.len() > bundle::MAX_BYTES { return Err("invalid: oversized bundle"); }
+    let mut pair = false;
     if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") && !input.starts_with("RSH5 ") && !input.starts_with("RSH4 ") {
         return Err("unsupported: software bundle");
     }
     let mut theme = None;
     let mut demo = None;
     while let Some(arg) = args.peek() {
-        if let Some(name) = arg.strip_prefix("--theme=") {
+        if arg == "--theme-pair" {
+            if pair { return Err("invalid: duplicate theme pair"); }
+            pair = true;
+        } else if let Some(name) = arg.strip_prefix("--theme=") {
             if theme.is_some() { return Err("invalid: duplicate theme"); }
             theme = Some(Theme::parse(name).ok_or("invalid: theme")?);
         } else if live {
             if demo.is_some() { return Err("invalid: live arguments"); }
             let n = arg.strip_prefix("--demo-rows=").and_then(|s| s.parse::<usize>().ok())
                 .ok_or("invalid: live arguments")?;
-            if n == 0 || n > 10000 || ui.form.lists.len() != 1 { return Err("invalid: demo rows"); }
+            if n == 0 || n > 10000 { return Err("invalid: demo rows"); }
             demo = Some(n);
         } else { break; }
         args.next();
     }
+    let (mut ui, alternate) = if pair {
+        let (ui, sheet) = paired(&input)?;
+        (ui, Some(sheet))
+    } else {
+        (bundle::load_with_styles(&input, true)?, None)
+    };
     if let Some(n) = demo {
+        if ui.form.lists.len() != 1 { return Err("invalid: demo rows"); }
         let source = ui.form.lists.keys().next().ok_or("invalid: demo list")?.clone();
         ui.form.list_limit = Some(10000);
         for i in 1..=n { ui.form.insert_task(&source, format!("Task {}", i))?; }
     }
     let theme = theme.unwrap_or(Theme::Light);
-    let mut scene = Scene { ui, theme, painted_theme: theme, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
+    let mut scene = Scene { ui, theme, alternate, painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
         cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default(), painted_error: None };
     let mut out = String::new();
     scene.paint(&mut out, None)?;

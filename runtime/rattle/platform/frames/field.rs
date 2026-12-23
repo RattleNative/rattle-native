@@ -74,14 +74,31 @@ impl Field {
             return Err("invalid field".into());
         };
         let key = key.parse()?;
-        if !matches!(*mode, "hint" | "value")
+        // Keep the final content verbatim, including spaces. Validate every
+        // color even when focus or a placeholder temporarily overrides it.
+        let (fill, foreground, idle, mode, content) = if *mode == "colors" {
+            let fields: Vec<_> = content.splitn(5, ' ').collect();
+            let [bg, ink, border, mode, value] = fields.as_slice() else {
+                return Err("invalid field colors".into());
+            };
+            (color(bg)?, color(ink)?, color(border)?, *mode, *value)
+        } else {
+            (
+                color(palette.card)?,
+                color(palette.foreground)?,
+                color(palette.border)?,
+                *mode,
+                *content,
+            )
+        };
+        if !matches!(mode, "hint" | "value")
             || !valid(content)
             || b.w < 36.
             || b.h != f64::from(tokens::CONTROL_HEIGHT)
         {
             return Err("invalid input label".into());
         }
-        let value = if *mode == "hint" { "" } else { *content };
+        let value = if mode == "hint" { "" } else { content };
         let active = editing.filter(|e| e.key == key);
         if active.is_some_and(|e| e.value != value) {
             return Err("field value mismatch".into());
@@ -90,10 +107,10 @@ impl Field {
             ("invalid-field", true) => color(palette.invalid)?,
             ("invalid-field", false) => return Err("invalid field without focus".into()),
             (_, true) => color(palette.primary)?,
-            (_, false) => color(palette.border)?,
+            (_, false) => idle,
         };
         let composing = active.filter(|e| !e.pending.is_empty());
-        let hint = *mode == "hint" && composing.is_none();
+        let hint = mode == "hint" && composing.is_none();
         let mut display = content.to_string();
         let mut pos = active.map_or(0, |e| e.cursor);
         if let Some(e) = composing {
@@ -108,12 +125,11 @@ impl Field {
         let radius = f64::from(tokens::FIELD_RADIUS);
         let stroke = f64::from(tokens::STROKE);
         let inner = Bounds::new(b.x + pad, b.y + 6., b.w - 2. * pad, b.h - 12.);
-        let fill = color(palette.card)?;
-        let ink = color(if hint {
-            palette.placeholder
+        let ink = if hint {
+            color(palette.placeholder)?
         } else {
-            palette.foreground
-        })?;
+            foreground
+        };
         let selection = color(palette.selection)?;
         let underline = color(palette.primary)?;
         let caret_ink = color(palette.caret)?;

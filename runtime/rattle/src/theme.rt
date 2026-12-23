@@ -15,9 +15,12 @@ pub fn role(kind: u8) -> &'static str {
     }
 }
 
-pub fn check(role: &str, rule: &Style) -> Checked<()> {
+pub fn check(role: &str, rule: &Style, software: bool) -> Checked<()> {
     for key in rule.values.keys() {
         let supported = match role {
+            "panel" if software => key == "bg",
+            "input" if software => matches!(key.as_str(), "bg" | "color" | "border"),
+            "button" if software && key == "hover" => true,
             "canvas" | "marker" => key == "bg",
             "title" => matches!(key.as_str(), "color" | "weight" | "size"),
             "column" => matches!(key.as_str(), "padding" | "gap" | "bg" | "radius"),
@@ -30,9 +33,9 @@ pub fn check(role: &str, rule: &Style) -> Checked<()> {
     Ok(())
 }
 
-pub fn add(sheet: &mut Sheet, input: &str) -> Checked<()> {
+pub fn add(sheet: &mut Sheet, input: &str, software: bool) -> Checked<()> {
     sheet.add(input).map_err(|_| "invalid: style rule")?;
     let (name, _) = input.split_once(' ').ok_or("invalid: selector")?;
-    if !name.starts_with('@') { check(name, sheet.get(name, None))?; }
+    if !name.starts_with('@') { check(name, sheet.get(name, None), software)?; }
     Ok(())
 }

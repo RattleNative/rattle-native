@@ -79,6 +79,10 @@ fn edge(input: &str, views: &[Vec<Row>], pool: &[Node]) -> Checked<(usize, usize
 }
 
 pub fn load(input: &str) -> Checked<Runtime> {
+    load_with_styles(input, false)
+}
+
+pub fn load_with_styles(input: &str, software: bool) -> Checked<Runtime> {
     if input.len() > MAX_BYTES { return Err("invalid: oversized bundle"); }
     let mut lines = input.lines().peekable();
     let (version, header) = pair(lines.next().ok_or("invalid: missing header")?)?;
@@ -108,7 +112,7 @@ pub fn load(input: &str) -> Checked<Runtime> {
             "Y" if version == "RSH6" || version == "RSH16" => {
                 saw_style = true;
                 if !pool.is_empty() || !names.is_empty() { return Err("invalid: misplaced style"); }
-                theme::add(&mut styles, payload)?;
+                theme::add(&mut styles, payload, software)?;
             }
             "K" => {
                 let (raw, name) = pair(payload)?;
@@ -207,7 +211,7 @@ pub fn load(input: &str) -> Checked<Runtime> {
         let kind = *kinds.get(key).ok_or("invalid: unknown named key")?;
         let role = theme::role(kind);
         styles.attach(name, role).map_err(|_| "invalid: named style")?;
-        theme::check(role, styles.get(role, Some(name)))?;
+        theme::check(role, styles.get(role, Some(name)), software)?;
     }
     styles.finish().map_err(|_| "invalid: unbound style")?;
     let mounted = views.swap_remove(0);
