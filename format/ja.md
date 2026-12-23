@@ -190,6 +190,8 @@ Linux でウィンドウテストの依存関係を用意し、`nice -n 15 ./tes
 
 キーボード入力のために `wtype` をインストールしてください。Tab と Shift+Tab によるフォーカス移動、Enter とスペースキーによるボタン操作、Escape またはウィンドウの非アクティブ化によるフォーカス解除、サイズ変更後の配置とクリック範囲を検証します。
 
+[仮想リストの例](../README.md#virtual-list-demo)では `--demo-rows=10000` でテスト用のタスクをメモリ上に1万件作成します。ホイール、Page Up、Page Down、Home、End でスクロールできます。表示範囲内のセルだけを配置し、画面外でもタスク ID でフォーカスを保持します。ウィンドウを閉じると変更は破棄されます。
+
 プッシュとプルリクエストのたびに、[GitHub Actions](../.github/workflows/headless.yml) がソースの検査とウィンドウを開かない回帰テストを別々のジョブで実行します。回帰テストのジョブでは、[プレビュー版ツールチェーン](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1) の SHA-256 を確認してから展開し、上記の一連のテスト、コンパイラが必要な Rust テスト、TSX の統合テストを実行します。性能測定は手動で実行します。Bazel は `main` へのプッシュ後にテストを通過したビルドの成果物を再利用できます。プルリクエストではキャッシュは読み取り専用です。キャッシュがヒットした場合もすべてのテストを実行します。
 
 全体の実行時に最初に表示されるディレクトリの `results.txt` に各段階の出力先を記録します。`Retry evidence` に表示されるディレクトリには 5 つの `recovery.csv` があり、成功時には復旧 30 ケースと対照 3 種類をまとめた `regression.json` が生成されます。性能を計測する場合は、ホストの負荷が低いときに `./tests/conformance/paged.sh --adaptive-retention-check` などの個別コマンドを実行します。

@@ -151,7 +151,7 @@ cargo build --locked --no-default-features --features software-drawing --example
 bazel-bin/compiler/rtnc < examples/counter.rsh | bazel-bin/runtime/rattle/software 300,220 | target/debug/examples/rattle-frame --check > out/one.ppm
 ```
 
-The test run prints its own evidence directory with `.draw` commands and `.ppm` images. Pass up to 64 logical `x,y` clicks. This prototype supports a 600 × 420 viewport, RSH2 and RSH6 text, values, buttons, rows and columns, and normal or bold text. It clips labels to their rectangles. Scrolling, editable fields, lists, live input and window presentation are outside this path. Use system fonts with the required glyphs.
+The test run prints its own evidence directory with `.draw` commands and `.ppm` images. Pass up to 64 logical `x,y` clicks. This prototype supports a 600 × 420 viewport, RSH2 and RSH6 text, values, buttons, rows and columns, and normal or bold text. It clips labels to their rectangles. Use the interactive example below for scrolling, virtual lists and live input. Use system fonts with the required glyphs.
 
 The drawing stream is private to this experiment. Each frame sends the full command list and the damaged rectangles. `--check` compares each partial replay with a full repaint. The Rattle build checks its own verdict. The Rust renderer, process boundary and pixel comparisons are outside that proof.
 
@@ -172,11 +172,28 @@ The [SDL3 presenter](runtime/rattle/platform/window.rs) starts one Rattle proces
 | Tab / Shift+Tab | Move the two-tone focus ring forward or backward, wrapping at either end. |
 | Enter / Space | Activate the focused button once per press. Focus follows its key when it moves between columns. |
 | Escape or window focus loss | Clear focus. Activation does nothing until a button receives focus again. |
-| Left click | Activate when both press and release hit the same button. The next Tab continues from that button. |
+| Left click | Activate when both press and release hit the same control. The next Tab continues from that control. |
+| Wheel, Page Up / Down | Scroll the content below the fixed title. |
+| Home / End | Jump to the top or bottom. |
 
-The window opens at 600 × 420. Rattle recomputes row widths and positions on resize, keeping text sizes and button heights fixed. The layout ranges from 320 × 420 to 4096 × 4096 logical units. Nested rows that cannot fit a narrow window use the original width. SDL scales the canvas when its dimensions differ from the surface. Resizing or exposing the window requires a full copy. At native size, other updates copy only damaged rectangles. Scrolling and editing are outside this example.
+The window opens at 600 × 420. Rattle recomputes row widths and positions on resize, keeping text sizes and button heights fixed. The layout ranges from 320 × 420 to 4096 × 4096 logical units. Nested rows that cannot fit a narrow window use the original width. SDL scales the canvas when its dimensions differ from the surface. Resizing or exposing the window requires a full copy. At native size, other updates copy only damaged rectangles. Text editing is outside this example.
 
 Run `./tests/conformance/run.sh --software-window` with `wtype` and the [private Wayland test dependencies](poc/pure-rattle/README.md). The test checks real Sway captures against offscreen replay, including focus after a board move, resized hit targets and clean shutdown. Headless CI checks the Rattle event stream, layout and incremental pixels without opening SDL windows.
+
+#### Virtual list demo
+
+After building the interactive example above and running `npm ci`, open the [TSX checklist](examples/virtual-list.tsx) with 10,000 synthetic tasks.
+
+```sh
+node tsx/cli.mjs examples/virtual-list.tsx bazel-bin/compiler/rtnc |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --demo-rows=10000
+```
+
+The optional `--demo-rows=N` argument seeds one list with 1 to 10,000 rows in memory. Closing the example discards edits. This path supports RSH5 row templates without input fields. It keeps the full data set in memory and lays out only visible cells, including partially visible rows. The scroll indicator shows the current position. Scrolling redraws the content below the title. Toggling a task updates its checkbox and any visible count label.
+
+Press Shift+Tab to focus the last row's Remove button. Scroll back with Page Up. Focus stays on that task even when it leaves the viewport. Tab or Shift+Tab reveals the next focus target. Enter or Space acts on the focused task by ID. Escape clears focus. Removing a task clears its focus so a second activation cannot delete the next row.
+
+The `--software` suite checks 65 frames against an independent scan of 10,000 rows and compares partial and full repaints. The `--software-window` suite also compares private Wayland captures after scrolling, reordering, deletion and resizing.
 
 ### Display lists and backends
 
