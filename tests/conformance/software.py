@@ -97,8 +97,9 @@ print("PASS multilingual labels, named styles, TSX reparenting, stale hit and re
 bad = bundle("counter").replace(b"E 0 2 1 . P2:0:2", b"E 0 2 1 . P2:0:1")
 invoke([producer], bad, b"patch disagrees")
 invoke([producer], bundle("form"), b"unsupported: software bundle")
-invoke([producer], b"RSH2 1 Tall\nN T Row\nS " +
-       b" ".join(f"{n}:0:0".encode() for n in range(1, 12)) + b"\n", b"unsupported: scrolling")
+tall = b"RSH2 1 Tall\nN T Row\nS " + b" ".join(f"{n}:0:0".encode() for n in range(1, 12)) + b"\n"
+assert b"clip 0 72 600 348" in invoke([producer], tall).stdout
+invoke([producer], bundle("tasks"), b"unsupported: software input")
 invoke([producer, add, "600,1"], bundle("counter"), b"outside viewport")
 invoke([producer, *([add] * 65)], bundle("counter"), b"too many clicks")
 invoke([producer], bundle("styled").replace(b"weight=bold", b"weight=medium"), b"font weight")

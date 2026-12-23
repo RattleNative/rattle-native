@@ -167,7 +167,12 @@ impl Template {
 
 impl Form {
     pub fn push_task(&mut self, source: &str, draft: &str) -> Checked<()> {
-        let text = self.strings[draft].trim();
+        self.insert_task(source, self.strings[draft].trim().to_string())?;
+        self.set(draft, "")
+    }
+
+    // Shared by ordinary draft pushes and the in-memory software demo.
+    pub fn insert_task(&mut self, source: &str, text: String) -> Checked<()> {
         if text.is_empty() { return Err("invalid: empty task"); }
         let tasks = self.lists.get_mut(source).ok_or("invalid: task source")?;
         if tasks.rows.len() >= self.list_limit.unwrap_or(128) { return Err("invalid: list full"); }
@@ -180,9 +185,9 @@ impl Form {
             }
         }
         tasks.positions.insert(id, pos);
-        tasks.rows.push(Task { id, text: text.to_string(), folded, done: false });
+        tasks.rows.push(Task { id, text, folded, done: false });
         self.last_task = id;
-        self.set(draft, "")
+        Ok(())
     }
 }
 

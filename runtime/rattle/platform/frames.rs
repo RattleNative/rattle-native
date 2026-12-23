@@ -32,6 +32,33 @@ fn rect(words: &[&str], viewport: Viewport) -> Result<Pixels> {
     Ok(r)
 }
 
+// Preserve the original geometry of partially visible rows. Clipping the
+// shape itself would move the text baseline and round the cut edges.
+fn clipped_rect(words: &[&str], clip: Pixels) -> Result<(Bounds, Bounds)> {
+    let [x, y, w, h] = words else {
+        return Err("expected content rectangle".into());
+    };
+    let x = x.parse::<u32>()?;
+    let y = y.parse::<i32>()?;
+    let w = w.parse::<u32>()?;
+    let h = h.parse::<i32>()?;
+    let bottom = y.checked_add(h).ok_or("invalid content rectangle")?;
+    let top = y.max(clip.y as i32);
+    let end = bottom.min((clip.y + clip.h) as i32);
+    if x < clip.x
+        || x.checked_add(w).is_none_or(|r| r > clip.x + clip.w)
+        || w == 0
+        || h > 1_300_000
+        || end <= top
+    {
+        return Err("outside content clip".into());
+    }
+    Ok((
+        Bounds::new(x.into(), y.into(), w.into(), h.into()),
+        Bounds::new(x.into(), top.into(), w.into(), (end - top).into()),
+    ))
+}
+
 fn line(reader: &mut impl BufRead) -> Result<Option<String>> {
     let mut text = String::new();
     if reader.take(642).read_line(&mut text)? == 0 {
@@ -98,6 +125,7 @@ impl<R: BufRead> Frames<R> {
         canvas.clear_content();
         let mut damage = Vec::new();
         let mut slot = 0;
+        let mut clip = None;
         loop {
             let line = line(&mut self.reader)?.ok_or("incomplete frame")?;
             if line == "end" {
@@ -105,21 +133,31 @@ impl<R: BufRead> Frames<R> {
             }
             // Preserve every space in the last field of a text command.
             let words: Vec<_> = line.splitn(9, ' ').collect();
-            let r = rect(words.get(1..5).ok_or("incomplete command")?, vp)?;
+            let coords = words.get(1..5).ok_or("incomplete command")?;
             if words[0] == "dirty" && words.len() == 5 && slot == 0 && damage.len() < 128 {
-                damage.push(r);
+                damage.push(rect(coords, vp)?);
                 continue;
             }
-            // Two commands per mounted node, title and marker, two focus bands.
-            if slot >= 2 * 64 + 4 {
+            if words[0] == "clip" && words.len() == 5 && slot > 0 && clip.is_none() {
+                clip = Some(rect(coords, vp)?);
+                continue;
+            }
+            // Bound the command count by viewport capacity, never list length.
+            if slot >= 136 + 12 * (vp.pixels.1.div_ceil(52) as usize + 1) {
                 return Err("too many drawing commands".into());
             }
-            let b = Bounds::new(r.x.into(), r.y.into(), r.w.into(), r.h.into());
+            let (b, coverage) = if let Some(clip) = clip {
+                clipped_rect(coords, clip)?
+            } else {
+                let r = rect(coords, vp)?;
+                let b = Bounds::new(r.x.into(), r.y.into(), r.w.into(), r.h.into());
+                (b, b)
+            };
             match words.as_slice() {
                 ["fill", _, _, _, _, ink, radius] => {
                     let radius = radius.parse::<u16>()?;
                     let ink = color(ink)?;
-                    canvas.set_layer(Slot::Content(slot), b, |layer| {
+                    canvas.set_layer(Slot::Content(slot), coverage, |layer| {
                         layer.fill(b, radius.into(), ink)
                     })?;
                 }
@@ -141,7 +179,7 @@ impl<R: BufRead> Frames<R> {
                     let run = context.layout(label, font)?;
                     let (w, h) = run.size();
                     let origin = (b.x + (b.w - w) / 2., b.y + (b.h - h) / 2.);
-                    canvas.set_layer(Slot::Content(slot), b, |layer| {
+                    canvas.set_layer(Slot::Content(slot), coverage, |layer| {
                         layer.text(origin, &run, ink)
                     })?;
                 }

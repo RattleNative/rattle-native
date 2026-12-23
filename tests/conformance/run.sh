@@ -45,11 +45,14 @@ node tsx/cli.mjs examples/board.tsx "$run/rtnc" >"$run/board.rshb"
 python3 -I tests/conformance/check.py "$run" | tee "$run/results.txt"
 python3 -I tests/conformance/virtual.py "$run" | tee -a "$run/results.txt"
 if (( ${#extra[@]} )); then
+    node tsx/cli.mjs examples/virtual-list.tsx "$run/rtnc" >"$run/virtual-list.rshb"
+    sha256sum examples/virtual-list.tsx "$run/virtual-list.rshb" >>"$run/versions.txt"
     cargo build --locked --offline --no-default-features --features software-drawing \
         --example rattle-frame -j 2 --target-dir "$run/target"
     cp bazel-bin/runtime/rattle/software "$run/target/debug/examples/rattle-frame" "$run/"
     (cd "$run" && sha256sum software rattle-frame && readelf -d software rattle-frame) >>"$run/versions.txt"
     python3 -I tests/conformance/software.py "$run" | tee -a "$run/results.txt"
+    python3 -I tests/conformance/software_list.py "$run" | tee -a "$run/results.txt"
 fi
 if [[ ${1:-} == --window ]]; then
     tests/conformance/window.sh "$run"
