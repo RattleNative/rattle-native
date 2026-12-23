@@ -52,7 +52,23 @@ def inputs(name, history, compare):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "theme":
+        if name == "semantic":
+            key("Tab")
+            check("focus", "tab")
+            compose("pni", "edit preedit 2 ni", "preedit")
+            key("F6")
+            check("preedit-dark", "theme toggle")
+            compose("c你好", "edit commit 你好", "dark")
+            key("F6")
+            check("light", "theme toggle")
+            key("z", "ctrl")
+            check("undo", "edit undo")
+            key("F6")
+            check("empty-dark", "theme toggle")
+            key("y", "ctrl")
+            check("redo", "edit redo")
+            assert (run / "semantic-dark.png").read_bytes() == (run / "semantic-redo.png").read_bytes()
+        elif name == "theme":
             key("Tab")
             check("dark", "tab")
             compose("pni", "edit preedit 2 ni", "preedit")
@@ -170,6 +186,9 @@ def exercise(name, steps):
     if name == "theme":
         demo = ["--theme=dark", "--demo-rows=10000"]
     path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
+    if name == "semantic":
+        demo = ["--theme-pair"]
+        path = fixtures / "semantic.pair"
     bundle = path.read_bytes()
     log = run / f"{name}.log"
     with path.open("rb") as source, log.open("wb") as output:
@@ -211,7 +230,7 @@ def exercise(name, steps):
             assert exe.samefile(producer)
             compare(0)
 
-            if name in ("draft", "mirror", "tasks", "theme"):
+            if name in ("draft", "mirror", "tasks", "theme", "semantic"):
                 inputs(name, history, compare)
                 assert children.read_text().split() == [child]
 
@@ -330,7 +349,7 @@ bad = subprocess.run([host, producer], input=(fixtures / "form.rshb").read_bytes
                      capture_output=True, timeout=5)
 assert bad.returncode and b"unsupported: software bundle" in bad.stderr and b"ready" not in bad.stderr
 
-for flags in (["--theme=auto"], ["--theme=light", "--theme=dark"]):
+for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=light", "--theme=dark"]):
     bad = subprocess.run([host, producer, *flags], input=(fixtures / "counter.rshb").read_bytes(),
                          capture_output=True, timeout=5)
     assert bad.returncode and b"usage:" in bad.stderr and b"ready" not in bad.stderr
@@ -340,6 +359,7 @@ for flags in (["--theme=auto"], ["--theme=light", "--theme=dark"]):
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("semantic", [])
     exercise("theme", [])
     exercise("virtual-list", [])
     exercise("counter", [
