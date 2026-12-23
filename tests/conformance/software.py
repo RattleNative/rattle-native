@@ -1,0 +1,117 @@
+"""Send the same synthetic bundles through Rattle layout and software painting."""
+from pathlib import Path
+import subprocess
+import sys
+
+run = Path(sys.argv[1]).resolve()
+producer, painter = run / "software", run / "rattle-frame"
+header = b"P6\n600 420\n255\n"
+
+
+def invoke(command, data, error=None):
+    result = subprocess.run(command, input=data, capture_output=True, timeout=45)
+    if error:
+        assert result.returncode != 0 and not result.stdout and error in result.stderr, (
+            command, result.returncode, result.stderr)
+    else:
+        assert result.returncode == 0, (command, result.stderr)
+    return result
+
+
+def bundle(name):
+    return (run / f"{name}.rshb").read_bytes()
+
+
+def render(name, clicks, states, capture):
+    stream = invoke([producer, *clicks], bundle(name)).stdout
+    frames = stream.decode().splitlines()
+    assert frames[0] == "viewport 600 420"
+    assert [int(line.split()[1]) for line in frames if line.startswith("frame ")] == states
+    checked = invoke([painter, "--check"], stream)
+    receipts = checked.stderr.decode().splitlines()
+    assert len(receipts) == len(states)
+    for i, (receipt, state) in enumerate(zip(receipts, states)):
+        assert receipt.startswith(f"frame {i} state {state} damage "), receipt
+    image = checked.stdout
+    assert image.startswith(header) and len(image) == len(header) + 600 * 420 * 3
+    # Also exercise the ordinary path, which never forces extra full redraws.
+    assert invoke([painter], stream).stdout == image
+    (run / f"{capture}.ppm").write_bytes(image)
+    (run / f"{capture}.draw").write_bytes(stream)
+    return stream, image[len(header):]
+
+
+def pixel(image, x, y):
+    offset = 3 * (y * 600 + x)
+    return image[offset:offset + 3].hex()
+
+
+# Traverse all three buttons from all nine states in one bounded session.
+add, undo, reset = "44,202", "555,297", "300,330"
+clicks = [add] * 9 + [undo] * 9
+for n in range(9):
+    clicks.extend([add] * n + [reset])
+clicks.append("556,202")  # right edge is exclusive
+states, edges = [0], set()
+for click in clicks:
+    n = states[-1]
+    if click in (add, undo, reset):
+        edges.add((n, click))
+    states.append({add: min(n + 1, 8), undo: max(n - 1, 0), reset: 0}.get(click, n))
+assert len(edges) == 27 and len(states) == 65
+stream, zero = render("counter", clicks, states, "tally")
+parts = stream.decode().split("end\n")[:-1]
+for i, (part, state) in enumerate(zip(parts, states)):
+    assert f"text 44 122 512 72 #1C1F3B 56 bold {state}\n" in part
+    assert ("Daily goal reached!" in part) == (state == 8)
+    if i:
+        dirty = [line for line in part.splitlines() if line.startswith("dirty ")]
+        expected = [] if states[i - 1] == state else ["dirty 44 122 512 72"]
+        if (state == 8) != (states[i - 1] == 8):
+            expected.append("dirty 44 358 512 32")
+        assert dirty == expected, (i, dirty)
+one_stream, one = render("counter", [add], [0, 1], "one")
+assert one != zero
+assert one[:122 * 1800] == zero[:122 * 1800] and one[194 * 1800:] == zero[194 * 1800:]
+print("PASS software tally: 9 states, 27 edges, 65 frames and exact damage")
+
+tea, _ = render("alternate", ["60,180"] * 2, [0, 1, 2], "tea")
+assert "茶杯  served" in tea.decode() and "休息一下！" in tea.decode()
+bound = invoke([producer], b"RSH6 1 Label\nG n 1\nN L Books {n}\nS 1:0:0\n")
+assert b"normal Books 1\n" in bound.stdout
+styled, notes = render("styled", [add, add], [0, 1, 2], "notes")
+assert b"Session complete" in styled
+assert [pixel(notes, x, y) for x, y in [(0, 0), (300, 62), (80, 225), (80, 275), (80, 325)]] == [
+    "edf5f0", "00675c", "00675c", "d2e7df", "ffffff"]
+left, right = "90,210", "350,210"
+_, start = render("board", [], [0], "working")
+moved, done = render("board", [left, left], [0, 1, 1], "done")
+assert b"text 332 190 196 44 #FFFFFF 17 bold Reopen" in moved
+assert pixel(start, 90, 211) == pixel(done, 350, 211) == "5440de"
+assert pixel(start, 350, 211) == pixel(done, 90, 211) == "f0f3fa"
+_, restored = render("board", [left, right], [0, 1, 0], "restored")
+assert restored == start
+print("PASS multilingual labels, named styles, TSX reparenting, stale hit and reverse replay")
+
+bad = bundle("counter").replace(b"E 0 2 1 . P2:0:2", b"E 0 2 1 . P2:0:1")
+invoke([producer], bad, b"patch disagrees")
+invoke([producer], bundle("form"), b"unsupported: software bundle")
+invoke([producer], b"RSH2 1 Tall\nN T Row\nS " +
+       b" ".join(f"{n}:0:0".encode() for n in range(1, 12)) + b"\n", b"unsupported: scrolling")
+invoke([producer, add, "600,1"], bundle("counter"), b"outside viewport")
+invoke([producer, *([add] * 65)], bundle("counter"), b"too many clicks")
+invoke([producer], bundle("styled").replace(b"weight=bold", b"weight=medium"), b"font weight")
+invoke([producer], bundle("counter").replace(b"Studio tally", b"Studio\ttally"), b"software label")
+invoke([painter], one_stream[:-4], b"incomplete frame")
+invoke([painter], one_stream.replace(b"#5440DE", b"#xyzxyz"), b"invalid color")
+invoke([painter], one_stream.replace(b"dirty 0 0 600 420", b"dirty 1 0 4294967295 420"), b"outside viewport")
+invoke([painter, "--check"], one_stream.replace(b"dirty 44 122 512 72\n", b""), b"incomplete damage")
+print("PASS rejected bad patch, unsupported features, invalid clicks, malformed stream and missing damage")
+
+for binary in (producer, painter):
+    dynamic = subprocess.check_output(["readelf", "-d", binary])
+    assert all(lib not in dynamic for lib in (b"libSDL", b"libcairo", b"libpango", b"libsqlite"))
+symbols = subprocess.check_output(["nm", "-C", painter])
+assert b"rattle_native::desktop::drawing::software::Renderer" in symbols
+assert b"rattle_native::Runtime" not in symbols
+print("PASS Rattle producer and drawing-only host dependency checks")

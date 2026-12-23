@@ -68,7 +68,9 @@ fn frame(out: &mut String, ui: &Runtime, items: &[Item], damage: &[Bounds]) -> C
             b'T' => ("#3D4561", "18", "normal"),
             _ => return Err("unsupported: software node"),
         };
-        label(out, item.bounds, rule, &ui.pool[item.id].text, color, size, weight)?;
+        // RSH6 bindings share the text node kind. Resolve them through the form.
+        let value = ui.form.value(item.id, &ui.pool[item.id]);
+        label(out, item.bounds, rule, &value, color, size, weight)?;
     }
     out.push_str("end\n");
     Ok(())
@@ -79,7 +81,6 @@ fn draw() -> Checked<()> {
     io::stdin().take((bundle::MAX_BYTES + 1) as u64).read_to_string(&mut input)
         .map_err(|_| "invalid: expected UTF-8")?;
     let mut ui = bundle::load(&input)?;
-    // Signal labels share the text node kind, but need a live editor or list.
     if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") {
         return Err("unsupported: software bundle");
     }

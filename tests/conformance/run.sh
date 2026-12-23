@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-if (( $# > 1 )) || [[ -n ${1:-} && $1 != --window && $1 != --regression ]]; then
-    echo "usage: $0 [--window|--regression]" >&2
+if (( $# > 1 )) || [[ -n ${1:-} && $1 != --window && $1 != --software && $1 != --regression ]]; then
+    echo "usage: $0 [--window|--software|--regression]" >&2
     exit 2
 fi
 mkdir -p out
@@ -13,7 +13,11 @@ if [[ -z ${BAZEL:-} && ! -x "$bazel" ]]; then bazel=bazel; fi
 if ! cargo --version >/dev/null 2>&1 && [[ -x "$HOME/.cargo/bin/cargo" ]]; then
     export PATH="$HOME/.cargo/bin:$PATH"
 fi
-"$bazel" build --jobs=2 //compiler:rtnc //runtime/rattle:replay
+extra=()
+if [[ ${1:-} == --software || ${1:-} == --regression ]]; then
+    extra=(//runtime/rattle:software)
+fi
+"$bazel" build --jobs=2 //compiler:rtnc //runtime/rattle:replay "${extra[@]}"
 python3 -I tests/conformance/build_reference.py "$run" tests/conformance/reference.rs
 cp bazel-bin/runtime/rattle/replay "$run/replay"
 cp bazel-bin/compiler/rtnc "$run/rtnc"
@@ -38,6 +42,13 @@ node tsx/cli.mjs examples/board.tsx "$run/rtnc" >"$run/board.rshb"
 ) >"$run/versions.txt"
 python3 -I tests/conformance/check.py "$run" | tee "$run/results.txt"
 python3 -I tests/conformance/virtual.py "$run" | tee -a "$run/results.txt"
+if (( ${#extra[@]} )); then
+    cargo build --locked --offline --no-default-features --features software-drawing \
+        --example rattle-frame -j 2 --target-dir "$run/target"
+    cp bazel-bin/runtime/rattle/software "$run/target/debug/examples/rattle-frame" "$run/"
+    (cd "$run" && sha256sum software rattle-frame && readelf -d software rattle-frame) >>"$run/versions.txt"
+    python3 -I tests/conformance/software.py "$run" | tee -a "$run/results.txt"
+fi
 if [[ ${1:-} == --window ]]; then
     tests/conformance/window.sh "$run"
 elif [[ ${1:-} == --regression ]]; then
