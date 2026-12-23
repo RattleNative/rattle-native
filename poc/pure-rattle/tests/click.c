@@ -32,6 +32,15 @@ int main(int argc, char **argv) {
     zwlr_virtual_pointer_v1_motion_absolute(pointer, 100, atoi(argv[1]), atoi(argv[2]), 600, 420);
     zwlr_virtual_pointer_v1_frame(pointer);
     wl_display_roundtrip(display);
+    if (argc == 4 && (!strcmp(argv[3], "move") || !strcmp(argv[3], "park"))) {
+        // Keep a pointer on the private seat between short-lived gestures.
+        if (!strcmp(argv[3], "park")) {
+            char byte;
+            if (read(STDIN_FILENO, &byte, 1) < 0) return 2;
+        }
+        wl_display_disconnect(display);
+        return 0;
+    }
     int hold = argc == 4 && !strcmp(argv[3], "hold");
     int repeat = argc == 5 && !strcmp(argv[3], "wheel");
     if ((argc == 4 && !hold) || repeat) {

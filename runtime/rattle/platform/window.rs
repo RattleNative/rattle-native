@@ -91,6 +91,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
         .build()?;
     let mut events = sdl.event_pump()?;
     let mut pressed = None;
+    let mut queued = None;
     let text = video.text_input();
     let clipboard = video.clipboard();
     let mut focused = None;
@@ -135,7 +136,21 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 0,
             );
         }
-        let (kind, request) = match events.wait_event() {
+        // Collapse adjacent motion samples only. A button, key or window
+        // event is a boundary and must be processed in its original order.
+        let mut event = queued.take().unwrap_or_else(|| events.wait_event());
+        if matches!(event, Event::MouseMotion { .. }) {
+            for _ in 0..63 {
+                match events.poll_event() {
+                    Some(next @ Event::MouseMotion { .. }) => event = next,
+                    other => {
+                        queued = other;
+                        break;
+                    }
+                }
+            }
+        }
+        let (kind, request) = match event {
             Event::Quit { .. }
             | Event::Window {
                 win_event: WindowEvent::CloseRequested,
@@ -160,10 +175,11 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             Event::Window {
                 win_event: WindowEvent::MouseLeave,
                 ..
-            } => {
-                pressed = None;
-                continue;
-            }
+            } => ("pointer", "leave".to_owned()),
+            Event::MouseMotion { x, y, .. } => match point(x, y, logical, vp.size) {
+                Some((x, y)) => ("motion", format!("move {x},{y}")),
+                None => ("pointer", "leave".to_owned()),
+            },
             Event::Window {
                 win_event:
                     WindowEvent::Exposed
@@ -183,15 +199,15 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 repeat,
                 ..
             } => {
-                pressed = None;
                 let request = match editor {
                     Some(e) => editing::key(e, key, keymod, repeat, &clipboard),
                     None => key_event(key, keymod, repeat).map(str::to_owned),
                 };
-                let Some(request) = request else {
-                    continue;
-                };
-                ("key", request)
+                match request {
+                    Some(request) => ("key", request),
+                    None if pressed.is_some() => ("pointer", "leave".to_owned()),
+                    None => continue,
+                }
             }
             Event::MouseWheel { y, direction, .. } if y.is_finite() && y != 0.0 => {
                 let lines = if direction == MouseWheelDirection::Flipped {
@@ -209,7 +225,10 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 ..
             } => {
                 pressed = point(x, y, logical, vp.size);
-                continue;
+                match pressed {
+                    Some((x, y)) => ("press", format!("press {x},{y}")),
+                    None => ("pointer", "leave".to_owned()),
+                }
             }
             Event::MouseButtonUp {
                 mouse_btn: MouseButton::Left,
@@ -217,20 +236,17 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 y,
                 ..
             } => {
-                let (Some((px, py)), Some((x, y))) =
-                    (pressed.take(), point(x, y, logical, vp.size))
-                else {
+                let Some(down) = pressed.take() else {
                     continue;
                 };
-                let request = editing::place(
-                    &frames.fields,
-                    editor,
-                    (px, py),
-                    x,
-                    sdl.keyboard().mod_state(),
-                )
-                .unwrap_or_else(|| format!("{px},{py} {x},{y}"));
-                ("gesture", request)
+                if let Some((x, y)) = point(x, y, logical, vp.size) {
+                    let request =
+                        editing::place(&frames.fields, editor, down, x, sdl.keyboard().mod_state())
+                            .unwrap_or_else(|| format!("release {x},{y}"));
+                    ("gesture", request)
+                } else {
+                    ("pointer", "leave".to_owned())
+                }
             }
             _ => continue,
         };
@@ -241,11 +257,15 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             focused = None;
         }
         // A keyboard action can replace the button under a held pointer.
-        pressed = None;
+        if !matches!(kind, "motion" | "press") {
+            pressed = None;
+        }
         writeln!(input, "{request}")?;
         let (state, damage) = frames.next_frame()?.ok_or("missing event frame")?;
         let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
-        eprintln!("{kind} state {state} pixels {copied}");
+        if kind != "motion" || copied != 0 {
+            eprintln!("{kind} state {state} pixels {copied}");
+        }
     }
 }
 

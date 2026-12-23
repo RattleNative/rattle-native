@@ -144,6 +144,7 @@ def inputs(name, history, compare):
 
 
 def exercise(name, steps):
+    subprocess.run([run / "click", "12", "12", "move"], check=True, timeout=5)
     history = []
     demo = ["--demo-rows=10000"] if name in ("virtual-list", "tasks") else []
     path = fixtures / ("tasks.rshb" if name == "draft" else f"{name}.rshb")
@@ -154,7 +155,8 @@ def exercise(name, steps):
         try:
             def wait(index, expected):
                 for _ in range(150):
-                    lines = log.read_text().splitlines()
+                    lines = [line for line in log.read_text().splitlines()
+                             if not line.startswith(("motion ", "pointer ", "press "))]
                     if len(lines) > index:
                         assert lines[index] == expected, lines
                         return
@@ -190,12 +192,19 @@ def exercise(name, steps):
             if name in ("draft", "mirror", "tasks"):
                 inputs(name, history, compare)
 
+            def received():
+                return 1 + sum(not e.startswith(("resize ", "move ", "press ")) for e in history)
+
             def action(command, request, label, state, pixels):
                 subprocess.run(command, check=True, timeout=5)
-                wait(1 + sum(not e.startswith("resize ") for e in history),
+                wait(received(),
                      f"{label} state {state} pixels {pixels}")
                 assert children.read_text().split() == [child]
-                history.append(request)
+                if label == "gesture":
+                    down, up = request.split()
+                    history.extend([f"press {down}", f"release {up}"])
+                else:
+                    history.append(request)
                 compare(len(history))
 
             def key(symbol, request, state, pixels, shift=False):
@@ -203,19 +212,36 @@ def exercise(name, steps):
                 action(["wtype", "-s", "70", *args, "-s", "50"], request, "key", state, pixels)
 
             def resize(w, h):
+                # Keep the pointer off controls during compositor remapping.
+                subprocess.run([run / "click", "12", "12", "move"], check=True, timeout=5)
                 subprocess.run(["swaymsg", "-q", f"output HEADLESS-1 mode {w}x{h}"], check=True, timeout=5)
                 history.append(f"resize {w} {h}")
                 compare(len(history))
 
+            if name == "counter":
+                subprocess.run([run / "click", "300", "220", "move"], check=True, timeout=5)
+                history.append("move 300,220")
+                compare("hover")
+                hold = subprocess.Popen([run / "click", "300", "220", "hold"], stdin=subprocess.PIPE)
+                try:
+                    history.append("press 300,220")
+                    compare("pressed")
+                    key("Escape", "clear", 0, 22528)
+                finally:
+                    hold.stdin.close()
+                    assert hold.wait(timeout=5) == 0
+                compare("cancelled")
+
             for coords, state, pixels in steps:
-                point = coords.replace(" ", ",") if len(coords.split()) == 2 else "0,0"
-                action([run / "click", *coords.split()], f"{point} {point}", "gesture", state, pixels)
+                points = coords.split()
+                down, up = ",".join(points[:2]), ",".join(points[-2:])
+                action([run / "click", *points], f"{down} {up}", "gesture", state, pixels)
             if name == "virtual-list":
                 body = 600 * (420 - 72)
                 key("Home", "home", 0, 0)
                 action([run / "click", "100", "144"], "100,144 100,144", "gesture", 0,
                        512 * 32 + 233 * 44)
-                key("Tab", "tab", 0, 85 * 44)
+                key("Tab", "tab", 0, (233 + 85) * 44)
                 key("Tab", "tab", 0, 2 * 85 * 44)
                 key("Return", "activate", 0, 2 * (233 + 3 * 85) * 44)
                 action([run / "click", "300", "210", "10"], "scroll 48", "wheel", 0, body)
@@ -228,10 +254,12 @@ def exercise(name, steps):
                 key("Page_Up", "pageup", 0, body)
                 key("Return", "activate", 0, body)
                 key("Home", "home", 0, body)
+                resize(320, 420)
+                action([run / "click", "480", "196"], "256,196 256,196", "gesture", 0, 320 * 348)
                 resize(900, 630)
                 resize(600, 420)
             if name == "counter":
-                key("Escape", "clear", 0, 0)
+                key("Escape", "clear", 0, 22528)
                 key("Tab", "tab", 0, 22528)
                 key("Tab", "backtab", 0, 45056, shift=True)
                 key("Tab", "tab", 0, 45056)
@@ -243,7 +271,7 @@ def exercise(name, steps):
                 resize(900, 630)
                 # The test pointer uses 600x420 units even on a larger output.
                 action([run / "click", "200", "146"], "300,219 300,219", "gesture", 0, 0)
-                action([run / "click", "540", "214"], "810,321 810,321", "gesture", 1, 54720)
+                action([run / "click", "540", "214"], "810,321 810,321", "gesture", 1, 54720 + 760 * 44)
                 resize(400, 420)
                 key("Tab", "tab", 1, 15048)
                 resize(600, 420)
@@ -258,7 +286,7 @@ def exercise(name, steps):
                 # Leave and restore this private workspace. Focus must clear
                 # before a new Enter can activate the old toggle.
                 subprocess.run(["swaymsg", "-q", "workspace 2"], check=True, timeout=5)
-                wait(1 + sum(not e.startswith("resize ") for e in history), "blur state 0 pixels 8624")
+                wait(received(), "blur state 0 pixels 8624")
                 history.append("clear")
                 subprocess.run(["swaymsg", "-q", "workspace 1"], check=True, timeout=5)
                 compare(len(history))
@@ -282,24 +310,27 @@ assert bad.returncode and b"unsupported: software bundle" in bad.stderr and b"re
 # Keep one virtual keyboard connected between wtype calls. Disconnecting
 # the last keyboard would send a focus-loss event between every key.
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
+pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
-    exercise("draft", [])
-    exercise("mirror", [])
-    exercise("tasks", [])
     exercise("virtual-list", [])
     exercise("counter", [
         ("12 12", 0, 0),
-        ("300 220 300 275", 0, 0),
-        ("300 220", 1, 36864),
-        ("300 275", 0, 36864),
+        ("300 220 300 275", 0, 22528),
+        ("300 220", 1, 36864 + 22528),
+        ("300 275", 0, 36864 + 22528),
     ])
     exercise("board", [
         ("90 210", 1, 107104),
         ("90 210", 1, 0),
         ("350 210", 0, 107104),
     ])
-    exercise("styled", [("300 220", 1, 36864), ("300 220", 2, 53248)])
-    exercise("alternate", [("60 180", 1, 36864), ("60 180", 2, 53248)])
+    exercise("styled", [("300 220", 1, 36864 + 22528), ("300 220", 2, 53248 + 22528)])
+    exercise("alternate", [("60 180", 1, 36864 + 22528), ("60 180", 2, 53248 + 22528)])
+    exercise("draft", [])
+    exercise("mirror", [])
+    exercise("tasks", [])
 finally:
+    pointer.stdin.close()
+    pointer.wait(timeout=5)
     keyboard.terminate()
     keyboard.wait(timeout=5)
