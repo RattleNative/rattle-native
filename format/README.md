@@ -241,6 +241,8 @@ Install `wtype` for keyboard input. The test covers Tab and Shift+Tab, Enter and
 
 The [virtual list demo](../README.md#virtual-list-demo) uses `--demo-rows=10000` to create synthetic tasks in memory. Scroll with the wheel, Page Up, Page Down, Home or End. Only visible cells are laid out. Focus follows the task ID, including offscreen. Closing the window discards changes.
 
+In the software window, [responsive rows and control states](../README.md#responsive-rows-and-control-states) are easiest to see at 320 × 420. Below 480 logical pixels of list width, actions move under the task. Buttons and checkboxes respond to hovering and pressing. The first filtered task cannot move up and the last cannot move down. These dimmed controls keep their place in the Tab order. A red outline marks an invalid field.
+
 Try [text input and live search](../README.md#text-input-and-live-search) in Mirror and the TSX checklist. Each field accepts one line of up to 512 UTF-8 bytes. Drag or hold Shift with the arrow keys to select text. Ctrl+A/C/X/V selects all, copies, cuts or pastes. Only committed text updates other fields or filters tasks. The private Wayland test uses a test input method and `wl-clipboard`.
 
 In **New task**, press Enter to submit a draft when exactly one `push` button uses it. During composition, Enter stays with the IME. A blank draft or a full list triggers a message and preserves the draft. Ctrl+Z undoes text edits. Ctrl+Y or Ctrl+Shift+Z redoes them. Each binding keeps up to 100 edits. A successful submission or a Clear action resets that history. Submitted rows stay in the list.

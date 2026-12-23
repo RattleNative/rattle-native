@@ -214,6 +214,14 @@ The optional `--demo-rows=N` argument seeds one list with 1 to 10,000 rows in me
 
 Press Shift+Tab to focus the last row's Remove button. Scroll back with Page Up. Focus stays on that task even when it leaves the viewport. Tab or Shift+Tab reveals the next focus target. Enter or Space acts on the focused task by ID. Escape clears focus. Removing a task clears its focus so a second activation cannot delete the next row.
 
+#### Responsive rows and control states
+
+Resize the software window to 320 × 420. When a list has less than 480 logical pixels of content width, its action buttons move below each task. In this example, **Remove** gets 86 pixels at the minimum width. The taller rows leave fewer tasks visible. Scroll halfway through the list and widen the window. The layout keeps the first visible task in view, or reveals the keyboard focus when navigating by keyboard.
+
+- Hover over a button or task checkbox, then hold the left mouse button to see the pressed state. Dragging away cancels the pressed appearance. Releasing over another control activates neither. Leaving the window, resizing, scrolling or using the keyboard cancels the press.
+- The first filtered task cannot move up and the last cannot move down. These dimmed buttons remain in the Tab order so the keyboard focus can follow a task to either end. Activating one leaves the list unchanged.
+- A rejected field shows a red outline and a message above the form. Correct the value to restore the focus outline.
+
 The `--software` suite checks 65 frames against an independent scan of 10,000 rows and compares partial and full repaints. The `--software-window` suite also compares private Wayland captures after scrolling, reordering, deletion and resizing.
 
 ### Display lists and backends
