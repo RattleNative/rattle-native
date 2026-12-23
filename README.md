@@ -169,6 +169,7 @@ The [SDL3 presenter](runtime/rattle/platform/window.rs) starts one Rattle proces
 
 | Input | Result |
 | --- | --- |
+| F6 | Switch between light and dark themes. |
 | Tab / Shift+Tab | Move the two-tone focus ring forward or backward, wrapping at either end. |
 | Enter / Space | Activate the focused button once per press. Focus follows its key when it moves between columns. |
 | Escape or window focus loss | Escape cancels active composition first. Otherwise, Escape or loss of window focus clears focus. |
@@ -179,6 +180,27 @@ The [SDL3 presenter](runtime/rattle/platform/window.rs) starts one Rattle proces
 The window opens at 600 × 420. Rattle recomputes row widths and positions on resize, keeping text sizes and button heights fixed. The layout ranges from 320 × 420 to 4096 × 4096 logical units. Nested rows that cannot fit a narrow window use the original width. SDL scales the canvas when its dimensions differ from the surface. Resizing or exposing the window requires a full copy. At native size, other updates copy only damaged rectangles.
 
 Run `./tests/conformance/run.sh --software-window` with `wtype`, `wl-clipboard` and the [private Wayland test dependencies](poc/pure-rattle/README.md). The test checks real Sway captures against offscreen replay, including focus after a board move, resized hit targets and clean shutdown. Headless CI checks the Rattle event stream, layout and incremental pixels without opening SDL windows.
+
+#### Light and dark themes
+
+The software window starts in light mode (`--theme=light`). To try dark mode, build the interactive example above, run `npm ci`, then open the checklist with 10,000 sample tasks.
+
+```sh
+node tsx/cli.mjs tests/conformance/tasks.tsx bazel-bin/compiler/rtnc |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme=dark --demo-rows=10000
+```
+
+Press **F6** while editing or scrolling. The window repaints once and keeps focus, selection, IME composition, undo history and scroll position. The choice lasts for this window only. The example does not read the system theme.
+
+Rattle and the Rust presenter share [design tokens](runtime/rattle/src/tokens.rt) for colors, spacing, control sizes, corner radii and interaction states. Switching palettes keeps the same hit targets. Explicit bundle colors take precedence, including Tailwind colors resolved at compile time from [theme.css](tsx/theme.css).
+
+For an offscreen capture, build `rattle-frame` as shown [above](#offscreen-drawing-driven-by-rattle) and pass the theme before the click coordinates.
+
+```sh
+bazel-bin/compiler/rtnc < examples/counter.rsh |
+  bazel-bin/runtime/rattle/software --theme=dark 300,220 |
+  target/debug/examples/rattle-frame --check > out/dark.ppm
+```
 
 #### Text input and live search
 
