@@ -20,6 +20,7 @@ gpu = ["desktop", "dep:vello", "dep:wgpu", "dep:pollster", "sdl3/raw-window-hand
 desktop = ["dep:sdl3", "dep:taffy", "dep:pangocairo", "dep:unicode-segmentation"]
 
 software-drawing = ["dep:cosmic-text", "dep:tiny-skia"]
+software-window = ["software-drawing", "dep:sdl3"]
 
 [dependencies]
 cosmic-text = { version = "0.19", optional = true }
@@ -54,3 +55,8 @@ required-features = ["software-drawing"]
 name = "rattle-frame"
 path = "runtime/rattle/platform/software.rs"
 required-features = ["software-drawing"]
+
+[[example]]
+name = "rattle-window"
+path = "runtime/rattle/platform/window.rs"
+required-features = ["software-window"]
