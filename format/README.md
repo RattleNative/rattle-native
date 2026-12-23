@@ -237,6 +237,8 @@ For offscreen drawing, first run `cargo build --locked --no-default-features --f
 
 For the [interactive SDL3 window](../README.md#interactive-software-window), build `rattle-window` as shown in the linked instructions. Run `./tests/conformance/run.sh --software-window` on private Wayland to compare mouse gestures and screenshots with offscreen replay and verify that Rattle exits when the window closes.
 
+Install `wtype` for keyboard input. The test covers Tab and Shift+Tab, Enter and Space, clearing focus with Escape or window focus loss, and layout and click targets after resizing.
+
 On pushes and pull requests, [GitHub Actions](../.github/workflows/headless.yml) runs the source checks and the full headless regression in separate jobs. The regression job verifies the SHA-256 of the [preview toolchain](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1) before extraction, then runs the suite above, the compiler-dependent Rust tests and the TSX integration tests. Benchmarks stay manual. Bazel can reuse build outputs from a successful push to `main`. Pull requests only read this cache. All tests run even on a cache hit.
 
 The first directory printed by the full run contains `results.txt` with the paths to the individual runs. The directory printed after `Retry evidence` contains five separate `recovery.csv` files and, on success, `regression.json` covering 30 recovery cases and three controls. For timings, use the individual commands above, such as `./tests/conformance/paged.sh --adaptive-retention-check`, on an idle host.

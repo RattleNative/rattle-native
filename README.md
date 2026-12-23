@@ -165,11 +165,18 @@ cargo build --locked --no-default-features --features software-window --example 
 bazel-bin/compiler/rtnc < examples/counter.rsh | target/debug/examples/rattle-window bazel-bin/runtime/rattle/software
 ```
 
-The [SDL3 presenter](runtime/rattle/platform/window.rs) starts one Rattle process and sends it the bundle followed by left-button press and release coordinates. Rattle keeps the mounted tree and activates a button only when both points hit it. Closing the window ends the input stream and waits for Rattle to exit. The Rust host handles events, text and pixels. It does not load the bundle into the Rust UI runtime.
+The [SDL3 presenter](runtime/rattle/platform/window.rs) starts one Rattle process and sends it the bundle, mouse gestures, keyboard actions and logical window sizes. Rattle owns the mounted tree, focus, hit testing and layout. The Rust host handles SDL events, text and pixels. Closing the window ends the input stream and waits for Rattle to exit.
 
-This optional example uses the same nodes and fixed 600 × 420 layout as the offscreen path. At native size, the host copies only damaged rectangles to SDL. An expose or a scaled surface requires a full copy. Resizing scales the image and maps pointer coordinates back to the original layout. Keyboard input, scrolling and editing are outside this example.
+| Input | Result |
+| --- | --- |
+| Tab / Shift+Tab | Move the two-tone focus ring forward or backward, wrapping at either end. |
+| Enter / Space | Activate the focused button once per press. Focus follows its key when it moves between columns. |
+| Escape or window focus loss | Clear focus. Activation does nothing until a button receives focus again. |
+| Left click | Activate when both press and release hit the same button. The next Tab continues from that button. |
 
-Run `./tests/conformance/run.sh --software-window` with the [private Wayland test dependencies](poc/pure-rattle/README.md) to check actual window captures, drag cancellation, scaled clicks, board movement and clean shutdown. This test uses Sway and a virtual pointer on a private display. Headless CI checks the live request and response protocol without opening SDL windows.
+The window opens at 600 × 420. Rattle recomputes row widths and positions on resize, keeping text sizes and button heights fixed. The layout ranges from 320 × 420 to 4096 × 4096 logical units. Nested rows that cannot fit a narrow window use the original width. SDL scales the canvas when its dimensions differ from the surface. Resizing or exposing the window requires a full copy. At native size, other updates copy only damaged rectangles. Scrolling and editing are outside this example.
+
+Run `./tests/conformance/run.sh --software-window` with `wtype` and the [private Wayland test dependencies](poc/pure-rattle/README.md). The test checks real Sway captures against offscreen replay, including focus after a board move, resized hit targets and clean shutdown. Headless CI checks the Rattle event stream, layout and incremental pixels without opening SDL windows.
 
 ### Display lists and backends
 
