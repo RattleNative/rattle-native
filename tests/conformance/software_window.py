@@ -52,7 +52,33 @@ def inputs(name, history, compare):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "semantic":
+        if name == "controls":
+            key("Tab")
+            check("focus", "tab")
+            paste("bad\ntext", "invalid", "edit reject")
+            key("F6")
+            check("invalid-dark", "theme toggle")
+            compose("pni", "edit preedit 2 ni", "preedit")
+            compose("c你好", "edit commit 你好", "dark")
+            key("F6")
+            check("light", "theme toggle")
+            subprocess.run([run / "click", "380", "256"], check=True, timeout=5)
+            check("blocked", "press 380,256", "release 380,256")
+            key("Tab")
+            check("tips", "tab")
+            key("Tab")
+            check("disabled", "tab")
+            key("Return")
+            check("unchanged", "activate")
+            key("Tab")
+            check("preview", "tab")
+            key("Return")
+            check("review", "activate")
+            key("Tab")
+            check("edit", "tab")
+            key("Return")
+            check("back", "activate")
+        elif name == "semantic":
             key("Tab")
             check("focus", "tab")
             compose("pni", "edit preedit 2 ni", "preedit")
@@ -186,9 +212,11 @@ def exercise(name, steps):
     if name == "theme":
         demo = ["--theme=dark", "--demo-rows=10000"]
     path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
-    if name == "semantic":
+    if name in ("semantic", "controls"):
         demo = ["--theme-pair"]
-        path = fixtures / "semantic.pair"
+        if name == "controls":
+            demo.append("--disabled=clear")
+        path = fixtures / f"{name}.pair"
     bundle = path.read_bytes()
     log = run / f"{name}.log"
     with path.open("rb") as source, log.open("wb") as output:
@@ -230,7 +258,7 @@ def exercise(name, steps):
             assert exe.samefile(producer)
             compare(0)
 
-            if name in ("draft", "mirror", "tasks", "theme", "semantic"):
+            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls"):
                 inputs(name, history, compare)
                 assert children.read_text().split() == [child]
 
@@ -359,6 +387,7 @@ for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=ligh
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("controls", [])
     exercise("semantic", [])
     exercise("theme", [])
     exercise("virtual-list", [])
