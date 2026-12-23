@@ -148,8 +148,8 @@ struct Scene {
 
 impl Scene {
     fn arrange(&mut self) -> Checked<Vec<Item>> {
-        layout::layout(&self.ui, self.area, self.keyboard, self.cell,
-            &mut self.scroll, &mut self.maximum, self.reveal, false)
+        layout::arrange(&self.ui, self.area, self.keyboard, self.cell,
+            &mut self.scroll, &mut self.maximum, self.reveal, false, Some(&self.items))
     }
 
     fn clear(&mut self) {

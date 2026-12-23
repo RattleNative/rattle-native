@@ -104,3 +104,24 @@ for original, replacement, error in [
                          capture_output=True, timeout=10)
     assert bad.returncode and not bad.stdout and error in bad.stderr, bad.stderr
 print("PASS invalid clips, overflow and missing scroll damage rejected")
+
+# At 320 px the content spans [23, 297). Give the three actions their own
+# line and keep the eight-pixel gaps outside their half-open hit targets.
+compact, _ = replay("wrapped", ["resize 320 420", "110,194 110,194", "297,194 297,194",
+                               "211,173 211,173", "211,174 211,174", "end", "backtab",
+                               "resize 600 420", "resize 320 420", "activate"])
+assert rows(compact[1]) == [(1, 122), (2, 226), (3, 330)]
+assert "text 211 174 86 44 #AB3449 14 bold Remove" in compact[1]
+assert all("dirty " not in frame for frame in compact[2:5])
+assert rows(compact[5])[0] == (2, 122)
+assert rows(compact[6])[-1] == (10000, 300)
+assert "fill 211 352 86 44 #101C33" in compact[7]
+assert "fill 471 352 85 44 #101C33" in compact[8]
+assert "fill 211 364 86 44 #101C33" in compact[9]
+assert rows(compact[10])[-1][0] == 9999
+wrap, _ = replay("breakpoint", ["resize 562 420", "resize 561 420", "resize 600 420",
+                                "scroll 2650", "resize 320 420", "resize 600 420"])
+assert "text 441 122 80 44 #AB3449 14 bold Remove" in wrap[1]
+assert "text 365 174 155 44 #AB3449 14 bold Remove" in wrap[2]
+assert rows(wrap[4])[0] == rows(wrap[5])[0] == rows(wrap[6])[0] == (51, 72)
+print("PASS wrapped action widths, gap hits, resize anchor and keyboard focus on 10,000 rows")
