@@ -77,7 +77,8 @@ fallback, image = draw(narrow, "resize 320 420")
 assert "viewport " not in fallback[-1] and "dirty " not in fallback[-1]
 assert image == draw(narrow)[1]
 for invalid in [row("", "width=380", "min-w=180"), row("", "min-w=90 max-w=80"),
-                row("", "width=80 min-w=90"), row("gap=256", "", "", "")]:
+                row("", "width=80 min-w=90"), row("gap=256", "", "", ""),
+                row("", "width=1 border=#112233"), row("", "max-w=2 border=#112233")]:
     rejected = subprocess.run([producer], input=invalid, capture_output=True, timeout=5)
     assert rejected.returncode and not rejected.stdout and rejected.stderr
 print("PASS nested cross-axis alignment, text origins, narrow fallback and impossible bounds")

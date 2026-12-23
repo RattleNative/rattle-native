@@ -121,7 +121,11 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
         let w = if across { widths[index] } else {
             length(style, "width", width).clamp(length(style, "min-w", 1), length(style, "max-w", 4096))
         };
-        if w > width || w < 1 || (kind == b'I' && w < 36) || (kind == b'B' && w < 16) {
+        // Retain the original minimum for implicit full-width children.
+        let implicit = !across && style.get("width").is_none()
+            && style.get("min-w").is_none() && style.get("max-w").is_none();
+        if w > width || w < 1 || (implicit && w < 48)
+            || (kind == b'I' && w < 36) || (kind == b'B' && w < 16) {
             return Err("unsupported: narrow layout");
         }
         let x = left + if across { advance + offset(justify, spare, index as i32, count) }
@@ -163,6 +167,11 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
             b'B' | b'X' => CONTROL_HEIGHT,
             _ => 32,
         };
+        // A one-pixel outline consumes both edges. Never emit an empty
+        // or negative inner rectangle for a tiny label or empty column.
+        if (bounds.w <= 2 || bounds.h <= 2) && style.get("border").is_some() {
+            return Err("unsupported: border does not fit");
+        }
         // The focus reveal interval must fit even in the minimum viewport.
         if matches!(kind, b'I' | b'B') && bounds.h > WINDOW.h - 94 {
             return Err("unsupported: oversized control");
