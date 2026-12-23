@@ -39,8 +39,8 @@ fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
 }
 
 // Use the filtered position, even for an offscreen keyboard target.
-fn disabled(ui: &Runtime, item: Item) -> bool {
-    if item.task == 0 { return false; }
+fn disabled(ui: &Runtime, item: Item, disabled_key: Option<usize>) -> bool {
+    if item.task == 0 { return disabled_key == Some(item.key); }
     let template = &ui.form.templates[&item.id];
     let tasks = &ui.form.lists[&template.source];
     match template.cells[item.part].action.as_str() {
@@ -223,6 +223,7 @@ struct Scene {
     theme: Theme,
     painted_theme: Theme,
     alternate: Option<style::Sheet>,
+    disabled_key: Option<usize>,
     area: Bounds,
     items: Vec<Item>,
     keyboard: bool,
@@ -252,7 +253,7 @@ impl Scene {
     }
 
     fn activate(&mut self, item: Item) -> Checked<()> {
-        if disabled(&self.ui, item) { return Ok(()); }
+        if disabled(&self.ui, item, self.disabled_key) { return Ok(()); }
         if item.task == 0 {
             if item.kind == b'I' {
                 self.ui.focus = Some(item.key);
@@ -282,7 +283,7 @@ impl Scene {
     fn release(&mut self, pressed: Option<usize>, released: Option<usize>) -> Checked<()> {
         if pressed == released {
             if let Some(i) = released {
-                if disabled(&self.ui, self.items[i]) { return Ok(()); }
+                if disabled(&self.ui, self.items[i], self.disabled_key) { return Ok(()); }
             }
             self.keyboard = false;
             if let Some(index) = released {
@@ -397,7 +398,7 @@ impl Scene {
         for (i, item) in next.iter_mut().enumerate() {
             if item.kind == b'I' && self.editor.error.is_some() && self.editor.slot == Some(i) {
                 item.control = Control::Invalid;
-            } else if disabled(&self.ui, *item) {
+            } else if disabled(&self.ui, *item, self.disabled_key) {
                 item.control = Control::Disabled;
             } else if self.hot == Some(i) && matches!(item.kind, b'B' | b'X') {
                 item.control = match self.held {
@@ -485,6 +486,7 @@ fn draw() -> Checked<()> {
     if live && input.len() != limit { return Err("invalid: truncated bundle"); }
     if input.len() > bundle::MAX_BYTES { return Err("invalid: oversized bundle"); }
     let mut pair = false;
+    let mut disabled_name = None;
     if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") && !input.starts_with("RSH5 ") && !input.starts_with("RSH4 ") {
         return Err("unsupported: software bundle");
     }
@@ -494,6 +496,9 @@ fn draw() -> Checked<()> {
         if arg == "--theme-pair" {
             if pair { return Err("invalid: duplicate theme pair"); }
             pair = true;
+        } else if let Some(name) = arg.strip_prefix("--disabled=") {
+            if disabled_name.is_some() { return Err("invalid: duplicate disabled key"); }
+            disabled_name = Some(name.to_string());
         } else if let Some(name) = arg.strip_prefix("--theme=") {
             if theme.is_some() { return Err("invalid: duplicate theme"); }
             theme = Some(Theme::parse(name).ok_or("invalid: theme")?);
@@ -518,8 +523,16 @@ fn draw() -> Checked<()> {
         ui.form.list_limit = Some(10000);
         for i in 1..=n { ui.form.insert_task(&source, format!("Task {}", i))?; }
     }
+    // Preview a disabled button by stable key. Never disable an implicit
+    // form submission or reinterpret a list cell as a standalone control.
+    let disabled_key = if let Some(name) = disabled_name {
+        if !input.starts_with("RSH6 ") { return Err("unsupported: disabled preview requires RSH6"); }
+        let row = ui.mounted.iter().find(|r| ui.names.get(&r.key) == Some(&name)
+            && ui.pool[r.id].kind == b'B').ok_or("invalid: expected initial button key")?;
+        Some(row.key)
+    } else { None };
     let theme = theme.unwrap_or(Theme::Light);
-    let mut scene = Scene { ui, theme, alternate, painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
+    let mut scene = Scene { ui, theme, alternate, disabled_key, painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
         cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default(), painted_error: None };
     let mut out = String::new();
     scene.paint(&mut out, None)?;

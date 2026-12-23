@@ -277,17 +277,20 @@ fn main() -> Result<()> {
         return Err("disable default features to select software drawing".into());
     }
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: rattle-window PATH_TO_SOFTWARE [--demo-rows=N] [--theme=light|dark] [--theme-pair] < input";
+    let usage = "usage: rattle-window PATH_TO_SOFTWARE [--demo-rows=N] [--theme=light|dark] [--theme-pair] [--disabled=KEY] < input";
     let producer = args.next().ok_or(usage)?;
     let mut demo = None;
     let mut theme = None;
     let mut pair = None;
+    let mut disabled = None;
     for arg in args {
         let option = arg.to_str().ok_or(usage)?;
         if option.starts_with("--demo-rows=") && demo.is_none() {
             demo = Some(arg);
         } else if option == "--theme-pair" && pair.is_none() {
             pair = Some(arg);
+        } else if option.starts_with("--disabled=") && disabled.is_none() {
+            disabled = Some(arg);
         } else if theme.is_none()
             && option
                 .strip_prefix("--theme=")
@@ -311,6 +314,7 @@ fn main() -> Result<()> {
         .args(demo)
         .args(theme)
         .args(pair)
+        .args(disabled)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;

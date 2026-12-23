@@ -166,3 +166,25 @@ for metrics in (b"18 10 8", b"14 10 -1", b"14 300 8", b"14 10 257"):
     rejected([painter], commands.replace(b"metrics 14 10 8", b"metrics " + metrics), b"invalid field metrics")
 rejected([producer, pair], controls.replace(b"padding=10", b"padding=200"), b"oversized control")
 print("PASS styled input focus, validation, correction and invalid geometry rejection")
+
+# The preview flag targets one stable, initially mounted RSH6 button.
+blocked = "--disabled=clear"
+typed = ["tab", "edit commit Ada"]
+gesture = ["move 360,256", "press 360,256", "release 360,256"]
+disabled, image, _ = replay(controls, typed + gesture, blocked, pair)
+assert all("dirty " not in frame for frame in disabled[-3:])
+assert "value Ada" in disabled[-1] and pixel(image, 320, 256) == "e6e9f2"
+assert "hint Note title" in replay(controls, typed + gesture, pair)[0][-1]
+focus = typed + ["tab", "tab", "activate", "theme dark"]
+disabled, image, _ = replay(controls, focus, pair, blocked)
+assert "dirty " not in disabled[-2] and "value Ada" in disabled[-1]
+assert pixel(image, 304, 256) == "e0dbff" and pixel(image, 320, 256) == "282e40"
+cycle = focus + ["tab", "activate", "tab", "activate"] + gesture
+disabled, _, _ = replay(controls, cycle, pair, blocked)
+assert "Title • Ada" in disabled[-6] and "value Ada" in disabled[-1]
+assert "dirty " not in disabled[-1] and "12 bold Clear" in disabled[-1]
+for key in ("title", "edit", "unknown", ""):
+    rejected([producer, pair, "--disabled=" + key], controls, b"expected initial button key")
+rejected([producer, pair, blocked, blocked], controls, b"duplicate disabled key")
+rejected([producer, blocked], (run / "tasks.rshb").read_bytes(), b"requires RSH6")
+print("PASS disabled button ignores clicks and keys, keeps focus and survives remounting")
