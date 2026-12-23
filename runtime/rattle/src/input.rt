@@ -1,0 +1,100 @@
+//! A single-line editing session belongs to a mounted field, not its signal.
+//! Positions are UTF-8 byte offsets. The presenter supplies shaped hit positions
+//! and grapheme boundaries. Only committed edits can change bound values.
+use crate::{Checked, form, state::Runtime};
+
+#[derive(Default)]
+pub struct Editor {
+    pub slot: Option<usize>,
+    pub dirty: bool,
+    anchor: usize,
+    cursor: usize,
+    pending: String,
+    caret: usize,
+}
+
+fn offset(raw: &str, value: &str) -> Checked<usize> {
+    let n = raw.parse::<usize>().map_err(|_| "invalid: caret")?;
+    if !value.is_char_boundary(n) { return Err("invalid: caret boundary"); }
+    Ok(n)
+}
+
+impl Editor {
+    pub fn sync(&mut self, ui: &Runtime) {
+        let slot = ui.focused_slot().filter(|&i| ui.pool[ui.mounted[i].id].kind == b'I');
+        if self.slot == slot { return; }
+        *self = Self::default();
+        self.slot = slot;
+        if let Some(i) = slot {
+            let key = &ui.form.fields[&ui.mounted[i].id];
+            self.cursor = ui.form.strings[key].len();
+            self.anchor = self.cursor;
+        }
+    }
+
+    pub fn emit(&self, out: &mut String, ui: &Runtime) {
+        if let Some(slot) = self.slot {
+            let row = ui.mounted[slot];
+            let value = &ui.form.strings[&ui.form.fields[&row.id]];
+            out.push_str(&format!("editing {} {} {} {} {} {}{}\n", row.key, self.anchor,
+                self.cursor, self.caret, self.pending.len(), self.pending, value));
+        }
+    }
+
+    fn cancel(&mut self) {
+        self.pending.clear();
+        self.caret = 0;
+        self.dirty = true;
+    }
+
+    pub fn edit(&mut self, ui: &mut Runtime, command: &str) -> Checked<()> {
+        let Some(slot) = self.slot else { return Ok(()); };
+        let key = ui.form.fields[&ui.mounted[slot].id].clone();
+        let value = &ui.form.strings[&key];
+        let (op, arg) = command.split_once(' ').unwrap_or((command, ""));
+        if op == "preedit" {
+            let (pos, text) = arg.split_once(' ').ok_or("invalid: preedit")?;
+            self.cancel();
+            if form::valid(text) {
+                self.caret = offset(pos, text)?;
+                self.pending = text.to_string();
+            }
+            return Ok(());
+        }
+        if op == "cancel" { self.cancel(); return Ok(()); }
+        if op != "commit" && op != "place" && !self.pending.is_empty() { return Ok(()); }
+        let mut lo = self.anchor.min(self.cursor);
+        let mut hi = self.anchor.max(self.cursor);
+        self.dirty = true;
+        match op {
+            "place" => {
+                let (a, b) = arg.split_once(' ').ok_or("invalid: selection")?;
+                self.cancel();
+                self.anchor = offset(a, value)?;
+                self.cursor = offset(b, value)?;
+            }
+            "select" => { self.anchor = 0; self.cursor = value.len(); }
+            "move" | "extend" => {
+                self.cursor = offset(arg, value)?;
+                if op == "move" { self.anchor = self.cursor; }
+            }
+            "erase" | "cut" | "commit" => {
+                if op == "erase" && lo == hi {
+                    let edge = offset(arg, value)?;
+                    lo = lo.min(edge);
+                    hi = hi.max(edge);
+                }
+                self.cancel();
+                let insert = if op == "commit" { arg } else { "" };
+                if op == "commit" && insert.is_empty() { return Ok(()); }
+                let next = format!("{}{}{}", &value[..lo], insert, &value[hi..]);
+                if !form::valid(&next) { return Ok(()); }
+                ui.form.set(&key, &next)?;
+                self.cursor = lo + insert.len();
+                self.anchor = self.cursor;
+            }
+            _ => return Err("invalid: edit command"),
+        }
+        Ok(())
+    }
+}

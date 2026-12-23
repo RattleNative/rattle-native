@@ -4,6 +4,7 @@
 
 mod bundle;
 mod form;
+mod input;
 mod layout;
 mod list;
 mod state;
@@ -25,7 +26,7 @@ fn panel(out: &mut String, r: Bounds, color: &str, radius: i32) {
 
 fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
          color: &str, size: &str, weight: &str) -> Checked<()> {
-    if !form::valid(text) { return Err("unsupported: software label"); }
+    if text.len() > 2048 || text.chars().any(|c| c.is_control()) { return Err("unsupported: software label"); }
     let weight = rule.get("weight").unwrap_or(weight);
     if !matches!(weight, "normal" | "bold") { return Err("unsupported: font weight"); }
     out.push_str(&format!("text {} {} {} {} {} {} {} {}\n", r.x, r.y, r.w, r.h,
@@ -33,7 +34,7 @@ fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
     Ok(())
 }
 
-fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], damage: &[Bounds], scroll: i32, maximum: i32) -> Checked<()> {
+fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &input::Editor, damage: &[Bounds], scroll: i32, maximum: i32) -> Checked<()> {
     let bg = ui.styles.get("canvas", None).get("bg").unwrap_or("#F0F3FA");
     out.push_str(&format!("frame {} {}\n", ui.state, bg));
     for r in damage {
@@ -42,6 +43,7 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], damage: &
         let height = (r.y + r.h).min(area.h) - top;
         if height > 0 { out.push_str(&format!("dirty {} {} {} {}\n", r.x, top, r.w, height)); }
     }
+    editor.emit(out, ui);
     label(out, Bounds { x: 36, y: 12, w: area.w - 72, h: 46 },
           ui.styles.get("title", None), &ui.title, "#1C1F3B", "25", "bold")?;
     panel(out, Bounds { x: area.w / 2 - 18, y: 60, w: 36, h: 4 },
@@ -55,6 +57,16 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], damage: &
     }
     for item in items {
         if matches!(item.kind, b'R' | b'U') || !visible(item.bounds, area) { continue; }
+        if item.kind == b'I' {
+            let value = &ui.form.strings[&ui.form.fields[&item.id]];
+            let r = item.bounds;
+            let hint = value.is_empty();
+            let text = if hint { &ui.pool[item.id].text } else { value };
+            if !form::valid(text) { return Err("unsupported: input label"); }
+            out.push_str(&format!("field {} {} {} {} {} {} {}\n", r.x, r.y, r.w, r.h, item.key,
+                if hint { "hint" } else { "value" }, text));
+            continue;
+        }
         let row = item.task != 0;
         let rule = ui.style(item.key, item.kind);
         let default = match item.kind {
@@ -121,6 +133,7 @@ struct Scene {
     scroll: i32,
     maximum: i32,
     reveal: bool,
+    editor: input::Editor,
 }
 
 impl Scene {
@@ -137,7 +150,14 @@ impl Scene {
 
     fn activate(&mut self, item: Item) -> Checked<()> {
         if item.task == 0 {
-            self.ui.click(item.slot)?;
+            if item.kind == b'I' {
+                self.ui.focus = Some(item.key);
+            } else {
+                match self.ui.click(item.slot) {
+                    Err("invalid: empty task" | "invalid: list full") => return Ok(()),
+                    result => result?,
+                }
+            }
             self.cell = (0, 0);
         } else {
             let op = self.ui.form.templates[&item.id].cells[item.part].action.clone();
@@ -180,6 +200,20 @@ impl Scene {
                 }
             }
             "clear" => self.clear(),
+            _ if line.starts_with("edit ") => {
+                self.editor.edit(&mut self.ui, &line[5..])?;
+                self.reveal = true;
+            }
+            _ if line.starts_with("place ") => {
+                let (point, range) = line[6..].split_once(' ').ok_or("invalid: placement")?;
+                let i = target(self.area, &self.items, point)?.ok_or("invalid: field hit")?;
+                if self.items[i].kind != b'I' { return Err("invalid: field hit"); }
+                self.keyboard = false;
+                self.activate(self.items[i])?;
+                self.editor.sync(&self.ui);
+                self.editor.edit(&mut self.ui, &format!("place {}", range))?;
+                self.reveal = true;
+            }
             "home" => self.scroll = 0,
             "end" => self.scroll = self.maximum,
             "pageup" => self.scroll -= self.area.h - 96,
@@ -207,6 +241,7 @@ impl Scene {
     }
 
     fn paint(&mut self, out: &mut String, previous: Option<(Bounds, i32, i32)>) -> Checked<()> {
+        self.editor.sync(&self.ui);
         let next = match self.arrange() {
             // A deeply nested row may need the original width even at 320 px.
             Err("unsupported: narrow layout" | "unsupported: narrow list") if self.area.w < WINDOW.w => {
@@ -223,10 +258,17 @@ impl Scene {
         } else if previous != Some((self.area, self.scroll, self.maximum)) {
             vec![body]
         } else {
-            let dirty = layout::damage(&self.items, &next, self.area.h);
+            let mut dirty = layout::damage(&self.items, &next, self.area.h);
+            if self.editor.dirty {
+                if let Some(i) = self.editor.slot {
+                    let r = next[i].bounds;
+                    if visible(r, self.area) && !dirty.contains(&r) { dirty.push(r); }
+                }
+            }
             if dirty.len() > 128 { vec![body] } else { dirty }
         };
-        frame(out, &self.ui, self.area, &next, &damage, self.scroll, self.maximum)?;
+        self.editor.dirty = false;
+        frame(out, &self.ui, self.area, &next, &self.editor, &damage, self.scroll, self.maximum)?;
         self.items = next;
         Ok(())
     }
@@ -246,10 +288,9 @@ fn draw() -> Checked<()> {
         .map_err(|_| "invalid: expected UTF-8")?;
     if live && input.len() != limit { return Err("invalid: truncated bundle"); }
     let mut ui = bundle::load(&input)?;
-    if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") && !input.starts_with("RSH5 ") {
+    if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") && !input.starts_with("RSH5 ") && !input.starts_with("RSH4 ") {
         return Err("unsupported: software bundle");
     }
-    if !ui.form.fields.is_empty() { return Err("unsupported: software input"); }
     if live {
         if let Some(arg) = args.next() {
             let n = arg.strip_prefix("--demo-rows=").and_then(|s| s.parse::<usize>().ok())
@@ -263,7 +304,7 @@ fn draw() -> Checked<()> {
         }
     }
     let mut scene = Scene { ui, area: WINDOW, items: Vec::new(), keyboard: false,
-        cell: (0, 0), scroll: 0, maximum: 0, reveal: false };
+        cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default() };
     let mut out = String::new();
     scene.paint(&mut out, None)?;
     if live {
@@ -272,7 +313,7 @@ fn draw() -> Checked<()> {
             print!("{}", out);
             out.clear();
             let mut line = String::new();
-            if io::stdin().lock().take(32).read_line(&mut line).map_err(|_| "invalid: gesture")? == 0 {
+            if io::stdin().lock().take(560).read_line(&mut line).map_err(|_| "invalid: gesture")? == 0 {
                 return Ok(());
             }
             let previous = (scene.area, scene.scroll, scene.maximum);

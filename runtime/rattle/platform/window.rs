@@ -78,7 +78,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
     let mut frames = Frames::open(BufReader::new(
         child.stdout.take().ok_or("missing producer output")?,
     ))?;
-    let (state, damage) = frames.next()?.ok_or("missing initial frame")?;
+    let (state, damage) = frames.next_frame()?.ok_or("missing initial frame")?;
     let vp = frames.canvas.viewport();
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
@@ -100,7 +100,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             pressed = None;
             logical = size;
             writeln!(input, "resize {} {}", size.0, size.1)?;
-            frames.next()?.ok_or("missing resize frame")?;
+            frames.next_frame()?.ok_or("missing resize frame")?;
             let full = frames.canvas.viewport().full();
             present(&mut frames.canvas, window.surface(&events)?, &[full])?;
         }
@@ -182,7 +182,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
         // A keyboard action can replace the button under a held pointer.
         pressed = None;
         writeln!(input, "{request}")?;
-        let (state, damage) = frames.next()?.ok_or("missing event frame")?;
+        let (state, damage) = frames.next_frame()?.ok_or("missing event frame")?;
         let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
         eprintln!("{kind} state {state} pixels {copied}");
     }

@@ -1,6 +1,6 @@
 //! Render the private command stream from //runtime/rattle:software to one PPM.
 //! No bundle loader, event handling, or UI state machine in this process.
-mod frames;
+pub mod frames;
 use frames::{Frames, Result};
 use rattle_native::desktop::drawing::Canvas;
 use std::io::{self, Read, Write};
@@ -10,7 +10,7 @@ const LIMIT: u64 = 4 * 1024 * 1024;
 fn render(input: &str, check: bool) -> Result<Canvas> {
     let mut stream = Frames::open(input.as_bytes())?;
     let mut frames = 0;
-    while let Some((state, damage)) = stream.next()? {
+    while let Some((state, damage)) = stream.next_frame()? {
         if frames >= 65 {
             return Err("too many frames".into());
         }

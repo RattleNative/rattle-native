@@ -1,4 +1,6 @@
 //! One bounded command reader shared by the offline and live presenters.
+pub mod field;
+use field::{Editing, Field};
 use rattle_native::desktop::drawing::{Bounds, Canvas, Font, Pixels, Slot, Viewport};
 use std::io::{BufRead, Read};
 
@@ -61,10 +63,10 @@ fn clipped_rect(words: &[&str], clip: Pixels) -> Result<(Bounds, Bounds)> {
 
 fn line(reader: &mut impl BufRead) -> Result<Option<String>> {
     let mut text = String::new();
-    if reader.take(642).read_line(&mut text)? == 0 {
+    if reader.take(2178).read_line(&mut text)? == 0 {
         return Ok(None);
     }
-    if !text.ends_with('\n') || text.len() > 641 {
+    if !text.ends_with('\n') || text.len() > 2177 {
         return Err("oversized or unterminated command".into());
     }
     text.pop();
@@ -88,6 +90,8 @@ fn viewport(header: &str) -> Result<Viewport> {
 pub struct Frames<R> {
     reader: R,
     pub canvas: Canvas,
+    pub editing: Option<Editing>,
+    pub fields: Vec<Field>,
     initial: bool,
 }
 
@@ -99,10 +103,12 @@ impl<R: BufRead> Frames<R> {
             reader,
             canvas: Canvas::new(vp)?,
             initial: true,
+            editing: None,
+            fields: Vec::new(),
         })
     }
 
-    pub fn next(&mut self) -> Result<Option<(u8, Vec<Pixels>)>> {
+    pub fn next_frame(&mut self) -> Result<Option<(u8, Vec<Pixels>)>> {
         let Some(mut header) = line(&mut self.reader)? else {
             return Ok(None);
         };
@@ -126,10 +132,19 @@ impl<R: BufRead> Frames<R> {
         let mut damage = Vec::new();
         let mut slot = 0;
         let mut clip = None;
+        self.editing = None;
+        self.fields.clear();
         loop {
             let line = line(&mut self.reader)?.ok_or("incomplete frame")?;
             if line == "end" {
                 break;
+            }
+            if let Some(body) = line.strip_prefix("editing ") {
+                if slot != 0 || self.editing.is_some() {
+                    return Err("unexpected editor".into());
+                }
+                self.editing = Some(Editing::parse(body)?);
+                continue;
             }
             // Preserve every space in the last field of a text command.
             let words: Vec<_> = line.splitn(9, ' ').collect();
@@ -154,6 +169,16 @@ impl<R: BufRead> Frames<R> {
                 (b, b)
             };
             match words.as_slice() {
+                ["field", ..] => {
+                    self.fields.push(Field::record(
+                        canvas,
+                        slot,
+                        b,
+                        coverage,
+                        &line,
+                        self.editing.as_ref(),
+                    )?);
+                }
                 ["fill", _, _, _, _, ink, radius] => {
                     let radius = radius.parse::<u16>()?;
                     let ink = color(ink)?;
@@ -165,7 +190,7 @@ impl<R: BufRead> Frames<R> {
                     let ink = color(ink)?;
                     let size = size.parse::<u8>()?;
                     if !(8..=160).contains(&size)
-                        || label.len() > 512
+                        || label.len() > 2048
                         || label.chars().any(char::is_control)
                     {
                         return Err("invalid label".into());

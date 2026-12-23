@@ -99,7 +99,7 @@ invoke([producer], bad, b"patch disagrees")
 invoke([producer], bundle("form"), b"unsupported: software bundle")
 tall = b"RSH2 1 Tall\nN T Row\nS " + b" ".join(f"{n}:0:0".encode() for n in range(1, 12)) + b"\n"
 assert b"clip 0 72 600 348" in invoke([producer], tall).stdout
-invoke([producer], bundle("tasks"), b"unsupported: software input")
+assert b"field 44 134 " in invoke([producer], bundle("tasks")).stdout
 invoke([producer, add, "600,1"], bundle("counter"), b"outside viewport")
 invoke([producer, *([add] * 65)], bundle("counter"), b"too many clicks")
 invoke([producer], bundle("styled").replace(b"weight=bold", b"weight=medium"), b"font weight")
@@ -202,6 +202,56 @@ invoke([painter], first + b"viewport 4097 420\n", b"oversized viewport")
 invoke([painter], first + b"viewport 900 630\n", b"missing resize frame")
 invoke([painter], first + b"viewport 900 630\n" + one_stream[len(first):], b"initial full damage")
 print("PASS responsive geometry, resized hit testing, full damage and viewport bounds")
+
+# Pending text, cursor and selection belong only to the focused mount.
+mirror = bundle("mirror")
+commands = ["tab", "edit preedit 2 ni", "edit commit 你", "edit commit 好é",
+            "edit extend 3", "edit preedit 3 字音", "edit cancel", "edit cut",
+            "edit preedit 1 x", "tab", "edit commit  好 ", "edit select", "edit commit 字",
+            "edit move 0", "edit erase 3", "clear", "edit commit ignored"]
+fields, _ = events(mirror, commands, [0] * (len(commands) + 1))
+assert "editing 1 0 0 2 2 ni\n" in fields[2] and "Result • ni" not in fields[2]
+assert [l for l in fields[2].splitlines() if l.startswith("dirty ")] == ["dirty 44 82 512 44"]
+assert fields[3].count(" value 你\n") == 2 and "Result • 你\n" in fields[3]
+assert "editing 1 9 3 3 6 字音你好é\n" in fields[6] and "Result • 你好é\n" in fields[6]
+assert fields[5] == fields[7] and "Result • 你\n" in fields[8]
+assert "editing 2 3 3 0 0 你\n" in fields[10] and "editing 2 8 8 0 0 你 好 \n" in fields[11]
+assert "Result • 字\n" in fields[13] and "editing 2 0 0 0 0 \n" in fields[15]
+assert "editing " not in fields[16] and "ignored" not in fields[17]
+long_word = "a" * 509 + "字"
+edge, _ = events(mirror, ["tab", "edit commit " + long_word, "edit commit x",
+                          "resize 320 420", "edit move 0", "edit extend 512", "edit cut"], [0] * 8)
+assert "editing 1 512 512 0 0 " + long_word in edge[2] and edge[3].count(long_word) == 4
+assert "editing 1 0 0 0 0 \n" in edge[7]
+session = [producer, "--live", str(len(mirror))]
+prefix = mirror + "tab\nedit commit 字\n".encode()
+good = invoke(session, prefix).stdout
+for bad in ["edit move 1", "edit extend 4", "edit preedit 2 字", "place 50,100 1 3",
+            "place 50,230 0 0", "edit unknown"]:
+    result = subprocess.run(session, input=prefix + (bad + "\n").encode(), capture_output=True, timeout=5)
+    assert result.returncode == 2 and b"invalid:" in result.stderr and result.stdout == good, bad
+for invalid, error in [(b"editing 1 0 1 0 0 ", b"invalid editor offsets"),
+                       (b"editing 1 0 0 0 1 ", b"invalid composition"),
+                       (b"editing 1 0 0 0 0 x", b"field value mismatch")]:
+    invoke([painter], good.replace(b"editing 1 3 3 0 0 ", invalid), error)
+print("PASS shared fields, preedit isolation, selection, 512-byte limit and invalid UTF-8 offsets")
+
+tasks = bundle("tasks")
+add_task = "310,100 310,100"
+created, _ = events(tasks, [add_task, "tab", "edit commit 中文", add_task], [0] * 5)
+assert "0 open" in created[1] and "1 open" in created[4] and "#1  中文" in created[4]
+assert "2 hint New task" in created[4]
+search = ["place 80,150 0 0", "edit preedit 5 10000", "edit commit 10000", "310,152 310,152",
+          "place 80,100 0 0", "edit commit Full", add_task]
+stream = invoke([producer, "--live", str(len(tasks)), "--demo-rows=10000"],
+                tasks + "".join(cmd + "\n" for cmd in search).encode()).stdout
+results = stream.decode().split("\nend\n")[:-1]
+assert [r.count("  Task ") for r in results] == [4, 4, 4, 1, 4, 4, 4, 4]
+assert "editing 5 0 0 5 5 10000" in results[2] and "#10000  Task 10000" in results[3]
+assert "2 value Full" in results[-1] and "10000 open" in results[-1]
+invoke([painter, "--check"], stream)
+print("PASS empty/full draft handling and live filtering of 10,000 rows only on commit")
+
 
 for binary in (producer, painter):
     dynamic = subprocess.check_output(["readelf", "-d", binary])
