@@ -1,6 +1,7 @@
-// Equal-width Row children, vertical root and Columns.
+// Rows share free width. The root and Columns stack children vertically.
 // Static entries retain their mounted slots. Row controls follow the static entries.
 use crate::state::Runtime;
+use crate::style::Style;
 use crate::tokens::{self, CONTROL_HEIGHT, GAP, MIN_ACTION_WIDTH, PANEL_PADDING};
 use crate::Checked;
 
@@ -35,27 +36,106 @@ pub struct Item {
     stacked: bool,
 }
 
+fn length(rule: &Style, name: &str, default: i32) -> i32 {
+    rule.get(name).and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+fn offset(mode: &str, spare: i32, index: i32, count: i32) -> i32 {
+    match mode {
+        "center" => spare / 2,
+        "end" => spare,
+        "between" if count > 1 => spare * index / (count - 1),
+        _ => 0,
+    }
+}
+
+// Fixed widths have identical lower and upper bounds. Share the remaining
+// space equally, redistributing space released by capped siblings. Searching
+// for the largest feasible share also handles mixed lower and upper bounds.
+fn row_widths(ui: &Runtime, parent: usize, available: i32) -> Checked<(Vec<i32>, i32)> {
+    let mut limits = Vec::new();
+    let mut constrained = false;
+    let mut minimum = 0;
+    for row in &ui.mounted {
+        if row.parent != parent { continue; }
+        let rule = ui.style(row.key, ui.pool[row.id].kind);
+        let fixed = length(rule, "width", 0);
+        let high = length(rule, "max-w", 4096);
+        let (lo, hi) = if fixed > 0 { (fixed, fixed) }
+            else { (length(rule, "min-w", 48.min(high)), high) };
+        constrained |= fixed > 0 || rule.get("min-w").is_some() || rule.get("max-w").is_some();
+        limits.push((lo, hi));
+        minimum += lo;
+    }
+    if minimum > available { return Err("unsupported: narrow layout"); }
+    let mut widths = Vec::new();
+    let mut share = available / limits.len() as i32;
+    if constrained {
+        let mut low = 0;
+        let mut high = available;
+        while low < high {
+            let candidate = (low + high + 1) / 2;
+            let mut used = 0;
+            for &(lo, hi) in &limits { used += candidate.clamp(lo, hi); }
+            if used <= available { low = candidate; } else { high = candidate - 1; }
+        }
+        share = low;
+    }
+    let mut spare = available;
+    for &(lo, hi) in &limits {
+        let w = share.clamp(lo, hi);
+        widths.push(w);
+        spare -= w;
+    }
+    // Unconstrained rows historically leave rounding pixels at the end.
+    if constrained {
+        for (i, &(lo, hi)) in limits.iter().enumerate() {
+            if spare > 0 && lo <= share && share < hi {
+                widths[i] += 1;
+                spare -= 1;
+            }
+        }
+    }
+    Ok((widths, spare))
+}
+
 fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
-         across: bool, left: i32, top: i32, width: i32, gap: i32, responsive: bool) -> Checked<i32> {
+         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool) -> Checked<i32> {
     let count = ui.mounted.iter().filter(|row| row.parent == parent).count() as i32;
-    if count == 0 { return Ok(0); }
-    let w = if across { (width - gap * (count - 1)) / count } else { width };
-    if w < 48 { return Err("unsupported: narrow layout"); }
+    if count == 0 { return Ok(minimum); }
+    let gap = length(group, "gap", GAP);
+    let align = group.get("align").unwrap_or("start");
+    let justify = group.get("justify").unwrap_or("start");
+    let (widths, spare) = if across {
+        row_widths(ui, parent, width - gap * (count - 1))?
+    } else { (Vec::new(), 0) };
+    let start = items.len();
     let mut height = 0;
-    let mut x = left;
+    let mut advance = 0;
+    let mut index = 0;
     for (slot, row) in ui.mounted.iter().enumerate() {
         if row.parent != parent { continue; }
         let kind = ui.pool[row.id].kind;
         let style = ui.style(row.key, kind);
-        let inner_gap = style.get("gap").and_then(|n| n.parse::<i32>().ok()).unwrap_or(GAP);
-        let pad = style.get("padding").and_then(|n| n.parse::<i32>().ok()).unwrap_or(PANEL_PADDING);
+        let pad = length(style, "padding", if kind == b'R' { 0 } else { PANEL_PADDING });
+        let w = if across { widths[index] } else {
+            length(style, "width", width).clamp(length(style, "min-w", 1), length(style, "max-w", 4096))
+        };
+        if w > width || w < 1 || (kind == b'I' && w < 36) || (kind == b'B' && w < 16) {
+            return Err("unsupported: narrow layout");
+        }
+        let x = left + if across { advance + offset(justify, spare, index as i32, count) }
+            else { offset(align, width - w, 0, 1) };
         let y = if across { top } else { top + height };
         let mut bounds = Bounds { x, y, w, h: 0 };
         items.push(Item { bounds, slot, task: 0, part: 0, key: row.key, id: row.id, kind, depth, focused: false,
             revision: ui.form.version(row.id), control: Control::Normal, stacked: false });
         bounds.h = match kind {
-            b'R' => place(ui, items, row.key, depth + 1, true, x, y, w, inner_gap, responsive)?,
-            b'C' => 2 * pad + place(ui, items, row.key, depth + 1, false, x + pad, y + pad, w - 2 * pad, inner_gap, responsive)?,
+            b'R' | b'C' => {
+                let min_h = (length(style, "min-h", 0) - 2 * pad).max(0);
+                2 * pad + place(ui, items, row.key, depth + 1, kind == b'R',
+                    x + pad, y + pad, w - 2 * pad, style, min_h, responsive)?
+            }
             b'U' => {
                 let template = &ui.form.templates[&row.id];
                 let n = template.len(&ui.form.lists[&template.source]) as i32;
@@ -89,13 +169,30 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
         }
         items[slot].bounds = bounds;
         if across {
-            x += w + gap;
+            advance += w + gap;
             height = height.max(bounds.h);
         } else {
             height += bounds.h + gap;
         }
+        index += 1;
     }
-    Ok(if across { height } else { height - gap })
+    if !across { height -= gap; }
+    let total = height.max(minimum);
+    // Mounted nodes are in preorder. Translate every descendant by the
+    // direct child's offset before focus, scrolling and damage are computed.
+    if (across && align != "start") || (!across && total > height && justify != "start") {
+        let mut dy = 0;
+        let mut child = 0;
+        for item in &mut items[start..] {
+            if item.depth == depth {
+                dy = if across { offset(align, total - item.bounds.h, 0, 1) }
+                    else { offset(justify, total - height, child, count) };
+                child += 1;
+            }
+            item.bounds.y += dy;
+        }
+    }
+    Ok(total)
 }
 
 fn row_height(column: usize, stacked: bool) -> i32 {
@@ -226,7 +323,7 @@ pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usi
     let margin = (viewport.w * 44 / 600).clamp(16, 44);
     let width = (viewport.w - 2 * margin).min(760);
     let left = (viewport.w - width) / 2;
-    let height = place(ui, &mut items, 0, 0, false, left, 82, width, GAP, previous.is_some())?;
+    let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0, previous.is_some())?;
     let limit = (height + 106 - viewport.h).max(0);
     if !reveal {
         if let Some(old) = previous {

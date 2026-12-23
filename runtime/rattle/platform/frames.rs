@@ -9,6 +9,20 @@ use tokens::Theme;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+pub fn label_font(size: &str, weight: &str, label: &str) -> Result<Font<'static>> {
+    let size = size.parse::<u8>()?;
+    if !(8..=160).contains(&size) || label.len() > 2048 || label.chars().any(char::is_control) {
+        return Err("invalid label".into());
+    }
+    let mut font = Font::new("Sans", size.into());
+    font.bold = match weight {
+        "bold" => true,
+        "normal" => false,
+        _ => return Err("invalid font weight".into()),
+    };
+    Ok(font)
+}
+
 fn color(word: &str) -> Result<u32> {
     let hex = word.strip_prefix('#').ok_or("expected #RRGGBB")?;
     if hex.len() != 6 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -209,24 +223,27 @@ impl<R: BufRead> Frames<R> {
                         layer.fill(b, radius.into(), ink)
                     })?;
                 }
-                ["text", _, _, _, _, ink, size, weight, label] => {
+                [
+                    "text" | "text-start" | "text-end",
+                    _,
+                    _,
+                    _,
+                    _,
+                    ink,
+                    size,
+                    weight,
+                    label,
+                ] => {
                     let ink = color(ink)?;
-                    let size = size.parse::<u8>()?;
-                    if !(8..=160).contains(&size)
-                        || label.len() > 2048
-                        || label.chars().any(char::is_control)
-                    {
-                        return Err("invalid label".into());
-                    }
-                    let mut font = Font::new("Sans", size.into());
-                    font.bold = match *weight {
-                        "bold" => true,
-                        "normal" => false,
-                        _ => return Err("invalid font weight".into()),
-                    };
+                    let font = label_font(size, weight, label)?;
                     let run = context.layout(label, font)?;
                     let (w, h) = run.size();
-                    let origin = (b.x + (b.w - w) / 2., b.y + (b.h - h) / 2.);
+                    let x = match words[0] {
+                        "text-start" => b.x,
+                        "text-end" => b.x + b.w - w,
+                        _ => b.x + (b.w - w) / 2.,
+                    };
+                    let origin = (x, b.y + (b.h - h) / 2.);
                     canvas.set_layer(Slot::Content(slot), coverage, |layer| {
                         layer.text(origin, &run, ink)
                     })?;

@@ -33,7 +33,12 @@ fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
     // The software font API has two weights.
     let weight = if weight == "semibold" { "bold" } else { weight };
     if !matches!(weight, "normal" | "bold") { return Err("unsupported: font weight"); }
-    out.push_str(&format!("text {} {} {} {} {} {} {} {}\n", r.x, r.y, r.w, r.h,
+    let op = match rule.get("text-align") {
+        Some("start") => "text-start",
+        Some("end") => "text-end",
+        _ => "text",
+    };
+    out.push_str(&format!("{} {} {} {} {} {} {} {} {}\n", op, r.x, r.y, r.w, r.h,
         rule.get("color").unwrap_or(color), rule.get("size").unwrap_or(size), weight, text));
     Ok(())
 }
@@ -198,8 +203,9 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
             bounds.w = item.bounds.w - 2 * inset;
         }
         if item.control == Control::Disabled {
-            label(out, bounds, &style::Style::default(), &value, palette.on_disabled,
-                rule.get("size").unwrap_or(size), rule.get("weight").unwrap_or(weight))?;
+            let mut muted = rule.clone();
+            muted.values.remove("color");
+            label(out, bounds, &muted, &value, palette.on_disabled, size, weight)?;
         } else if !row && item.kind == b'T' && rule.get("color").is_none() {
             label(out, bounds, rule, &value, text_ink(ui, *item, color), size, weight)?;
         } else {
