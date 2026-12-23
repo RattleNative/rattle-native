@@ -63,6 +63,7 @@ function convert(property, value, hover, dark) {
       return [hover ? "hover" : colors.get(property), formatHex(color).toUpperCase()];
     }
   }
+  if (property === "width" && value === "fit-content") return ["width", "fit-content"];
   if (lengths.has(property)) return [lengths.get(property), pixels(value)];
   if (property === "font-weight") {
     return [

@@ -30,7 +30,7 @@ export async function createTranslator(path, engine) {
     snapshot = api = program = undefined;
   }
 
-  async function build({ themePair = false } = {}) {
+  async function build({ themePair = false, measure } = {}) {
     if (statSync(source).size > 65536) throw new Error("expected TSX up to 64 KiB");
     const settings = readFileSync(config, "utf8");
     const declarations = new Map([types, bindings].map(file => [file, readFileSync(file, "utf8")]));
@@ -87,11 +87,11 @@ export async function createTranslator(path, engine) {
       for (const { file } of modules) check(program.getSemanticDiagnostics(file.fileName));
       if (modules.some(({ file }) => /className|styled/.test(file.text))) await designSystem();
       const commands = program.getSourceFile(bindings);
-      const light = lower(modules, ast, commands);
+      const light = lower(modules, ast, commands, measure);
       if (!themePair) return light;
       // Reuse the checked AST. Each lowering resolves its own component recipes.
       for (const mod of modules) mod.exports.clear();
-      return { ...light, dark: lower(modules, ast, commands, true) };
+      return { ...light, dark: lower(modules, ast, commands, measure, true) };
     } finally {
       // Do not retain cached contents of files that can now change outside
       // the watch set. A later import must read them from disk again.
@@ -114,12 +114,13 @@ export async function translate(path, engine) {
 }
 
 // Only explicit syntax is lowered. No eval, JSX runtime or user module loading.
-function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, dark = false) {
+function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = false) {
   const declarations = [],
     components = [],
     view = [];
   const screens = new Map(),
     styles = new Map(),
+    fits = new Map(),
     names = new Set(),
     signals = new Set(),
     lists = new Set(),
@@ -910,6 +911,17 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, dark = false) {
     if (css || styled || parts?.props.size) {
       const props = resolveStyle(styled, take, css);
       if (parts) for (const [k, v] of parts.props) props.set(k, v);
+      if (props.get("width") === "fit-content") {
+        if (!["Button", "Text"].includes(tag) || children.some(c =>
+          c.kind !== K.JsxText && c.expression?.kind !== K.StringLiteral))
+          fail(open, "w-fit requires a literal Button or Text label");
+        const raw = text(children, n, tag);
+        const label = tag === "Text" ? raw.slice("text ".length) : raw;
+        // Intern equal declarations for a key reused on disjoint screens.
+        const id = tag + ":" + label;
+        if (!fits.has(id)) fits.set(id, { label, role: tag.toLowerCase() });
+        props.set("width", fits.get(id));
+      }
       if (tag === "App") addStyle(css, "panel", props);
       else {
         if (!key && !(scope && depth === 0)) key = "__tw" + ++nextKey;
@@ -1174,6 +1186,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, dark = false) {
   }
   for (const mod of modules) lowerModule(mod, mod === modules.at(-1));
   if (!title) fail(file, "missing export default <App>");
+  if (fits.size) resolveWidths(styles, measure);
   const rules = Array.from(styles, ([selector, rule]) => [
     rule.n,
     "style " + selector + " " + Array.from(rule.values, ([k, v]) => k + "=" + v).join(" "),
@@ -1189,4 +1202,36 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, dark = false) {
     source: lines.map(([, s]) => s + "\n").join(""),
     locations: lines.map(([node]) => location(node)),
   };
+}
+
+// Keep the portable stylesheet numeric. Measure only final, mounted style
+// declarations, after component expansion and instance overrides.
+function resolveWidths(styles, measure) {
+  const requests = [];
+  for (const { n, values } of styles.values()) {
+    const fit = values.get("width");
+    if (typeof fit !== "object") continue;
+    if (!measure) fail(n, "w-fit requires --measure=PATH_TO_RATTLE_FRAME");
+    const base = styles.get(fit.role)?.values;
+    const get = key => values.get(key) ?? base?.get(key);
+    const button = fit.role === "button";
+    const size = get("size") ?? (button ? "17" : "18");
+    const weight = get("weight") ?? (button ? "bold" : "normal");
+    const padding = Number(get("padding") ?? 0);
+    const min = Number(get("min-w") ?? 1), max = Number(get("max-w") ?? 4096);
+    if (get("font") || !/^\d+$/.test(size) || !["normal", "semibold", "bold"].includes(weight)
+        || ![padding, min, max].every(Number.isInteger) || /[\x00-\x1f\x7f]/.test(fit.label))
+      fail(n, "unsupported w-fit font, label or dimensions");
+    const inset = Math.max(padding, (button ? 4 : 0) + (get("border") ? 1 : 0));
+    const line = [size, weight === "semibold" ? "bold" : weight, fit.label].join(" ");
+    requests.push({ line, inset, min, max, values, n });
+  }
+  if (!requests.length) return;
+  const widths = measure(requests.map(r => r.line));
+  if (widths.length !== requests.length) fail(requests[0].n, "wrong number of label measurements");
+  for (const [i, { values, inset, min, max, n }] of requests.entries()) {
+    const width = widths[i];
+    if (!Number.isSafeInteger(width) || width < 0) fail(n, "invalid label measurement");
+    values.set("width", String(Math.max(min, Math.min(max, width + 2 * inset))));
+  }
 }

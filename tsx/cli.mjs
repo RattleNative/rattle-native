@@ -3,7 +3,26 @@ import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { createTranslator } from "./frontend.mjs";
 
-const [file, compiler, mode] = process.argv.slice(2);
+const [file, compiler, ...options] = process.argv.slice(2);
+const mode = options.find(arg => !arg.startsWith("--measure="));
+const tool = options.find(arg => arg.startsWith("--measure="))?.slice("--measure=".length);
+
+// Both palettes share metrics. Launch the drawing host once per distinct batch.
+function measurements(path) {
+  let previous, widths;
+  return lines => {
+    const input = lines.join("\n") + "\n";
+    if (previous === input) return widths;
+    const result = spawnSync(path, ["--measure"], { input, encoding: "utf8", timeout: 30000 });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(result.stderr.trim() || "label measurement failed");
+    if (!/^(?:[0-9]+\n)+$/.test(result.stdout)) throw new Error("invalid label measurements");
+    previous = input;
+    widths = result.stdout.trimEnd().split("\n").map(Number);
+    return widths;
+  };
+}
+
 function compileSource({ source, locations }) {
   if (!compiler) return source;
   const result = spawnSync(compiler, [], { input: source, encoding: "utf8", maxBuffer: 5 * 1024 * 1024 });
@@ -19,7 +38,7 @@ function compileSource({ source, locations }) {
 
 async function compile(translator) {
   const themePair = mode === "--theme-pair";
-  const light = await translator.build({ themePair });
+  const light = await translator.build({ themePair, measure: tool && measurements(tool) });
   const bundle = compileSource(light);
   if (!themePair) return bundle;
   if (!bundle.startsWith("RSH6 ")) throw new Error("--theme-pair requires a styled RSH6 app");
@@ -31,6 +50,9 @@ async function compile(translator) {
 
 let translator;
 try {
+  if (options.length !== Number(Boolean(mode)) + Number(Boolean(tool)) ||
+      (mode && !["--theme-pair", "--worker"].includes(mode)))
+    throw new Error("expected --theme-pair or --worker and optional --measure=PATH");
   translator = await createTranslator(file);
   if (mode === "--worker") {
     // One request at a time. Length framing keeps arbitrary UTF-8 and diagnostics intact.

@@ -81,3 +81,37 @@ for invalid in [row("", "width=380", "min-w=180"), row("", "min-w=90 max-w=80"),
     rejected = subprocess.run([producer], input=invalid, capture_output=True, timeout=5)
     assert rejected.returncode and not rejected.stdout and rejected.stderr
 print("PASS nested cross-axis alignment, text origins, narrow fallback and impossible bounds")
+
+# Compare host-shaped text to the actual portable widths, without assuming
+# that the fonts on CI match a developer's workstation.
+batch = "12 bold Draft\n14 bold Preview note\n14 bold Edit\n14 normal iii\n14 normal WWW\n"
+badge, preview, edit, thin, wide = map(int, subprocess.check_output(
+    [painter, "--measure"], input=batch.encode(), timeout=10).splitlines())
+assert thin < wide
+for bad in (b"14 normal Good\n0 normal Bad\n", b"16 medium Bad\n", b"12 bold Hello\tworld\n",
+            b"14 normal Test\n" * 257):
+    result = subprocess.run([painter, "--measure"], input=bad, capture_output=True, timeout=10)
+    assert result.returncode and not result.stdout
+data = (run / "layout.pair").read_bytes()
+pair = ("--theme-pair",)
+for key, w in [("status", badge + 16), ("preview", preview + 20), ("edit", max(64, edit + 20))]:
+    rules = [line.split() for line in data.decode().splitlines() if line.startswith(f"Y @{key} ")]
+    assert len(rules) == 2 and all(f"width={w}" in rule for rule in rules)
+assert b"fit-content" not in data
+print("PASS native font measurements, padding, minimums and identical theme geometry")
+
+steps = ["resize 320 420", "tab", "edit commit 你好"]
+small, _ = draw(data, *steps, options=pair)
+assert "field 64 214 384 40 " in small[0] and "fill 456 217 80 34 " in small[0]
+assert "field 43 214 146 40 " in small[1] and "fill 197 217 80 34 " in small[1]
+assert f"fill {257 - preview} 278 {preview + 20} 40 " in small[1]
+assert "dirty 43 214 146 40" in small[-1] and small[-1].count("dirty ") == 1
+for x, y in [(196, 217), (197, 216), (197, 251), (277, 250)]:
+    assert "value 你好" in draw(data, *steps, f"{x},{y} {x},{y}", options=pair)[0][-1]
+assert "hint Note title" in draw(data, *steps, "276,250 276,250", options=pair)[0][-1]
+preview_click = f"{257 - preview},278"
+frames, image = draw(data, *steps, f"{preview_click} {preview_click}", "theme toggle", "276,317 276,317",
+                     "resize 600 420", options=pair)
+assert "Title • 你好" in frames[4] and "value 你好" in frames[-1]
+assert draw(data, "tab", "edit commit 你好", "clear", "theme dark", options=pair)[1] == image
+print("PASS responsive field, exact click edges, navigation and dark resize round trip")

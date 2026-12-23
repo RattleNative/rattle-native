@@ -43,3 +43,32 @@ test("theme pairs preserve explicit RGB even when it matches a semantic color", 
     }
   }
 });
+
+test("measured labels use final recipe metrics and numeric widths in both palettes", async () => {
+  let reference;
+  for (const engine of ["tsgo", "tsrs"]) {
+    const t = await createTranslator("examples/layout.tsx", engine);
+    try {
+      await assert.rejects(t.build(), /w-fit requires --measure/);
+      await assert.rejects(t.build({ measure: () => [] }), /wrong number/);
+      await assert.rejects(t.build({ measure: () => [10, -1, 20] }), /invalid label measurement/);
+      const result = await t.build({
+        themePair: true,
+        measure(lines) {
+          assert.deepEqual(lines, ["12 bold Draft", "14 bold Preview note", "14 bold Edit"]);
+          return [36, 92, 26];
+        },
+      });
+      for (const { source } of [result, result.dark]) {
+        assert.match(source, /style @status .*width=52\n/);
+        assert.match(source, /style @preview .*width=112\n/);
+        assert.match(source, /style @edit .*width=64 min-w=64/);
+        assert.doesNotMatch(source, /fit-content|\[object Object\]/);
+      }
+      reference ??= result;
+      assert.deepEqual(result, reference);
+    } finally {
+      t.close();
+    }
+  }
+});

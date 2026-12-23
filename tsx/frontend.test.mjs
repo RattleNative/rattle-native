@@ -262,6 +262,7 @@ test("reject dynamic expressions and executable statements instead of evaluating
   for (const [expr, why] of [
     ['<Text className={"p-" + 2}>Hi</Text>', /single-line string/],
     ['<Text className="md:text-lg">Hi</Text>', /unsupported Tailwind/],
+    ['<Text className="w-fit">{n.value}</Text>', /w-fit requires a literal/],
     ["<Text>{n.value + 1}</Text>", /signal.value/],
     ["<Button onClick={() => { n.add(1); }}>Go</Button>", /zero-argument/],
     ["<Button onClick={() => n.add(1.2)}>Go</Button>", /integer/],
