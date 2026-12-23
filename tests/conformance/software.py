@@ -1,5 +1,6 @@
 """Send the same synthetic bundles through Rattle layout and software painting."""
 from pathlib import Path
+import select
 import subprocess
 import sys
 
@@ -112,6 +113,25 @@ print("PASS rejected bad patch, unsupported features, invalid clicks, malformed 
 # by down/up pairs. Only batch mode has a 64-click limit.
 counter = bundle("counter")
 live = [producer, "--live", str(len(counter))]
+# The real presenter waits for each frame before writing the next gesture.
+# Sending all requests and EOF at once would hide a buffering deadlock.
+with subprocess.Popen(live, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as session:
+    try:
+        first = invoke([producer], counter).stdout
+        for request, expected in [(counter, first), (b"44,202 44,202\n", one_stream[len(first):])]:
+            assert session.stdin.write(request) == len(request)
+            actual = bytearray()
+            while len(actual) < len(expected):
+                assert select.select([session.stdout], [], [], 5)[0], "frame blocked before EOF"
+                chunk = session.stdout.read(len(expected) - len(actual))
+                assert chunk, "early exit"
+                actual.extend(chunk)
+            assert actual == expected
+        session.stdin.close()
+        assert session.wait(timeout=5) == 0
+    finally:
+        if session.poll() is None:
+            session.kill()
 gestures = b"44,202 555,297\n43,202 44,202\n44,202 555,245\n"
 actual = invoke(live, counter + gestures).stdout
 assert actual == invoke([producer, "0,0", "0,0", add], counter).stdout
