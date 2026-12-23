@@ -14,6 +14,7 @@ mod tokens;
 
 use layout::{Bounds, Control, Item, WINDOW};
 use state::Runtime;
+use tokens::Theme;
 use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
 
@@ -63,10 +64,12 @@ fn surface(color: &str, control: Control, palette: &tokens::Palette) -> String {
     result
 }
 
-fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &input::Editor, damage: &[Bounds], scroll: i32, maximum: i32) -> Checked<()> {
-    let palette = &tokens::LIGHT;
+fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &input::Editor, theme: Theme, damage: &[Bounds], scroll: i32, maximum: i32) -> Checked<()> {
+    let palette = &theme.palette();
+    // Leave light frames byte-for-byte compatible with existing captures.
+    let mode = if theme == Theme::Dark { " dark" } else { "" };
     let bg = ui.styles.get("canvas", None).get("bg").unwrap_or(palette.background);
-    out.push_str(&format!("frame {} {}\n", ui.state, bg));
+    out.push_str(&format!("frame {} {}{}\n", ui.state, bg, mode));
     for r in damage {
         // Row damage may extend under the fixed title or past the bottom.
         let top = if *r == area || (r.y == 0 && r.h == 72) { 0 } else { r.y.max(72) };
@@ -171,6 +174,8 @@ fn target(area: Bounds, items: &[Item], point: &str) -> Checked<Option<usize>> {
 
 struct Scene {
     ui: Runtime,
+    theme: Theme,
+    painted_theme: Theme,
     area: Bounds,
     items: Vec<Item>,
     keyboard: bool,
@@ -264,6 +269,13 @@ impl Scene {
         }
         match line {
             "leave" => {}
+            _ if line.starts_with("theme ") => {
+                self.theme = match &line[6..] {
+                    "toggle" if self.theme == Theme::Light => Theme::Dark,
+                    "toggle" => Theme::Light,
+                    name => Theme::parse(name).ok_or("invalid: theme")?,
+                };
+            }
             "tab" | "backtab" => {
                 self.keyboard = true;
                 layout::tab(&mut self.ui, &self.items, &mut self.cell, line == "backtab");
@@ -352,6 +364,8 @@ impl Scene {
         let mut damage = if previous.map(|v| v.0) != Some(self.area) {
             out.push_str(&format!("viewport {} {}\n", self.area.w, self.area.h));
             vec![self.area]
+        } else if self.theme != self.painted_theme {
+            vec![self.area]
         } else if previous != Some((self.area, self.scroll, self.maximum)) {
             vec![body]
         } else {
@@ -364,13 +378,14 @@ impl Scene {
             }
             if dirty.len() > 128 { vec![body] } else { dirty }
         };
-        if previous.map(|v| v.0) == Some(self.area) && self.painted_error != self.editor.error {
+        if self.painted_error != self.editor.error && damage != [self.area] {
             if damage.len() == 128 { damage = vec![body]; }
             damage.push(Bounds { h: 72, ..self.area });
         }
+        self.painted_theme = self.theme;
         self.painted_error = self.editor.error;
         self.editor.dirty = false;
-        frame(out, &self.ui, self.area, &next, &self.editor, &damage, self.scroll, self.maximum)?;
+        frame(out, &self.ui, self.area, &next, &self.editor, self.theme, &damage, self.scroll, self.maximum)?;
         self.items = next;
         Ok(())
     }
@@ -393,19 +408,28 @@ fn draw() -> Checked<()> {
     if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") && !input.starts_with("RSH5 ") && !input.starts_with("RSH4 ") {
         return Err("unsupported: software bundle");
     }
-    if live {
-        if let Some(arg) = args.next() {
+    let mut theme = None;
+    let mut demo = None;
+    while let Some(arg) = args.peek() {
+        if let Some(name) = arg.strip_prefix("--theme=") {
+            if theme.is_some() { return Err("invalid: duplicate theme"); }
+            theme = Some(Theme::parse(name).ok_or("invalid: theme")?);
+        } else if live {
+            if demo.is_some() { return Err("invalid: live arguments"); }
             let n = arg.strip_prefix("--demo-rows=").and_then(|s| s.parse::<usize>().ok())
                 .ok_or("invalid: live arguments")?;
-            if args.next().is_some() || n == 0 || n > 10000 || ui.form.lists.len() != 1 {
-                return Err("invalid: demo rows");
-            }
-            let source = ui.form.lists.keys().next().ok_or("invalid: demo list")?.clone();
-            ui.form.list_limit = Some(10000);
-            for i in 1..=n { ui.form.insert_task(&source, format!("Task {}", i))?; }
-        }
+            if n == 0 || n > 10000 || ui.form.lists.len() != 1 { return Err("invalid: demo rows"); }
+            demo = Some(n);
+        } else { break; }
+        args.next();
     }
-    let mut scene = Scene { ui, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
+    if let Some(n) = demo {
+        let source = ui.form.lists.keys().next().ok_or("invalid: demo list")?.clone();
+        ui.form.list_limit = Some(10000);
+        for i in 1..=n { ui.form.insert_task(&source, format!("Task {}", i))?; }
+    }
+    let theme = theme.unwrap_or(Theme::Light);
+    let mut scene = Scene { ui, theme, painted_theme: theme, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
         cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default(), painted_error: None };
     let mut out = String::new();
     scene.paint(&mut out, None)?;

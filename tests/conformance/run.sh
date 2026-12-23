@@ -53,6 +53,7 @@ if (( ${#extra[@]} )); then
     (cd "$run" && sha256sum software rattle-frame && readelf -d software rattle-frame) >>"$run/versions.txt"
     python3 -I tests/conformance/software.py "$run" | tee -a "$run/results.txt"
     python3 -I tests/conformance/software_list.py "$run" | tee -a "$run/results.txt"
+    python3 -I tests/conformance/software_theme.py "$run" | tee -a "$run/results.txt"
 fi
 if [[ ${1:-} == --window ]]; then
     tests/conformance/window.sh "$run"

@@ -66,3 +66,53 @@ pub const LIGHT: Palette = Palette {
     caret: "#3021AC",
     tint: 0,
 };
+
+pub const DARK: Palette = Palette {
+    background: "#10131E",
+    heading: "#F5F5FF",
+    body: "#C2C9E2",
+    card: "#202638",
+    nested: "#302C49",
+    foreground: "#F0F3FF",
+    primary: "#B8AAFF",
+    on_primary: "#22174D",
+    action: "#DFD9FF",
+    destructive: "#FFC1CD",
+    checked: "#16483F",
+    disabled: "#282E40",
+    on_disabled: "#96A0B9",
+    focus: "#E0DBFF",
+    focus_gap: "#10131E",
+    scrollbar: "#707C9A",
+    alert: "#522539",
+    on_alert: "#FFD0D8",
+    invalid: "#FF8BA2",
+    border: "#687590",
+    placeholder: "#A7B4CE",
+    selection: "#48407C",
+    caret: "#DED8FF",
+    tint: 255,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub fn palette(self) -> Palette {
+        match self {
+            Self::Light => LIGHT,
+            Self::Dark => DARK,
+        }
+    }
+}

@@ -5,6 +5,7 @@ pub mod tokens;
 use field::{Editing, Field};
 use rattle_native::desktop::drawing::{Bounds, Canvas, Font, Pixels, Slot, Viewport};
 use std::io::{BufRead, Read};
+use tokens::Theme;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -95,6 +96,7 @@ pub struct Frames<R> {
     pub editing: Option<Editing>,
     pub fields: Vec<Field>,
     initial: bool,
+    theme: Theme,
 }
 
 impl<R: BufRead> Frames<R> {
@@ -105,6 +107,7 @@ impl<R: BufRead> Frames<R> {
             reader,
             canvas: Canvas::new(vp)?,
             initial: true,
+            theme: Theme::Light,
             editing: None,
             fields: Vec::new(),
         })
@@ -129,6 +132,12 @@ impl<R: BufRead> Frames<R> {
             return Err("expected frame".into());
         };
         let state: u8 = state.parse()?;
+        let (bg, theme) = match bg.split_once(' ') {
+            None => (bg, Theme::Light),
+            Some((color, "dark")) => (color, Theme::Dark),
+            _ => return Err("invalid frame theme".into()),
+        };
+        let palette = theme.palette();
         canvas.set_background(color(bg)?);
         canvas.clear_content();
         let mut damage = Vec::new();
@@ -187,7 +196,7 @@ impl<R: BufRead> Frames<R> {
                         coverage,
                         &line,
                         self.editing.as_ref(),
-                        &tokens::LIGHT,
+                        &palette,
                     )?);
                 }
                 ["fill", _, _, _, _, ink, radius] => {
@@ -226,6 +235,10 @@ impl<R: BufRead> Frames<R> {
         if slot == 0 || (self.initial && damage != [vp.full()]) {
             return Err("missing drawing or initial full damage".into());
         }
+        if self.theme != theme && damage != [vp.full()] {
+            return Err("theme change requires full damage".into());
+        }
+        self.theme = theme;
         canvas.replay(&damage)?;
         self.initial = false;
         Ok(Some((state, damage)))
