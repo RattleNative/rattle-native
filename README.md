@@ -139,6 +139,22 @@ The existing desktop feature needs the SDL3 and Pango/Cairo development librarie
 
 Run `tests/drawing-consumer.sh` to build the [two-row example](examples/drawing.rs) separately for Cairo and software rendering in a temporary Cargo project. Pass `desktop` or `software-drawing` to select just one backend. It compares incremental updates against fresh full renders at 1×, 1.25× and 2×. Run `cargo test --locked --no-default-features --features desktop` for the desktop suite.
 
+### Offscreen drawing driven by Rattle
+
+On x86-64 Linux, the optional [Rattle adapter](runtime/rattle/src/software.rt) loads the bundle, lays out the screen, hit-tests clicks, applies patches and calculates damage. A separate [Rust drawing example](runtime/rattle/platform/software.rs) receives only paint commands. It shapes text, rasterizes to a retained software canvas and writes the last frame as a binary PPM. The default CLI and bundle format are unchanged.
+
+With the [toolchain](#quick-start) installed, run these commands from the repository root. The click at `300,220` increments the counter once.
+
+```sh
+cargo build --locked --no-default-features --features software-drawing --example rattle-frame
+./tests/conformance/run.sh --software
+bazel-bin/compiler/rtnc < examples/counter.rsh | bazel-bin/runtime/rattle/software 300,220 | target/debug/examples/rattle-frame --check > out/one.ppm
+```
+
+The test run prints its own evidence directory with `.draw` commands and `.ppm` images. Pass up to 64 logical `x,y` clicks. This prototype supports a 600 × 420 viewport, RSH2 and RSH6 text, values, buttons, rows and columns, and normal or bold text. It clips labels to their rectangles. Scrolling, editable fields, lists, live input and window presentation are outside this path. Use system fonts with the required glyphs.
+
+The drawing stream is private to this experiment. Each frame sends the full command list and the damaged rectangles. `--check` compares each partial replay with a full repaint. The Rattle build checks its own verdict. The Rust renderer, process boundary and pixel comparisons are outside that proof.
+
 ### Display lists and backends
 
 Each window retains a `DisplayList<TextRun>` with a background, ordered node layers, and an overlay for scrollbars and diagnostics. Commands cover clearing, fills, strokes, polylines, text, and clipping. Geometry uses logical coordinates. Damage uses physical pixels.
