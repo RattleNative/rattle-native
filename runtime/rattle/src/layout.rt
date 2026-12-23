@@ -13,6 +13,11 @@ pub struct Bounds {
 
 pub const WINDOW: Bounds = Bounds { x: 0, y: 0, w: 600, h: 420 };
 
+// Focus is independent of the transient appearance. Equality includes both
+// so moving the pointer invalidates just the affected controls.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Control { Normal, Hover, Pressed, Disabled, Invalid }
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Item {
     pub bounds: Bounds,
@@ -24,6 +29,7 @@ pub struct Item {
     pub kind: u8,
     pub depth: usize,
     pub focused: bool,
+    pub control: Control,
     pub revision: usize,
     stacked: bool,
 }
@@ -45,7 +51,7 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
         let y = if across { top } else { top + height };
         let mut bounds = Bounds { x, y, w, h: 0 };
         items.push(Item { bounds, slot, task: 0, part: 0, key: row.key, id: row.id, kind, depth, focused: false,
-            revision: ui.form.version(row.id), stacked: false });
+            revision: ui.form.version(row.id), control: Control::Normal, stacked: false });
         bounds.h = match kind {
             b'R' => place(ui, items, row.key, depth + 1, true, x, y, w, inner_gap, responsive)?,
             b'C' => 2 * pad + place(ui, items, row.key, depth + 1, false, x + pad, y + pad, w - 2 * pad, inner_gap, responsive)?,

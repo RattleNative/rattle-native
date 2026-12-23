@@ -69,7 +69,7 @@ impl Field {
         editing: Option<&Editing>,
     ) -> Result<Self> {
         let words: Vec<_> = command.splitn(8, ' ').collect();
-        let [_, _, _, _, _, key, mode, content] = words.as_slice() else {
+        let [kind, _, _, _, _, key, mode, content] = words.as_slice() else {
             return Err("invalid field".into());
         };
         let key = key.parse()?;
@@ -81,6 +81,12 @@ impl Field {
         if active.is_some_and(|e| e.value != value) {
             return Err("field value mismatch".into());
         }
+        let border = match (*kind, active.is_some()) {
+            ("invalid-field", true) => 0xb52d48,
+            ("invalid-field", false) => return Err("invalid field without focus".into()),
+            (_, true) => 0x5440de,
+            (_, false) => 0xcbd3e4,
+        };
         let composing = active.filter(|e| !e.pending.is_empty());
         let hint = *mode == "hint" && composing.is_none();
         let mut display = content.to_string();
@@ -99,7 +105,7 @@ impl Field {
         let origin = inner.x - (caret_x + 2. - inner.w).max(0.);
         let caret = active.map(|_| Bounds::new(origin + caret_x, b.y + 10., 2., 24.));
         canvas.set_layer(Slot::Content(slot), clip, |layer| {
-            layer.fill(b, 10., if active.is_some() { 0x5440de } else { 0xcbd3e4 });
+            layer.fill(b, 10., border);
             layer.fill(
                 Bounds::new(b.x + 2., b.y + 2., b.w - 4., b.h - 4.),
                 8.,

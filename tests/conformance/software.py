@@ -203,6 +203,25 @@ invoke([painter], first + b"viewport 900 630\n", b"missing resize frame")
 invoke([painter], first + b"viewport 900 630\n" + one_stream[len(first):], b"initial full damage")
 print("PASS responsive geometry, resized hit testing, full damage and viewport bounds")
 
+# The same press can leave its control and come back. A release after
+# focus loss or a geometry change must never activate the replacement.
+feedback = ["move 100,220", "move 101,221", "press 101,221", "move 100,280",
+            "move 100,220", "release 100,220", "leave", "press 100,220",
+            "leave", "release 100,220", "press 100,220", "resize 400 420",
+            "release 100,220", "resize 600 420", "press 100,220", "clear",
+            "release 100,220", "press 100,220", "release 100,280", "leave"]
+controls, pixels = events(counter, feedback, [0] * 6 + [1] * 15)
+assert "fill 44 202 512 44 #4938C3" in controls[1]
+assert "fill 44 202 512 44 #3F30A8" in controls[3]
+assert "fill 44 202 512 44 #5440DE" in controls[4]
+assert "fill 44 202 512 44 #3F30A8" in controls[5]
+assert "fill 44 254 512 44 #4938C3" in controls[19]
+for i in (1, 3, 4, 5, 7, 8, 9, 11, 15, 16, 18):
+    assert [l for l in controls[i].splitlines() if l.startswith("dirty ")] == ["dirty 44 202 512 44"]
+assert all("dirty " not in controls[i] for i in (2, 10, 13, 17))
+assert pixels == header + one
+print("PASS hover, press, drag, release, capture cancellation and exact control damage")
+
 # Pending text, cursor and selection belong only to the focused mount.
 mirror = bundle("mirror")
 commands = ["tab", "edit preedit 2 ni", "edit commit 你", "edit commit 好é",
@@ -270,6 +289,8 @@ commands = ["tab", "edit commit    ", "edit select", "edit submit", "resize 320 
             "edit commit  more ", "edit submit", "tab", "tab", "edit commit 中文",
             "edit submit", "edit undo"]
 forms, _ = events(tasks, commands, [0] * (len(commands) + 1))
+assert "invalid-field 44 82 252 44 2 value" in forms[4] and "invalid-field" not in forms[7]
+assert "dirty 44 82 252 44" in forms[4]
 assert empty in forms[4] and "editing 2 0 3 0 0    \n" in forms[4]
 assert "dirty 0 0 600 72" in forms[4] and empty in forms[5] and empty in forms[6]
 assert empty not in forms[7] and "dirty 0 0 600 72" in forms[7]
@@ -299,6 +320,8 @@ stream = invoke([producer, "--live", str(len(tasks)), "--demo-rows=10000"],
 results = stream.decode().split("\nend\n")[:-1]
 assert [r.count("  Task ") for r in results] == [4, 4, 4, 1, 4, 4, 4, 4, 4, 4, 4]
 assert "editing 5 0 0 5 5 10000" in results[2] and "#10000  Task 10000" in results[3]
+# A single filtered match cannot move either way, despite 9,999 hidden rows.
+assert results[3].count("#E6E9F2") == 2 and results[4].count("#E6E9F2") == 1
 assert full in results[7] and full not in results[8] and "2 hint New task" in results[8]
 assert full in results[-1] and "2 value Full" in results[-1] and "10000 open" in results[-1]
 invoke([painter, "--check"], stream)

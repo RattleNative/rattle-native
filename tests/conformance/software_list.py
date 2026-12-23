@@ -125,3 +125,12 @@ assert "text 441 122 80 44 #AB3449 14 bold Remove" in wrap[1]
 assert "text 365 174 155 44 #AB3449 14 bold Remove" in wrap[2]
 assert rows(wrap[4])[0] == rows(wrap[5])[0] == rows(wrap[6])[0] == (51, 72)
 print("PASS wrapped action widths, gap hits, resize anchor and keyboard focus on 10,000 rows")
+
+states, _ = replay("disabled", ["move 300,140", "press 300,140", "release 300,140",
+                                "tab", "tab", "activate", "tab", "activate", "activate",
+                                "press 500,140", "scroll 48", "release 500,140"], 2)
+assert "fill 285 122 85 44 #E6E9F2" in states[0] and "fill 378 174 85 44 #E6E9F2" in states[0]
+assert all("dirty " not in states[i] for i in (1, 2, 3, 6, 9, 12))
+assert "fill 285 122 85 44 #101C33" in states[5] and "fill 289 126 77 36 #E6E9F2" in states[5]
+assert rows(states[8]) == rows(states[-1]) == [(2, 122), (1, 174)]
+print("PASS disabled edge actions, preserved focus, reorder boundaries and cancelled deletion")

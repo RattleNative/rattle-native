@@ -169,7 +169,7 @@ impl<R: BufRead> Frames<R> {
                 (b, b)
             };
             match words.as_slice() {
-                ["field", ..] => {
+                ["field" | "invalid-field", ..] => {
                     self.fields.push(Field::record(
                         canvas,
                         slot,
