@@ -1,4 +1,4 @@
-"""Check real SDL mouse input, surface updates and close on a private Sway output."""
+"""Check real SDL mouse and keyboard input, surface updates and close on a private Sway output."""
 import os
 from pathlib import Path
 import subprocess
@@ -34,7 +34,9 @@ def exercise(name, steps):
             def compare(index):
                 # Require the mapped surface before sending the next gesture.
                 path = run / f"{name}-{index}.png"
-                commands = subprocess.check_output([producer, *history], input=bundle, timeout=5)
+                events = "".join(command + "\n" for command in history).encode()
+                commands = subprocess.check_output([producer, "--live", str(len(bundle))],
+                                                   input=bundle + events, timeout=5)
                 expected = subprocess.check_output([fixtures / "rattle-frame", "--check"],
                                                    input=commands, stderr=subprocess.PIPE, timeout=10)
                 expected = expected.split(b"\n", 3)[3]
@@ -52,34 +54,63 @@ def exercise(name, steps):
             exe = Path(f"/proc/{child}/exe")
             assert exe.samefile(producer)
             compare(0)
-            for i, (coords, state, pixels) in enumerate(steps, 1):
-                subprocess.run([run / "click", *coords.split()], check=True, timeout=5)
-                wait(i, f"gesture state {state} pixels {pixels}")
+
+            def action(command, request, label, state, pixels):
+                subprocess.run(command, check=True, timeout=5)
+                wait(1 + sum(not e.startswith("resize ") for e in history),
+                     f"{label} state {state} pixels {pixels}")
                 assert children.read_text().split() == [child]
-                # A drag between buttons should match a miss in batch mode.
-                history.append(coords.replace(" ", ",") if len(coords.split()) == 2 else "0,0")
-                compare(i)
+                history.append(request)
+                compare(len(history))
+
+            def key(symbol, request, state, pixels, shift=False):
+                args = ["-M", "Shift", "-k", symbol, "-m", "Shift"] if shift else ["-k", symbol]
+                action(["wtype", "-s", "70", *args, "-s", "50"], request, "key", state, pixels)
+
+            def resize(w, h):
+                subprocess.run(["swaymsg", "-q", f"output HEADLESS-1 mode {w}x{h}"], check=True, timeout=5)
+                history.append(f"resize {w} {h}")
+                compare(len(history))
+
+            for coords, state, pixels in steps:
+                point = coords.replace(" ", ",") if len(coords.split()) == 2 else "0,0"
+                action([run / "click", *coords.split()], f"{point} {point}", "gesture", state, pixels)
             if name == "counter":
-                subprocess.run(["swaymsg", "-q", "output HEADLESS-1 mode 900x630"], check=True, timeout=5)
-                for _ in range(30):
-                    time.sleep(.06)
-                    path = run / "scaled.png"
-                    subprocess.run(["grim", path], check=True, timeout=5)
-                    rgb = subprocess.check_output(["magick", path, "-depth", "8", "RGB:-"], timeout=5)
-                    pixel = (330 * 900 + 115) * 3
-                    if len(rgb) == 900 * 630 * 3 and rgb[pixel:pixel+3].hex() == "5440de":
-                        break
-                else:
-                    raise AssertionError("scaled button missing")
-                # The virtual pointer normalizes its input to the output size.
-                subprocess.run([run / "click", "300", "220"], check=True, timeout=5)
-                wait(len(steps) + 1, "gesture state 1 pixels 567000")
-                subprocess.run(["swaymsg", "-q", "output HEADLESS-1 mode 600x420"], check=True, timeout=5)
-                history.append("300,220")
-                compare("restored")
+                key("Escape", "clear", 0, 0)
+                key("Tab", "tab", 0, 22528)
+                key("Tab", "backtab", 0, 45056, shift=True)
+                key("Tab", "tab", 0, 45056)
+                key("Return", "activate", 1, 36864)
+                key("Tab", "tab", 1, 45056)
+                key("space", "activate", 0, 36864)
+                key("Escape", "clear", 0, 22528)
+                key("Return", "activate", 0, 0)
+                resize(900, 630)
+                # The test pointer uses 600x420 units even on a larger output.
+                action([run / "click", "200", "146"], "300,219 300,219", "gesture", 0, 0)
+                action([run / "click", "540", "214"], "810,321 810,321", "gesture", 1, 54720)
+                resize(400, 420)
+                key("Tab", "tab", 1, 15048)
+                resize(600, 420)
+                key("Return", "activate", 0, 36864)
+                key("Escape", "clear", 0, 22528)
+            if name == "board":
+                key("Tab", "tab", 0, 8624)
+                key("Return", "activate", 1, 107104)
+                resize(900, 630)
+                key("space", "activate", 0, 2 * 376 * 180 + 760 * 32)
+                resize(600, 420)
+                # Leave and restore this private workspace. Focus must clear
+                # before a new Enter can activate the old toggle.
+                subprocess.run(["swaymsg", "-q", "workspace 2"], check=True, timeout=5)
+                wait(1 + sum(not e.startswith("resize ") for e in history), "blur state 0 pixels 8624")
+                history.append("clear")
+                subprocess.run(["swaymsg", "-q", "workspace 1"], check=True, timeout=5)
+                compare(len(history))
+                key("Return", "activate", 0, 0)
             subprocess.run(["swaymsg", "-q", f"[pid={proc.pid}] kill"], check=True, timeout=5)
             assert proc.wait(timeout=5) == 0 and not exe.exists(), log.read_text()
-            print(f"PASS {name}: {len(history)} gestures, matching pixels and clean child exit")
+            print(f"PASS {name}: {len(history)} events, matching pixels and clean child exit")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -93,16 +124,23 @@ bad = subprocess.run([host, producer], input=(fixtures / "form.rshb").read_bytes
                      capture_output=True, timeout=5)
 assert bad.returncode and b"unsupported: software bundle" in bad.stderr and b"ready" not in bad.stderr
 
-exercise("counter", [
-    ("12 12", 0, 0),
-    ("300 220 300 275", 0, 0),
-    ("300 220", 1, 36864),
-    ("300 275", 0, 36864),
-])
-exercise("board", [
-    ("90 210", 1, 107104),
-    ("90 210", 1, 0),
-    ("350 210", 0, 107104),
-])
-exercise("styled", [("300 220", 1, 36864), ("300 220", 2, 53248)])
-exercise("alternate", [("60 180", 1, 36864), ("60 180", 2, 53248)])
+# Keep one virtual keyboard connected between wtype calls. Disconnecting
+# the last keyboard would send a focus-loss event between every key.
+keyboard = subprocess.Popen(["wtype", "-s", "240000"])
+try:
+    exercise("counter", [
+        ("12 12", 0, 0),
+        ("300 220 300 275", 0, 0),
+        ("300 220", 1, 36864),
+        ("300 275", 0, 36864),
+    ])
+    exercise("board", [
+        ("90 210", 1, 107104),
+        ("90 210", 1, 0),
+        ("350 210", 0, 107104),
+    ])
+    exercise("styled", [("300 220", 1, 36864), ("300 220", 2, 53248)])
+    exercise("alternate", [("60 180", 1, 36864), ("60 180", 2, 53248)])
+finally:
+    keyboard.terminate()
+    keyboard.wait(timeout=5)

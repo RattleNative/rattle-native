@@ -2,11 +2,14 @@
 # Run after --software. The compositor and the virtual mouse are private.
 set -euo pipefail
 fixtures=$(realpath "${1:?expected the evidence directory from --software}")
+command -v wtype >/dev/null || { echo "Install wtype for private keyboard input" >&2; exit 1; }
 cd "$(dirname "$0")/../.."
 run=$(mktemp -d "$PWD/out/software-window.XXXXXX")
 echo "Window evidence: $run"
-cargo build --locked --offline --no-default-features --features software-window \
-    --example rattle-window -j 2 --target-dir "$fixtures/target"
+flags=(--locked --offline --no-default-features --features software-window
+       --example rattle-window -j 2 --target-dir "$fixtures/target")
+cargo test "${flags[@]}"
+cargo build "${flags[@]}"
 cp "$fixtures/target/debug/examples/rattle-window" "$run/"
 {
     pkg-config --modversion sdl3
