@@ -241,6 +241,8 @@ Install `wtype` for keyboard input. The test covers Tab and Shift+Tab, Enter and
 
 The [virtual list demo](../README.md#virtual-list-demo) uses `--demo-rows=10000` to create synthetic tasks in memory. Scroll with the wheel, Page Up, Page Down, Home or End. Only visible cells are laid out. Focus follows the task ID, including offscreen. Closing the window discards changes.
 
+Try [text input and live search](../README.md#text-input-and-live-search) in Mirror and the TSX checklist. Each field accepts one line of up to 512 UTF-8 bytes. Drag or hold Shift with the arrow keys to select text. Ctrl+A/C/X/V selects all, copies, cuts or pastes. Only committed text updates other fields or filters tasks. The private Wayland test uses a test input method and `wl-clipboard`.
+
 On pushes and pull requests, [GitHub Actions](../.github/workflows/headless.yml) runs the source checks and the full headless regression in separate jobs. The regression job verifies the SHA-256 of the [preview toolchain](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1) before extraction, then runs the suite above, the compiler-dependent Rust tests and the TSX integration tests. Benchmarks stay manual. Bazel can reuse build outputs from a successful push to `main`. Pull requests only read this cache. All tests run even on a cache hit.
 
 The first directory printed by the full run contains `results.txt` with the paths to the individual runs. The directory printed after `Retry evidence` contains five separate `recovery.csv` files and, on success, `regression.json` covering 30 recovery cases and three controls. For timings, use the individual commands above, such as `./tests/conformance/paged.sh --adaptive-retention-check`, on an idle host.

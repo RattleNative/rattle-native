@@ -192,6 +192,8 @@ Linux에서 창 테스트에 필요한 도구를 설치한 후 `nice -n 15 ./tes
 
 [가상 목록 예제](../README.md#virtual-list-demo)는 `--demo-rows=10000`으로 메모리에 테스트 작업 1만 개를 생성합니다. 마우스 휠이나 Page Up, Page Down, Home, End로 스크롤합니다. 보이는 셀만 배치하며 화면 밖에서도 작업 ID로 포커스를 유지합니다. 창을 닫으면 변경 사항이 사라집니다.
 
+Mirror와 TSX 작업 목록에서 [텍스트 입력 및 실시간 검색](../README.md#text-input-and-live-search)을 사용해 보세요. 각 입력란에는 UTF-8 기준 최대 512바이트를 한 줄로 입력할 수 있습니다. 마우스로 드래그하거나 Shift와 좌우 방향키로 텍스트를 선택하세요. Ctrl+A/C/X/V로 전체 선택, 복사, 잘라내기, 붙여넣기를 할 수 있습니다. 조합을 확정하면 다른 입력란이나 검색 결과가 갱신됩니다. 격리된 Wayland 환경에서 테스트용 입력기와 `wl-clipboard`를 사용합니다.
+
 푸시와 풀 리퀘스트마다 [GitHub Actions](../.github/workflows/headless.yml)가 소스 검사와 창을 열지 않는 전체 회귀 테스트를 별도 작업으로 실행합니다. 회귀 테스트 작업은 [미리 보기 도구 모음](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1)의 SHA-256을 확인한 뒤 압축을 풀고 위 테스트와 컴파일러가 필요한 Rust 테스트, TSX 통합 테스트를 실행합니다. 성능 측정은 수동으로 실행합니다. Bazel은 `main`에 푸시한 뒤 테스트를 통과한 빌드의 결과물을 재사용할 수 있습니다. 풀 리퀘스트에서는 캐시를 읽기만 합니다. 캐시를 사용해도 모든 테스트를 실행합니다.
 
 전체 실행에서 처음 표시되는 디렉터리의 `results.txt`에 각 단계의 출력 경로가 기록됩니다. `Retry evidence`에 표시되는 디렉터리에는 별도의 `recovery.csv` 파일 다섯 개가 있으며, 성공하면 복구 사례 30건과 대조 조건 세 가지를 요약한 `regression.json`이 생성됩니다. 성능 측정은 호스트 부하가 낮을 때 `./tests/conformance/paged.sh --adaptive-retention-check` 같은 개별 명령으로 실행합니다.

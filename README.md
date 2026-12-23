@@ -141,7 +141,7 @@ Run `tests/drawing-consumer.sh` to build the [two-row example](examples/drawing.
 
 ### Offscreen drawing driven by Rattle
 
-On x86-64 Linux, the optional [Rattle adapter](runtime/rattle/src/software.rt) loads the bundle, lays out the screen, hit-tests clicks, applies patches and calculates damage. A separate [Rust drawing example](runtime/rattle/platform/software.rs) receives only paint commands. It shapes text, rasterizes to a retained software canvas and writes the last frame as a binary PPM. The default CLI and bundle format are unchanged.
+On x86-64 Linux, the optional [Rattle adapter](runtime/rattle/src/software.rt) loads the bundle, lays out the screen, hit-tests clicks, applies patches and calculates damage. A separate [Rust drawing example](runtime/rattle/platform/software.rs) receives paint commands and the active field’s editing state. It shapes text, rasterizes to a retained software canvas and writes the last frame as a binary PPM. The default CLI and bundle format are unchanged.
 
 With the [toolchain](#quick-start) installed, run these commands from the repository root. The click at `300,220` increments the counter once.
 
@@ -171,14 +171,31 @@ The [SDL3 presenter](runtime/rattle/platform/window.rs) starts one Rattle proces
 | --- | --- |
 | Tab / Shift+Tab | Move the two-tone focus ring forward or backward, wrapping at either end. |
 | Enter / Space | Activate the focused button once per press. Focus follows its key when it moves between columns. |
-| Escape or window focus loss | Clear focus. Activation does nothing until a button receives focus again. |
+| Escape or window focus loss | Escape cancels active composition first. Otherwise, Escape or loss of window focus clears focus. |
 | Left click | Activate when both press and release hit the same control. The next Tab continues from that control. |
 | Wheel, Page Up / Down | Scroll the content below the fixed title. |
-| Home / End | Jump to the top or bottom. |
+| Home / End | Move to the start or end of a focused field. Elsewhere, jump to the top or bottom of the page. |
 
-The window opens at 600 × 420. Rattle recomputes row widths and positions on resize, keeping text sizes and button heights fixed. The layout ranges from 320 × 420 to 4096 × 4096 logical units. Nested rows that cannot fit a narrow window use the original width. SDL scales the canvas when its dimensions differ from the surface. Resizing or exposing the window requires a full copy. At native size, other updates copy only damaged rectangles. Text editing is outside this example.
+The window opens at 600 × 420. Rattle recomputes row widths and positions on resize, keeping text sizes and button heights fixed. The layout ranges from 320 × 420 to 4096 × 4096 logical units. Nested rows that cannot fit a narrow window use the original width. SDL scales the canvas when its dimensions differ from the surface. Resizing or exposing the window requires a full copy. At native size, other updates copy only damaged rectangles.
 
-Run `./tests/conformance/run.sh --software-window` with `wtype` and the [private Wayland test dependencies](poc/pure-rattle/README.md). The test checks real Sway captures against offscreen replay, including focus after a board move, resized hit targets and clean shutdown. Headless CI checks the Rattle event stream, layout and incremental pixels without opening SDL windows.
+Run `./tests/conformance/run.sh --software-window` with `wtype`, `wl-clipboard` and the [private Wayland test dependencies](poc/pure-rattle/README.md). The test checks real Sway captures against offscreen replay, including focus after a board move, resized hit targets and clean shutdown. Headless CI checks the Rattle event stream, layout and incremental pixels without opening SDL windows.
+
+#### Text input and live search
+
+After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.
+
+```sh
+bazel-bin/compiler/rtnc < examples/mirror.rsh |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software
+node tsx/cli.mjs tests/conformance/tasks.tsx bazel-bin/compiler/rtnc |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --demo-rows=10000
+```
+
+In Mirror, start composing text in the first field. Only that field shows the underlined composition. Confirm it to update both fields and the result. In **Search tasks**, type `10000` to isolate the last row. **Clear search** restores the list. Omit `--demo-rows` to start empty and try **Add task**.
+
+Click to place the caret or drag to select. Shift extends a selection with a click, Left, Right, Home or End. Use Backspace or Delete to remove text and Ctrl+A/C/X/V to select all, copy, cut or paste. A field accepts up to 512 UTF-8 bytes on one line. Pasting control characters or exceeding the limit leaves the value unchanged. Tab switches fields and discards uncommitted composition.
+
+The [Rattle editor](runtime/rattle/src/input.rt) owns the selection and composition. The [SDL adapter](runtime/rattle/platform/editing.rs) maps shaped glyph positions and grapheme boundaries to UTF-8 offsets. The private Wayland test drives composition, cancellation and commit with a [test input method](tests/conformance/ime.c). Candidate selection in a specific desktop IME remains untested.
 
 #### Virtual list demo
 
@@ -189,7 +206,7 @@ node tsx/cli.mjs examples/virtual-list.tsx bazel-bin/compiler/rtnc |
   target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --demo-rows=10000
 ```
 
-The optional `--demo-rows=N` argument seeds one list with 1 to 10,000 rows in memory. Closing the example discards edits. This path supports RSH5 row templates without input fields. It keeps the full data set in memory and lays out only visible cells, including partially visible rows. The scroll indicator shows the current position. Scrolling redraws the content below the title. Toggling a task updates its checkbox and any visible count label.
+The optional `--demo-rows=N` argument seeds one list with 1 to 10,000 rows in memory. Closing the example discards edits. This path supports RSH5 row templates and single-line input fields. It keeps the full data set in memory and lays out only visible cells, including partially visible rows. The scroll indicator shows the current position. Scrolling redraws the content below the title. Toggling a task updates its checkbox and any visible count label.
 
 Press Shift+Tab to focus the last row's Remove button. Scroll back with Page Up. Focus stays on that task even when it leaves the viewport. Tab or Shift+Tab reveals the next focus target. Enter or Space acts on the focused task by ID. Escape clears focus. Removing a task clears its focus so a second activation cannot delete the next row.
 

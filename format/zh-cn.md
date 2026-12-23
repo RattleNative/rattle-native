@@ -192,6 +192,8 @@ Ctrl+Z 撤销一批，Ctrl+Shift+Z 或 Ctrl+Y 重做。单元格保存和批量�
 
 [虚拟列表示例](../README.md#virtual-list-demo) 使用 `--demo-rows=10000` 在内存中创建一万条测试任务。可用滚轮、Page Up、Page Down、Home 或 End 滚动。仅对可见单元格进行布局，焦点按任务 ID 跟踪，滚出屏幕后仍会保留。关闭窗口后不保存更改。
 
+在 Mirror 和 TSX 任务列表中试用[文本输入和实时搜索](../README.md#text-input-and-live-search)。单行输入框最多接受 512 个 UTF-8 字节。拖动鼠标或按住 Shift 配合左右方向键选择文本，Ctrl+A/C/X/V 分别用于全选、复制、剪切和粘贴。确认输入后才会同步其他字段或筛选任务。独立的 Wayland 测试使用测试输入法和 `wl-clipboard`。
+
 每次推送和提交拉取请求时，[GitHub Actions](../.github/workflows/headless.yml) 会分开执行源码检查和完整的无窗口回归测试。回归任务先校验[预览版工具链](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1)的 SHA-256，再解压并运行上述测试、依赖编译器的 Rust 测试和 TSX 集成测试。性能测试仍需手动运行。Bazel 可以复用推送到 `main` 并通过测试的构建产物。拉取请求只能读取缓存。命中缓存后仍会运行全部测试。
 
 完整流程输出的第一个目录中有 `results.txt`，记录各阶段的输出路径。`Retry evidence` 指向的目录中有五份独立的 `recovery.csv`，成功后会生成 `regression.json`，涵盖 30 个恢复用例和三种对照。若需测量性能，请在主机空闲时另行执行上面的各项命令，例如 `./tests/conformance/paged.sh --adaptive-retention-check`。
