@@ -153,9 +153,15 @@ impl Scene {
             if item.kind == b'I' {
                 self.ui.focus = Some(item.key);
             } else {
+                let button = (self.ui.state, item.slot);
                 match self.ui.click(item.slot) {
                     Err("invalid: empty task" | "invalid: list full") => return Ok(()),
-                    result => result?,
+                    Ok(()) => {
+                        if let Some(action) = self.ui.form.actions.get(&button) {
+                            self.editor.clicked(action);
+                        }
+                    }
+                    Err(reason) => return Err(reason),
                 }
             }
             self.cell = (0, 0);

@@ -74,6 +74,8 @@ pub fn key(
         let (a, b) = e.range();
         return match key {
             Key::A => Some("edit select".into()),
+            Key::Z if !mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("edit undo".into()),
+            Key::Z | Key::Y => Some("edit redo".into()),
             Key::C | Key::X if a != b => {
                 clipboard.set_clipboard_text(&e.value[a..b]).ok()?;
                 (key == Key::X).then(|| "edit cut".into())

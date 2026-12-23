@@ -60,6 +60,10 @@ def inputs(name, history, compare):
             key("a", "ctrl")
             key("BackSpace")
             check("restored", "edit select", "edit erase 4")
+            key("z", "ctrl")
+            check("undo-filter", "edit undo")
+            key("y", "ctrl")
+            check("redo-filter", "edit redo")
         else:
             key("Tab")
             check("focus", "tab")
@@ -79,6 +83,11 @@ def inputs(name, history, compare):
             key("x", "ctrl")
             clipboard("你好")
             check("cut", "edit move 6", "edit extend 0", "edit cut")
+            key("z", "ctrl")
+            check("undo-cut", "edit undo")
+            subprocess.run(["wtype", "-s", "70", "-M", "ctrl", "-M", "Shift", "-k", "z",
+                            "-m", "Shift", "-m", "ctrl", "-s", "60"], check=True, timeout=5)
+            check("redo-cut", "edit redo")
             key("v", "ctrl")
             check("restored", "edit commit 你好")
             subprocess.run([run / "click", "46", "150", "180", "150"], check=True, timeout=3)

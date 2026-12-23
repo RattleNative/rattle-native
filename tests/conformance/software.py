@@ -236,6 +236,27 @@ for invalid, error in [(b"editing 1 0 1 0 0 ", b"invalid editor offsets"),
     invoke([painter], good.replace(b"editing 1 3 3 0 0 ", invalid), error)
 print("PASS shared fields, preedit isolation, selection, 512-byte limit and invalid UTF-8 offsets")
 
+# A committed replacement is one reversible edit, even when it replaces a
+# backwards selection. The shared signal has one timeline across focus changes.
+commands = ["tab", "edit commit 你好", "edit extend 0", "edit preedit 2 ni",
+            "edit undo", "edit commit 你", "tab", "edit undo", "edit redo",
+            "edit undo", "edit preedit 1 x", "edit cancel", "edit redo", "edit undo",
+            "edit commit 新", "edit redo", "50,240 50,240", "tab", "edit undo"]
+history, _ = events(mirror, commands, [0] * (len(commands) + 1))
+assert "editing 1 6 0 2 2 ni你好\n" in history[5] and "dirty " not in history[5]
+assert "editing 2 6 0 0 0 你好\n" in history[8]
+for i in (9, 13):
+    assert "editing 2 3 3 0 0 你\n" in history[i]
+assert "Result • 新\n" in history[16] and "dirty " not in history[16]
+assert "editing 1 0 0 0 0 \n" in history[-1] and "dirty " not in history[-1]
+# Run beyond the offscreen checker's 65-frame limit in the live producer.
+bounded = invoke(session, mirror + b"tab\n" + b"edit commit a\n" * 101
+                 + b"edit undo\n" * 101 + b"edit redo\n" * 101).stdout.split(b"\nend\n")[:-1]
+assert len(bounded) == 305 and b"editing 1 1 1 0 0 a\n" in bounded[203]
+assert b"dirty " not in bounded[203] and b"dirty " not in bounded[-1]
+assert b"editing 1 101 101 0 0 " + b"a" * 101 + b"\n" in bounded[-1]
+print("PASS 100-step text history, mirrored selection, IME isolation, branching and explicit clear")
+
 tasks = bundle("tasks")
 add_task = "310,100 310,100"
 created, _ = events(tasks, [add_task, "tab", "edit commit 中文", add_task], [0] * 5)
