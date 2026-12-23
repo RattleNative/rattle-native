@@ -5,7 +5,7 @@ use rattle_native::desktop::drawing::{Canvas, Pixels};
 use sdl3::{
     event::{Event, WindowEvent},
     keyboard::{Keycode as Key, Mod},
-    mouse::MouseButton,
+    mouse::{MouseButton, MouseWheelDirection},
     pixels::PixelFormat,
     rect::Rect,
     surface::Surface,
@@ -63,6 +63,10 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
         Key::Tab if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("backtab"),
         Key::Tab => Some("tab"),
         Key::Return | Key::KpEnter | Key::Space if !repeat => Some("activate"),
+        Key::PageUp => Some("pageup"),
+        Key::PageDown => Some("pagedown"),
+        Key::Home => Some("home"),
+        Key::End => Some("end"),
         Key::Escape => Some("clear"),
         _ => None,
     }
@@ -142,6 +146,15 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 };
                 ("key", request.to_owned())
             }
+            Event::MouseWheel { y, direction, .. } if y.is_finite() && y != 0.0 => {
+                let lines = if direction == MouseWheelDirection::Flipped {
+                    y
+                } else {
+                    -y
+                };
+                let delta = (lines.abs() * 48.).round().clamp(1., 4096.) * lines.signum();
+                ("wheel", format!("scroll {}", delta as i32))
+            }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
                 x,
@@ -180,9 +193,16 @@ fn main() -> Result<()> {
         return Err("disable default features to select software drawing".into());
     }
     let mut args = std::env::args_os().skip(1);
-    let (Some(producer), None) = (args.next(), args.next()) else {
-        return Err("usage: rattle-window PATH_TO_SOFTWARE < bundle.rshb".into());
-    };
+    let usage = "usage: rattle-window PATH_TO_SOFTWARE [--demo-rows=N] < bundle.rshb";
+    let producer = args.next().ok_or(usage)?;
+    let demo = args.next();
+    if args.next().is_some()
+        || demo
+            .as_ref()
+            .is_some_and(|a| !a.as_encoded_bytes().starts_with(b"--demo-rows="))
+    {
+        return Err(usage.into());
+    }
     let mut bundle = Vec::new();
     const MAX_BYTES: u64 = 4 * 1024 * 1024;
     io::stdin().take(MAX_BYTES + 1).read_to_end(&mut bundle)?;
@@ -192,6 +212,7 @@ fn main() -> Result<()> {
     let mut child = Command::new(producer)
         .arg("--live")
         .arg(bundle.len().to_string())
+        .args(demo)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;

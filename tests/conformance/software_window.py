@@ -15,10 +15,11 @@ producer = fixtures / "software"
 
 def exercise(name, steps):
     history = []
+    demo = ["--demo-rows=10000"] if name == "virtual-list" else []
     bundle = (fixtures / f"{name}.rshb").read_bytes()
     log = run / f"{name}.log"
     with (fixtures / f"{name}.rshb").open("rb") as source, log.open("wb") as output:
-        proc = subprocess.Popen([host, producer], stdin=source, stderr=output)
+        proc = subprocess.Popen([host, producer, *demo], stdin=source, stderr=output)
         try:
             def wait(index, expected):
                 for _ in range(150):
@@ -35,7 +36,7 @@ def exercise(name, steps):
                 # Require the mapped surface before sending the next gesture.
                 path = run / f"{name}-{index}.png"
                 events = "".join(command + "\n" for command in history).encode()
-                commands = subprocess.check_output([producer, "--live", str(len(bundle))],
+                commands = subprocess.check_output([producer, "--live", str(len(bundle)), *demo],
                                                    input=bundle + events, timeout=5)
                 expected = subprocess.check_output([fixtures / "rattle-frame", "--check"],
                                                    input=commands, stderr=subprocess.PIPE, timeout=10)
@@ -75,6 +76,26 @@ def exercise(name, steps):
             for coords, state, pixels in steps:
                 point = coords.replace(" ", ",") if len(coords.split()) == 2 else "0,0"
                 action([run / "click", *coords.split()], f"{point} {point}", "gesture", state, pixels)
+            if name == "virtual-list":
+                body = 600 * (420 - 72)
+                key("Home", "home", 0, 0)
+                action([run / "click", "100", "144"], "100,144 100,144", "gesture", 0,
+                       512 * 32 + 233 * 44)
+                key("Tab", "tab", 0, 85 * 44)
+                key("Tab", "tab", 0, 2 * 85 * 44)
+                key("Return", "activate", 0, 2 * (233 + 3 * 85) * 44)
+                action([run / "click", "300", "210", "10"], "scroll 48", "wheel", 0, body)
+                key("Page_Down", "pagedown", 0, body)
+                key("Page_Up", "pageup", 0, body)
+                key("End", "end", 0, body)
+                key("End", "end", 0, 0)
+                key("Escape", "clear", 0, 0)
+                key("Tab", "backtab", 0, 85 * 44, shift=True)
+                key("Page_Up", "pageup", 0, body)
+                key("Return", "activate", 0, body)
+                key("Home", "home", 0, body)
+                resize(900, 630)
+                resize(600, 420)
             if name == "counter":
                 key("Escape", "clear", 0, 0)
                 key("Tab", "tab", 0, 22528)
@@ -128,6 +149,7 @@ assert bad.returncode and b"unsupported: software bundle" in bad.stderr and b"re
 # the last keyboard would send a focus-loss event between every key.
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 try:
+    exercise("virtual-list", [])
     exercise("counter", [
         ("12 12", 0, 0),
         ("300 220 300 275", 0, 0),
