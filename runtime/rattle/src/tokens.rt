@@ -9,6 +9,21 @@ pub const PANEL_RADIUS: i32 = 13;
 pub const ALERT_RADIUS: i32 = 8;
 pub const FIELD_RADIUS: i32 = 10;
 pub const FIELD_PADDING: i32 = 12;
+pub const FIELD_SIZE: i32 = 17;
+
+// Reserve six units of leading and keep small labels at least 24 units tall.
+pub fn padded_height(size: i32, padding: i32) -> i32 {
+    (size + 6 + padding * 2).max(24)
+}
+
+pub fn field_height(size: i32, padding: i32) -> i32 {
+    if size == FIELD_SIZE && padding == FIELD_PADDING {
+        CONTROL_HEIGHT
+    } else {
+        padded_height(size, padding)
+    }
+}
+
 pub const STROKE: i32 = 2;
 pub const HOVER_PERCENT: u32 = 12;
 pub const PRESS_PERCENT: u32 = 24;

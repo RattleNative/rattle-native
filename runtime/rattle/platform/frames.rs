@@ -169,8 +169,11 @@ impl<R: BufRead> Frames<R> {
                 continue;
             }
             // Bound the command count by viewport capacity, never list length.
+            // Allow 64 static nodes with border, fill and label, plus
+            // the fixed header, scrollbar and two focus bands.
             if slot
-                >= 136
+                >= 64 * 3
+                    + 8
                     + 12 * (vp
                         .pixels
                         .1

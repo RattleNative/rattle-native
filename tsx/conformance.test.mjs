@@ -4,6 +4,9 @@ import { createTranslator, translate } from "./frontend.mjs";
 
 // Check the inputs to rtnc even on hosts without a bootstrapped compiler.
 for (const [file, fragments] of [
+  ["examples/controls.tsx", ["style @note bg=#FFFFFF color=#0F172A border=#DBE3ED",
+    "style @title bg=#FFFFFF color=#0F172A border=#CBD5E1 radius=8 size=14 padding=10",
+    "style @tips radius=8 size=12 weight=semibold", "style @preview radius=8 size=16 weight=semibold"]],
   ["examples/board.tsx", ["states 2", "key toggle button 1 Finish", "key toggle button 0 Reopen"]],
   ["examples/virtual-list.tsx", ["key tasks list tasks", "checkbox {item.text}", "button remove Remove"]],
   ["tests/conformance/tasks.tsx", ["key add button push tasks draft", "key tasks list tasks query"]],

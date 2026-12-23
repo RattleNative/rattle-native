@@ -129,3 +129,40 @@ rejected([producer, pair, pair], data, b"duplicate theme pair")
 rejected([producer, pair], data.replace(b"#5EEAD4", b"#ZZZZZZ"), b"style rule")
 rejected([painter], initial[2].replace(b"#687590", b"#12345X"), b"invalid color")
 print("PASS mismatched themes, malformed field colors, missing and extra bundles rejected")
+
+# Exercise the actual @rattlenative/ui recipes, including the outermost
+# pixels of each target. The RGB samples avoid font-dependent glyphs.
+controls = (run / "controls.pair").read_bytes()
+frames, image, commands = replay(controls, [], pair)
+assert "field 64 190 472 40 6 metrics 14 10 8 colors" in frames[0]
+assert "text 308 102 224 26 #115E59 12 bold Draft" in frames[0]
+assert "fill 64 242 232 34 #CBD5E1 8" in frames[0]
+assert "fill 64 288 472 46 #0F766E 8" in frames[0]
+assert pixel(image, 44, 128) == "dbe3ed" and pixel(image, 45, 128) == "ffffff"
+assert pixel(image, 64, 210) == "cbd5e1" and pixel(image, 65, 258) == "ffffff"
+assert pixel(image, 320, 256) == "be123c" and pixel(image, 80, 305) == "0f766e"
+for x, y in [(64, 276), (296, 250), (64, 287), (64, 334)]:
+    assert replay(controls, [f"{x},{y} {x},{y}"], pair)[1] == image
+tips, _, _ = replay(controls, ["295,275 295,275"], pair)
+assert "Writing tip" in tips[-1] and "fill 64 184 472 40 #0F766E 8" in tips[-1]
+first = ["tab", "edit commit 你好", "535,333 535,333", "theme dark"]
+review, _, _ = replay(controls, first, pair)
+assert "text 64 140 472 32 #F0F3FF 18 normal Title • 你好" in review[-1]
+assert "fill 64 184 472 40 #134E4A 8" in review[-1]
+back = first + ["64,223 64,223", "resize 320 420"]
+narrow, image, _ = replay(controls, back, pair)
+assert "field 43 190 234 40" in narrow[-1] and "value 你好" in narrow[-1]
+assert pixel(image, 43, 258) == "687590" and pixel(image, 176, 258) == "ff8ba2"
+assert "hint Note title" in replay(controls, back + ["164,242 164,242"], pair)[0][-1]
+print("PASS UI card, badges, three button sizes, inherited text, variants and resized hit edges")
+
+focus, image, _ = replay(controls, ["tab"], pair)
+assert "dirty 64 190 472 40" in focus[-1] and pixel(image, 64, 210) == "5440de"
+error, image, _ = replay(controls, ["tab", "edit reject", "theme dark"], pair)
+assert "invalid-field " in error[-1] and pixel(image, 64, 210) == "ff8ba2"
+fixed, image, _ = replay(controls, ["tab", "edit reject", "edit commit Ada"], pair)
+assert "invalid-field " not in fixed[-1] and pixel(image, 64, 210) == "5440de"
+for metrics in (b"18 10 8", b"14 10 -1", b"14 300 8", b"14 10 257"):
+    rejected([painter], commands.replace(b"metrics 14 10 8", b"metrics " + metrics), b"invalid field metrics")
+rejected([producer, pair], controls.replace(b"padding=10", b"padding=200"), b"oversized control")
+print("PASS styled input focus, validation, correction and invalid geometry rejection")

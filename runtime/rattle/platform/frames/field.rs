@@ -74,9 +74,38 @@ impl Field {
             return Err("invalid field".into());
         };
         let key = key.parse()?;
+        let (size, pad, radius, mode, content) = if *mode == "metrics" {
+            let fields: Vec<_> = content.splitn(5, ' ').collect();
+            let [size, pad, radius, "colors", colors] = fields.as_slice() else {
+                return Err("invalid field metrics".into());
+            };
+            (
+                size.parse::<i32>()?,
+                pad.parse::<i32>()?,
+                radius.parse::<i32>()?,
+                "colors",
+                *colors,
+            )
+        } else {
+            (
+                tokens::FIELD_SIZE,
+                tokens::FIELD_PADDING,
+                tokens::FIELD_RADIUS,
+                *mode,
+                *content,
+            )
+        };
+        if !(8..=160).contains(&size)
+            || !(0..=256).contains(&pad)
+            || !(0..=256).contains(&radius)
+            || b.h != f64::from(tokens::field_height(size, pad))
+            || b.w < f64::from(2 * pad + 8)
+        {
+            return Err("invalid field metrics".into());
+        }
         // Keep the final content verbatim, including spaces. Validate every
         // color even when focus or a placeholder temporarily overrides it.
-        let (fill, foreground, idle, mode, content) = if *mode == "colors" {
+        let (fill, foreground, idle, mode, content) = if mode == "colors" {
             let fields: Vec<_> = content.splitn(5, ' ').collect();
             let [bg, ink, border, mode, value] = fields.as_slice() else {
                 return Err("invalid field colors".into());
@@ -87,15 +116,11 @@ impl Field {
                 color(palette.card)?,
                 color(palette.foreground)?,
                 color(palette.border)?,
-                *mode,
-                *content,
+                mode,
+                content,
             )
         };
-        if !matches!(mode, "hint" | "value")
-            || !valid(content)
-            || b.w < 36.
-            || b.h != f64::from(tokens::CONTROL_HEIGHT)
-        {
+        if !matches!(mode, "hint" | "value") || !valid(content) || b.w < 36. {
             return Err("invalid input label".into());
         }
         let value = if mode == "hint" { "" } else { content };
@@ -118,13 +143,16 @@ impl Field {
             display = format!("{}{}{}", &value[..a], e.pending, &value[z..]);
             pos = a + e.composition_cursor;
         }
-        let font = Font::new("Sans", 17.);
+        let font = Font::new("Sans", f64::from(size));
         let context = canvas.text_context();
         let run = context.layout(&display, font)?;
-        let pad = f64::from(tokens::FIELD_PADDING);
-        let radius = f64::from(tokens::FIELD_RADIUS);
+        let pad = f64::from(pad.max(tokens::STROKE));
+        let radius = f64::from(radius);
         let stroke = f64::from(tokens::STROKE);
-        let inner = Bounds::new(b.x + pad, b.y + 6., b.w - 2. * pad, b.h - 12.);
+        let line_height = f64::from(size + 7).min(b.h - 2. * stroke);
+        let line_y = b.y + (b.h - line_height) / 2.;
+        let inset = (line_y - b.y - 4.).max(stroke);
+        let inner = Bounds::new(b.x + pad, b.y + inset, b.w - 2. * pad, b.h - 2. * inset);
         let ink = if hint {
             color(palette.placeholder)?
         } else {
@@ -136,7 +164,7 @@ impl Field {
         let edge = |i| run.cursor(i).map_or(0., |r| r.x);
         let caret_x = edge(pos);
         let origin = inner.x - (caret_x + stroke - inner.w).max(0.);
-        let caret = active.map(|_| Bounds::new(origin + caret_x, b.y + 10., stroke, 24.));
+        let caret = active.map(|_| Bounds::new(origin + caret_x, line_y, stroke, line_height));
         canvas.set_layer(Slot::Content(slot), clip, |layer| {
             layer.fill(b, radius, border);
             layer.fill(
@@ -146,7 +174,7 @@ impl Field {
                     b.w - 2. * stroke,
                     b.h - 2. * stroke,
                 ),
-                radius - stroke,
+                (radius - stroke).max(0.),
                 fill,
             );
             layer.clipped(inner, |layer| {
@@ -158,9 +186,18 @@ impl Field {
                     let x = origin + from.min(to);
                     let w = (from - to).abs();
                     if pending {
-                        layer.fill(Bounds::new(x, b.y + 34., w.max(1.), stroke), 0., underline);
+                        layer.fill(
+                            Bounds::new(
+                                x,
+                                (line_y + line_height).min(b.y + b.h - inset - stroke),
+                                w.max(1.),
+                                stroke,
+                            ),
+                            0.,
+                            underline,
+                        );
                     } else if w > 0. {
-                        layer.fill(Bounds::new(x, b.y + 10., w, 24.), 0., selection);
+                        layer.fill(Bounds::new(x, line_y, w, line_height), 0., selection);
                     }
                 }
                 layer.text((origin, b.y + (b.h - run.size().1) / 2.), &run, ink);

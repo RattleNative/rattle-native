@@ -19,7 +19,10 @@ pub fn check(role: &str, rule: &Style, software: bool) -> Checked<()> {
     for key in rule.values.keys() {
         let supported = match role {
             "panel" if software => key == "bg",
-            "input" if software => matches!(key.as_str(), "bg" | "color" | "border"),
+            "input" if software => matches!(key.as_str(), "bg" | "color" | "border" | "size" | "padding" | "radius"),
+            "column" if software && matches!(key.as_str(), "color" | "border") => true,
+            "button" | "text" if software && matches!(key.as_str(), "padding" | "border") => true,
+            "button" | "text" if software && key == "text-align" => rule.get("text-align") == Some("center"),
             "button" if software && key == "hover" => true,
             "canvas" | "marker" => key == "bg",
             "title" => matches!(key.as_str(), "color" | "weight" | "size"),

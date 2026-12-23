@@ -30,6 +30,8 @@ fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
          color: &str, size: &str, weight: &str) -> Checked<()> {
     if text.len() > 2048 || text.chars().any(|c| c.is_control()) { return Err("unsupported: software label"); }
     let weight = rule.get("weight").unwrap_or(weight);
+    // The software font API has two weights.
+    let weight = if weight == "semibold" { "bold" } else { weight };
     if !matches!(weight, "normal" | "bold") { return Err("unsupported: font weight"); }
     out.push_str(&format!("text {} {} {} {} {} {} {} {}\n", r.x, r.y, r.w, r.h,
         rule.get("color").unwrap_or(color), rule.get("size").unwrap_or(size), weight, text));
@@ -65,6 +67,20 @@ fn surface(color: &str, hover: Option<&str>, control: Control, palette: &tokens:
         result.push_str(&format!("{:02X}", (channel * (100 - strength) + palette.tint * strength) / 100));
     }
     result
+}
+
+// A plain label inherits the nearest enclosing card's foreground. Explicit
+// text rules still win, and controls have their own foreground colors.
+fn text_ink<'a>(ui: &'a Runtime, item: Item, fallback: &'a str) -> &'a str {
+    let mut parent = ui.mounted[item.slot].parent;
+    while parent != 0 {
+        let Some(row) = ui.mounted.iter().find(|row| row.key == parent) else { break; };
+        if ui.pool[row.id].kind == b'C' {
+            if let Some(ink) = ui.style(parent, b'C').get("color") { return ink; }
+        }
+        parent = row.parent;
+    }
+    fallback
 }
 
 fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &input::Editor, theme: Theme, damage: &[Bounds], scroll: i32, maximum: i32) -> Checked<()> {
@@ -112,6 +128,12 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
             let field = if item.control == Control::Invalid { "invalid-field" } else { "field" };
             let rule = ui.style(item.key, item.kind);
             out.push_str(&format!("{} {} {} {} {} {} ", field, r.x, r.y, r.w, r.h, item.key));
+            if rule.get("padding").is_some() || rule.get("size").is_some() || rule.get("radius").is_some() {
+                let size = rule.get("size").and_then(|v| v.parse::<i32>().ok()).unwrap_or(tokens::FIELD_SIZE);
+                let pad = rule.get("padding").and_then(|v| v.parse::<i32>().ok()).unwrap_or(tokens::FIELD_PADDING);
+                let radius = rule.get("radius").and_then(|v| v.parse::<i32>().ok()).unwrap_or(tokens::FIELD_RADIUS);
+                out.push_str(&format!("metrics {} {} {} ", size, pad, radius));
+            }
             if !rule.values.is_empty() {
                 out.push_str(&format!("colors {} {} {} ", rule.get("bg").unwrap_or(palette.card),
                     rule.get("color").unwrap_or(palette.foreground), rule.get("border").unwrap_or(palette.border)));
@@ -130,8 +152,9 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
             _ => None,
         };
         let mut bounds = item.bounds;
-        if let Some(color) = rule.get("bg").or(default) {
-            let radius = rule.get("radius").and_then(|v| v.parse::<i32>().ok())
+        let fill = rule.get("bg").or(default).or_else(|| rule.get("border").map(|_| bg));
+        if let Some(color) = fill {
+            let mut radius = rule.get("radius").and_then(|v| v.parse::<i32>().ok())
                 .unwrap_or(if item.kind == b'C' { tokens::PANEL_RADIUS } else { tokens::CONTROL_RADIUS });
             // Both bands stay inside the damage rectangle, even at zero gap.
             if item.focused {
@@ -141,6 +164,11 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
                     bounds = Bounds { x: bounds.x + inset, y: bounds.y + inset,
                                       w: bounds.w - 2 * inset, h: bounds.h - 2 * inset };
                 }
+            }
+            if let Some(border) = rule.get("border") {
+                if visible(bounds, area) { panel(out, bounds, border, radius); }
+                bounds = Bounds { x: bounds.x + 1, y: bounds.y + 1, w: bounds.w - 2, h: bounds.h - 2 };
+                radius = (radius - 1).max(0);
             }
             if !visible(bounds, area) { continue; }
             panel(out, bounds, &surface(color, rule.get("hover"), item.control, palette), radius);
@@ -163,8 +191,17 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
                 format!("{}  {}", if task.done { "☑" } else { "☐" }, text)
             } else { text }
         } else { ui.form.value(item.id, &ui.pool[item.id]) };
+        if let Some(pad) = rule.get("padding").and_then(|v| v.parse::<i32>().ok()) {
+            // Do not let focus or border insets move the text.
+            let inset = pad.max(bounds.x - item.bounds.x);
+            bounds.x = item.bounds.x + inset;
+            bounds.w = item.bounds.w - 2 * inset;
+        }
         if item.control == Control::Disabled {
-            label(out, bounds, &style::Style::default(), &value, palette.on_disabled, size, weight)?;
+            label(out, bounds, &style::Style::default(), &value, palette.on_disabled,
+                rule.get("size").unwrap_or(size), rule.get("weight").unwrap_or(weight))?;
+        } else if !row && item.kind == b'T' && rule.get("color").is_none() {
+            label(out, bounds, rule, &value, text_ink(ui, *item, color), size, weight)?;
         } else {
             label(out, bounds, rule, &value, color, size, weight)?;
         }

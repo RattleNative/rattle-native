@@ -56,6 +56,8 @@ if (( ${#extra[@]} )); then
     node tsx/cli.mjs examples/semantic.tsx "$run/rtnc" >"$run/semantic.rshb"
     node tsx/cli.mjs examples/semantic.tsx "$run/rtnc" --theme-pair >"$run/semantic.pair"
     sha256sum examples/semantic.tsx "$run/semantic.rshb" "$run/semantic.pair" >>"$run/versions.txt"
+    node tsx/cli.mjs examples/controls.tsx "$run/rtnc" --theme-pair >"$run/controls.pair"
+    sha256sum examples/controls.tsx "$run/controls.pair" >>"$run/versions.txt"
     python3 -I tests/conformance/software_theme.py "$run" | tee -a "$run/results.txt"
 fi
 if [[ ${1:-} == --window ]]; then
