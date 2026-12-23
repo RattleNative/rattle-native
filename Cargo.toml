@@ -49,3 +49,8 @@ test = true
 name = "drawing"
 harness = false
 required-features = ["software-drawing"]
+
+[[example]]
+name = "rattle-frame"
+path = "runtime/rattle/platform/software.rs"
+required-features = ["software-drawing"]
