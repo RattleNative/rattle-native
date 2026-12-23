@@ -52,7 +52,27 @@ def inputs(name, history, compare):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "draft":
+        if name == "theme":
+            key("Tab")
+            check("dark", "tab")
+            compose("pni", "edit preedit 2 ni", "preedit")
+            key("F6")
+            check("light", "theme toggle")
+            compose("c你好", "edit commit 你好", "commit")
+            key("a", "ctrl")
+            check("selected", "edit select")
+            key("F6")
+            check("selection-dark", "theme toggle")
+            key("Return")
+            check("error-dark", "edit submit")
+            key("F6")
+            check("error-light", "theme toggle")
+            key("z", "ctrl")
+            check("undo-light", "edit undo")
+            key("F6")
+            check("restored", "theme toggle")
+            assert (run / "theme-dark.png").read_bytes() == (run / "theme-restored.png").read_bytes()
+        elif name == "draft":
             key("Tab")
             key("Return")
             check("empty", "tab", "edit submit")
@@ -147,7 +167,9 @@ def exercise(name, steps):
     subprocess.run([run / "click", "12", "12", "move"], check=True, timeout=5)
     history = []
     demo = ["--demo-rows=10000"] if name in ("virtual-list", "tasks") else []
-    path = fixtures / ("tasks.rshb" if name == "draft" else f"{name}.rshb")
+    if name == "theme":
+        demo = ["--theme=dark", "--demo-rows=10000"]
+    path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
     bundle = path.read_bytes()
     log = run / f"{name}.log"
     with path.open("rb") as source, log.open("wb") as output:
@@ -189,8 +211,9 @@ def exercise(name, steps):
             assert exe.samefile(producer)
             compare(0)
 
-            if name in ("draft", "mirror", "tasks"):
+            if name in ("draft", "mirror", "tasks", "theme"):
                 inputs(name, history, compare)
+                assert children.read_text().split() == [child]
 
             def received():
                 return 1 + sum(not e.startswith(("resize ", "move ", "press ")) for e in history)
@@ -307,11 +330,17 @@ bad = subprocess.run([host, producer], input=(fixtures / "form.rshb").read_bytes
                      capture_output=True, timeout=5)
 assert bad.returncode and b"unsupported: software bundle" in bad.stderr and b"ready" not in bad.stderr
 
+for flags in (["--theme=auto"], ["--theme=light", "--theme=dark"]):
+    bad = subprocess.run([host, producer, *flags], input=(fixtures / "counter.rshb").read_bytes(),
+                         capture_output=True, timeout=5)
+    assert bad.returncode and b"usage:" in bad.stderr and b"ready" not in bad.stderr
+
 # Keep one virtual keyboard connected between wtype calls. Disconnecting
 # the last keyboard would send a focus-loss event between every key.
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("theme", [])
     exercise("virtual-list", [])
     exercise("counter", [
         ("12 12", 0, 0),

@@ -61,6 +61,9 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
         return None;
     }
     match key {
+        Key::F6 if !repeat && !mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => {
+            Some("theme toggle")
+        }
         Key::Tab if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("backtab"),
         Key::Tab => Some("tab"),
         Key::Return | Key::KpEnter | Key::Space if !repeat => Some("activate"),
@@ -200,8 +203,8 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 ..
             } => {
                 let request = match editor {
-                    Some(e) => editing::key(e, key, keymod, repeat, &clipboard),
-                    None => key_event(key, keymod, repeat).map(str::to_owned),
+                    Some(e) if key != Key::F6 => editing::key(e, key, keymod, repeat, &clipboard),
+                    _ => key_event(key, keymod, repeat).map(str::to_owned),
                 };
                 match request {
                     Some(request) => ("key", request),
@@ -274,15 +277,25 @@ fn main() -> Result<()> {
         return Err("disable default features to select software drawing".into());
     }
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: rattle-window PATH_TO_SOFTWARE [--demo-rows=N] < bundle.rshb";
+    let usage =
+        "usage: rattle-window PATH_TO_SOFTWARE [--demo-rows=N] [--theme=light|dark] < bundle.rshb";
     let producer = args.next().ok_or(usage)?;
-    let demo = args.next();
-    if args.next().is_some()
-        || demo
-            .as_ref()
-            .is_some_and(|a| !a.as_encoded_bytes().starts_with(b"--demo-rows="))
-    {
-        return Err(usage.into());
+    let mut demo = None;
+    let mut theme = None;
+    for arg in args {
+        let option = arg.to_str().ok_or(usage)?;
+        if option.starts_with("--demo-rows=") && demo.is_none() {
+            demo = Some(arg);
+        } else if theme.is_none()
+            && option
+                .strip_prefix("--theme=")
+                .and_then(frames::tokens::Theme::parse)
+                .is_some()
+        {
+            theme = Some(arg);
+        } else {
+            return Err(usage.into());
+        }
     }
     let mut bundle = Vec::new();
     const MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -294,6 +307,7 @@ fn main() -> Result<()> {
         .arg("--live")
         .arg(bundle.len().to_string())
         .args(demo)
+        .args(theme)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -321,6 +335,18 @@ mod tests {
             }
         }
         assert_eq!(key_event(Key::Tab, Mod::RSHIFTMOD, true), Some("backtab"));
+    }
+
+    #[test]
+    fn only_plain_f6_switches_the_palette_once() {
+        assert_eq!(
+            key_event(Key::F6, Mod::empty(), false),
+            Some("theme toggle")
+        );
+        assert_eq!(key_event(Key::F6, Mod::empty(), true), None);
+        for modifier in [Mod::LSHIFTMOD, Mod::RCTRLMOD, Mod::LALTMOD, Mod::LGUIMOD] {
+            assert_eq!(key_event(Key::F6, modifier, false), None);
+        }
     }
 
     #[test]
