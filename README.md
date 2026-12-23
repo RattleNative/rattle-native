@@ -195,6 +195,10 @@ In Mirror, start composing text in the first field. Only that field shows the un
 
 Click to place the caret or drag to select. Shift extends a selection with a click, Left, Right, Home or End. Use Backspace or Delete to remove text and Ctrl+A/C/X/V to select all, copy, cut or paste. A field accepts up to 512 UTF-8 bytes on one line. Pasting control characters or exceeding the limit leaves the value unchanged. Tab switches fields and discards uncommitted composition.
 
+With an empty checklist, focus **New task** and press Enter. The message above the field explains why the draft was rejected. Type a task, then press Enter or keypad Enter to add it and keep typing in the same field. Enter works only when exactly one mounted `push` button reads that field. It leaves search fields and active IME composition alone. Blank drafts and full lists preserve the draft and its selection.
+
+Use Ctrl+Z to undo a text edit and Ctrl+Y or Ctrl+Shift+Z to redo it. Mirror's two fields share one history. The draft and search fields have separate histories. Each binding keeps up to 100 edits in memory, including the selection. A new edit drops the redo branch. Rejected edits and unconfirmed composition leave it intact. A successful submission or an explicit Clear action resets that binding's history. These shortcuts affect field text only. Submitted tasks stay in the list.
+
 The [Rattle editor](runtime/rattle/src/input.rt) owns the selection and composition. The [SDL adapter](runtime/rattle/platform/editing.rs) maps shaped glyph positions and grapheme boundaries to UTF-8 offsets. The private Wayland test drives composition, cancellation and commit with a [test input method](tests/conformance/ime.c). Candidate selection in a specific desktop IME remains untested.
 
 #### Virtual list demo

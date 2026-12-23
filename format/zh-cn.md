@@ -194,6 +194,8 @@ Ctrl+Z 撤销一批，Ctrl+Shift+Z 或 Ctrl+Y 重做。单元格保存和批量�
 
 在 Mirror 和 TSX 任务列表中试用[文本输入和实时搜索](../README.md#text-input-and-live-search)。单行输入框最多接受 512 个 UTF-8 字节。拖动鼠标或按住 Shift 配合左右方向键选择文本，Ctrl+A/C/X/V 分别用于全选、复制、剪切和粘贴。确认输入后才会同步其他字段或筛选任务。独立的 Wayland 测试使用测试输入法和 `wl-clipboard`。
 
+只有一个 `push` 按钮使用草稿时，在 **New task** 中按 Enter 即可提交。输入法正在组词时，Enter 由输入法处理。草稿为空或仅含空白字符、列表已满时，窗口会显示提示并保留草稿。Ctrl+Z 可撤销文本编辑，Ctrl+Y 或 Ctrl+Shift+Z 可重做。每个绑定值保留最近 100 次编辑，成功提交或点击清除按钮后重置。撤销文本编辑不会删除已添加的任务。
+
 每次推送和提交拉取请求时，[GitHub Actions](../.github/workflows/headless.yml) 会分开执行源码检查和完整的无窗口回归测试。回归任务先校验[预览版工具链](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1)的 SHA-256，再解压并运行上述测试、依赖编译器的 Rust 测试和 TSX 集成测试。性能测试仍需手动运行。Bazel 可以复用推送到 `main` 并通过测试的构建产物。拉取请求只能读取缓存。命中缓存后仍会运行全部测试。
 
 完整流程输出的第一个目录中有 `results.txt`，记录各阶段的输出路径。`Retry evidence` 指向的目录中有五份独立的 `recovery.csv`，成功后会生成 `regression.json`，涵盖 30 个恢复用例和三种对照。若需测量性能，请在主机空闲时另行执行上面的各项命令，例如 `./tests/conformance/paged.sh --adaptive-retention-check`。

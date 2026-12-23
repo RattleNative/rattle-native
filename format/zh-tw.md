@@ -194,6 +194,8 @@ Ctrl+Z 復原一批，Ctrl+Shift+Z 或 Ctrl+Y 重做。單格儲存與批次貼�
 
 在 Mirror 與 TSX 工作清單試用[文字輸入與即時搜尋](../README.md#text-input-and-live-search)。單行欄位最多可輸入 512 個 UTF-8 位元組。拖曳或按住 Shift 搭配左右鍵選取文字，Ctrl+A/C/X/V 分別可全選、複製、剪下及貼上。確認組字後才會同步其他欄位或篩選任務。私有 Wayland 測試使用測試輸入法與 `wl-clipboard`。
 
+只有一個 `push` 按鈕使用草稿時，在 **New task** 按 Enter 即可提交。組字期間由輸入法處理 Enter。草稿全是空白或清單已滿時，視窗會顯示提示並保留草稿。Ctrl+Z 可復原文字編輯，Ctrl+Y 或 Ctrl+Shift+Z 可重做。每個綁定值保留最近 100 次編輯，成功提交或按下清除按鈕後重設。復原文字不會移除已新增的任務。
+
 每次推送和提出 PR 時，[GitHub Actions](../.github/workflows/headless.yml) 會分開執行原始碼檢查與完整的無視窗回歸測試。回歸工作先核對[預覽版工具鏈](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1)的 SHA-256，再解壓縮並執行上述測試、需要編譯器的 Rust 測試及 TSX 整合測試。效能量測仍由手動執行。Bazel 可重用推送至 `main` 並通過測試的建置產物。PR 只能讀取快取。即使命中快取，仍會執行全部測試。
 
 完整流程印出的第一個目錄中有 `results.txt`，記錄各階段的輸出路徑。`Retry evidence` 指向的目錄內有五份分開的 `recovery.csv`，成功後會產生 `regression.json`，涵蓋 30 個復原案例與三種對照。若要量測效能，請在主機空閒時另外執行上方的個別指令，例如 `./tests/conformance/paged.sh --adaptive-retention-check`。
