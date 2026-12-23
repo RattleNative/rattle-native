@@ -1,9 +1,10 @@
-//! SDL owns the surface and mouse. A single Rattle child owns the mounted UI.
+//! SDL owns the surface and input devices. A single Rattle child owns the mounted UI.
 mod frames;
 use frames::{Frames, Result};
 use rattle_native::desktop::drawing::{Canvas, Pixels};
 use sdl3::{
     event::{Event, WindowEvent},
+    keyboard::{Keycode as Key, Mod},
     mouse::MouseButton,
     pixels::PixelFormat,
     rect::Rect,
@@ -52,6 +53,21 @@ fn point(x: f32, y: f32, (w, h): (u32, u32), (vw, vh): (u32, u32)) -> Option<(u3
     ))
 }
 
+fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
+    if mods.intersects(
+        Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD,
+    ) {
+        return None;
+    }
+    match key {
+        Key::Tab if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("backtab"),
+        Key::Tab => Some("tab"),
+        Key::Return | Key::KpEnter | Key::Space if !repeat => Some("activate"),
+        Key::Escape => Some("clear"),
+        _ => None,
+    }
+}
+
 fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
     let mut input = child.stdin.take().ok_or("missing producer input")?;
     input.write_all(bundle)?;
@@ -71,17 +87,37 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
     let mut pressed = None;
     let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
     eprintln!("ready state {state} pixels {copied}");
+    let mut logical = vp.size;
     loop {
-        match events.wait_event() {
+        // SDL can negotiate a different initial size. Coalesce duplicate size
+        // notifications and use logical coordinates for both layout and input.
+        let size = window.size();
+        if size != logical && size.0 != 0 && size.1 != 0 {
+            pressed = None;
+            logical = size;
+            writeln!(input, "resize {} {}", size.0, size.1)?;
+            frames.next()?.ok_or("missing resize frame")?;
+            let full = frames.canvas.viewport().full();
+            present(&mut frames.canvas, window.surface(&events)?, &[full])?;
+        }
+        let vp = frames.canvas.viewport();
+        let (kind, request) = match events.wait_event() {
             Event::Quit { .. }
             | Event::Window {
                 win_event: WindowEvent::CloseRequested,
                 ..
             } => return Ok(()),
             Event::Window {
-                win_event: WindowEvent::FocusLost | WindowEvent::MouseLeave,
+                win_event: WindowEvent::FocusLost,
                 ..
-            } => pressed = None,
+            } => ("blur", "clear".to_owned()),
+            Event::Window {
+                win_event: WindowEvent::MouseLeave,
+                ..
+            } => {
+                pressed = None;
+                continue;
+            }
             Event::Window {
                 win_event:
                     WindowEvent::Exposed
@@ -90,8 +126,21 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                     | WindowEvent::PixelSizeChanged(..),
                 ..
             } => {
-                pressed = None;
-                present(&mut frames.canvas, window.surface(&events)?, &[vp.full()])?;
+                if window.size() == logical {
+                    present(&mut frames.canvas, window.surface(&events)?, &[vp.full()])?;
+                }
+                continue;
+            }
+            Event::KeyDown {
+                keycode: Some(key),
+                keymod,
+                repeat,
+                ..
+            } => {
+                let Some(request) = key_event(key, keymod, repeat) else {
+                    continue;
+                };
+                ("key", request.to_owned())
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
@@ -99,7 +148,8 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 y,
                 ..
             } => {
-                pressed = point(x, y, window.size(), vp.size);
+                pressed = point(x, y, logical, vp.size);
+                continue;
             }
             Event::MouseButtonUp {
                 mouse_btn: MouseButton::Left,
@@ -108,17 +158,20 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 ..
             } => {
                 let (Some((px, py)), Some((x, y))) =
-                    (pressed.take(), point(x, y, window.size(), vp.size))
+                    (pressed.take(), point(x, y, logical, vp.size))
                 else {
                     continue;
                 };
-                writeln!(input, "{px},{py} {x},{y}")?;
-                let (state, damage) = frames.next()?.ok_or("missing gesture frame")?;
-                let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
-                eprintln!("gesture state {state} pixels {copied}");
+                ("gesture", format!("{px},{py} {x},{y}"))
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        // A keyboard action can replace the button under a held pointer.
+        pressed = None;
+        writeln!(input, "{request}")?;
+        let (state, damage) = frames.next()?.ok_or("missing event frame")?;
+        let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
+        eprintln!("{kind} state {state} pixels {copied}");
     }
 }
 
@@ -150,4 +203,31 @@ fn main() -> Result<()> {
         return Err(format!("Rattle exited with {status}").into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activation_ignores_repeats_and_shortcuts() {
+        for key in [Key::Return, Key::KpEnter, Key::Space] {
+            assert_eq!(key_event(key, Mod::empty(), false), Some("activate"));
+            assert_eq!(key_event(key, Mod::empty(), true), None);
+            for modifier in [Mod::LCTRLMOD, Mod::RALTMOD, Mod::LGUIMOD] {
+                assert_eq!(key_event(key, modifier, false), None);
+            }
+        }
+        assert_eq!(key_event(Key::Tab, Mod::RSHIFTMOD, true), Some("backtab"));
+    }
+
+    #[test]
+    fn scaled_fallback_preserves_half_open_pointer_bounds() {
+        let map = |x, y| point(x, y, (240, 210), (320, 420));
+        assert_eq!(map(120., 105.), Some((160, 210)));
+        assert_eq!(map(239.9, 209.9), Some((319, 419)));
+        assert_eq!(map(240., 105.), None);
+        assert_eq!(map(0., 210.), None);
+        assert_eq!(map(-1., 0.), None);
+    }
 }
