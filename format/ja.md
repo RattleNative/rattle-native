@@ -186,6 +186,8 @@ Linux でウィンドウテストの依存関係を用意し、`nice -n 15 ./tes
 
 ウィンドウを開かずに描画するには、まず `cargo build --locked --no-default-features --features software-drawing --example rattle-frame` で Cargo のキャッシュを準備します。`./tests/conformance/run.sh --software` でページングのテストを省いてバンドルの再生と描画を検証できます。回帰テスト全体にもこの検証が含まれます。Rattle がクリック処理と再描画領域の計算を行い、別の Rust プロセスが各フレームの部分再描画と全体再描画の結果を比較します。出力先に描画命令（`.draw`）と画像（`.ppm`）が残ります。[対応範囲と実行例](../README.md#offscreen-drawing-driven-by-rattle)を参照してください。
 
+[SDL3 の対話型ウィンドウの手順](../README.md#interactive-software-window)に従って `rattle-window` をビルドします。`./tests/conformance/run.sh --software-window` を実行すると、専用の Wayland 環境でマウス操作後の画面とオフスクリーン描画の結果を比較し、ウィンドウを閉じると Rattle プロセスが正常に終了することを確認できます。
+
 プッシュとプルリクエストのたびに、[GitHub Actions](../.github/workflows/headless.yml) がソースの検査とウィンドウを開かない回帰テストを別々のジョブで実行します。回帰テストのジョブでは、[プレビュー版ツールチェーン](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1) の SHA-256 を確認してから展開し、上記の一連のテスト、コンパイラが必要な Rust テスト、TSX の統合テストを実行します。性能測定は手動で実行します。Bazel は `main` へのプッシュ後にテストを通過したビルドの成果物を再利用できます。プルリクエストではキャッシュは読み取り専用です。キャッシュがヒットした場合もすべてのテストを実行します。
 
 全体の実行時に最初に表示されるディレクトリの `results.txt` に各段階の出力先を記録します。`Retry evidence` に表示されるディレクトリには 5 つの `recovery.csv` があり、成功時には復旧 30 ケースと対照 3 種類をまとめた `regression.json` が生成されます。性能を計測する場合は、ホストの負荷が低いときに `./tests/conformance/paged.sh --adaptive-retention-check` などの個別コマンドを実行します。

@@ -186,6 +186,8 @@ Ctrl+Z 撤销一批，Ctrl+Shift+Z 或 Ctrl+Y 重做。单元格保存和批量�
 
 离屏绘制前先运行 `cargo build --locked --no-default-features --features software-drawing --example rattle-frame` 以准备 Cargo 缓存。执行 `./tests/conformance/run.sh --software` 可验证包重放和绘制，跳过分页测试。完整回归也包含这项检查。Rattle 处理点击并计算重绘区域，独立的 Rust 进程执行绘图命令，逐帧比较局部与完整重绘的像素。结果目录中保留 `.draw` 命令和 `.ppm` 图像。详见[支持范围与示例](../README.md#offscreen-drawing-driven-by-rattle)。
 
+按照 [SDL3 交互窗口说明](../README.md#interactive-software-window) 构建 `rattle-window`。运行 `./tests/conformance/run.sh --software-window`，在隔离的 Wayland 桌面上对比鼠标操作后的窗口截图与离线回放结果，并确认关闭窗口后 Rattle 进程正常退出。
+
 每次推送和提交拉取请求时，[GitHub Actions](../.github/workflows/headless.yml) 会分开执行源码检查和完整的无窗口回归测试。回归任务先校验[预览版工具链](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1)的 SHA-256，再解压并运行上述测试、依赖编译器的 Rust 测试和 TSX 集成测试。性能测试仍需手动运行。Bazel 可以复用推送到 `main` 并通过测试的构建产物。拉取请求只能读取缓存。命中缓存后仍会运行全部测试。
 
 完整流程输出的第一个目录中有 `results.txt`，记录各阶段的输出路径。`Retry evidence` 指向的目录中有五份独立的 `recovery.csv`，成功后会生成 `regression.json`，涵盖 30 个恢复用例和三种对照。若需测量性能，请在主机空闲时另行执行上面的各项命令，例如 `./tests/conformance/paged.sh --adaptive-retention-check`。

@@ -155,6 +155,22 @@ The test run prints its own evidence directory with `.draw` commands and `.ppm` 
 
 The drawing stream is private to this experiment. Each frame sends the full command list and the damaged rectangles. `--check` compares each partial replay with a full repaint. The Rattle build checks its own verdict. The Rust renderer, process boundary and pixel comparisons are outside that proof.
 
+### Interactive software window
+
+On x86-64 Linux, install the SDL3 development files and pkg-config in addition to the [toolchain](#quick-start). From the repository root, build the two programs and open the counter.
+
+```sh
+../rattle/rattle/build/bazel build --jobs=2 //compiler:rtnc //runtime/rattle:software
+cargo build --locked --no-default-features --features software-window --example rattle-window
+bazel-bin/compiler/rtnc < examples/counter.rsh | target/debug/examples/rattle-window bazel-bin/runtime/rattle/software
+```
+
+The [SDL3 presenter](runtime/rattle/platform/window.rs) starts one Rattle process and sends it the bundle followed by left-button press and release coordinates. Rattle keeps the mounted tree and activates a button only when both points hit it. Closing the window ends the input stream and waits for Rattle to exit. The Rust host handles events, text and pixels. It does not load the bundle into the Rust UI runtime.
+
+This optional example uses the same nodes and fixed 600 × 420 layout as the offscreen path. At native size, the host copies only damaged rectangles to SDL. An expose or a scaled surface requires a full copy. Resizing scales the image and maps pointer coordinates back to the original layout. Keyboard input, scrolling and editing are outside this example.
+
+Run `./tests/conformance/run.sh --software-window` with the [private Wayland test dependencies](poc/pure-rattle/README.md) to check actual window captures, drag cancellation, scaled clicks, board movement and clean shutdown. This test uses Sway and a virtual pointer on a private display. Headless CI checks the live request and response protocol without opening SDL windows.
+
 ### Display lists and backends
 
 Each window retains a `DisplayList<TextRun>` with a background, ordered node layers, and an overlay for scrollbars and diagnostics. Commands cover clearing, fills, strokes, polylines, text, and clipping. Geometry uses logical coordinates. Damage uses physical pixels.

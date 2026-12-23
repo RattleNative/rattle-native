@@ -186,6 +186,8 @@ Linux에서 창 테스트에 필요한 도구를 설치한 후 `nice -n 15 ./tes
 
 창 없이 그리려면 먼저 `cargo build --locked --no-default-features --features software-drawing --example rattle-frame`으로 Cargo 캐시를 준비합니다. `./tests/conformance/run.sh --software`는 페이징 테스트를 제외하고 번들 재생과 그리기를 검증합니다. 전체 회귀 테스트에도 이 검증이 포함됩니다. Rattle이 클릭을 처리하고 다시 그릴 영역을 계산합니다. 별도의 Rust 프로세스가 명령을 그린 뒤 각 프레임의 부분 렌더링과 전체 렌더링 결과를 비교합니다. 결과 디렉터리에 `.draw` 명령과 `.ppm` 이미지가 저장됩니다. [지원 범위와 실행 예시](../README.md#offscreen-drawing-driven-by-rattle)를 참고하세요.
 
+[SDL3 대화형 창 안내](../README.md#interactive-software-window)에 따라 `rattle-window`를 빌드합니다. `./tests/conformance/run.sh --software-window`를 실행하면 격리된 Wayland 환경에서 마우스 조작 후의 화면과 오프스크린 재생 결과를 비교하고 창을 닫을 때 Rattle 프로세스가 정상 종료되는지 확인합니다.
+
 푸시와 풀 리퀘스트마다 [GitHub Actions](../.github/workflows/headless.yml)가 소스 검사와 창을 열지 않는 전체 회귀 테스트를 별도 작업으로 실행합니다. 회귀 테스트 작업은 [미리 보기 도구 모음](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1)의 SHA-256을 확인한 뒤 압축을 풀고 위 테스트와 컴파일러가 필요한 Rust 테스트, TSX 통합 테스트를 실행합니다. 성능 측정은 수동으로 실행합니다. Bazel은 `main`에 푸시한 뒤 테스트를 통과한 빌드의 결과물을 재사용할 수 있습니다. 풀 리퀘스트에서는 캐시를 읽기만 합니다. 캐시를 사용해도 모든 테스트를 실행합니다.
 
 전체 실행에서 처음 표시되는 디렉터리의 `results.txt`에 각 단계의 출력 경로가 기록됩니다. `Retry evidence`에 표시되는 디렉터리에는 별도의 `recovery.csv` 파일 다섯 개가 있으며, 성공하면 복구 사례 30건과 대조 조건 세 가지를 요약한 `regression.json`이 생성됩니다. 성능 측정은 호스트 부하가 낮을 때 `./tests/conformance/paged.sh --adaptive-retention-check` 같은 개별 명령으로 실행합니다.
