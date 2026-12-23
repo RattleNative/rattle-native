@@ -1,4 +1,5 @@
 //! SDL owns the surface and input devices. A single Rattle child owns the mounted UI.
+mod editing;
 mod frames;
 use frames::{Frames, Result};
 use rattle_native::desktop::drawing::{Canvas, Pixels};
@@ -80,6 +81,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
     ))?;
     let (state, damage) = frames.next_frame()?.ok_or("missing initial frame")?;
     let vp = frames.canvas.viewport();
+    sdl3::hint::set("SDL_IME_IMPLEMENTED_UI", "composition");
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let window = video
@@ -89,6 +91,9 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
         .build()?;
     let mut events = sdl.event_pump()?;
     let mut pressed = None;
+    let text = video.text_input();
+    let clipboard = video.clipboard();
+    let mut focused = None;
     let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
     eprintln!("ready state {state} pixels {copied}");
     let mut logical = vp.size;
@@ -105,12 +110,49 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             present(&mut frames.canvas, window.surface(&events)?, &[full])?;
         }
         let vp = frames.canvas.viewport();
+        let editor = frames.editing.as_ref();
+        let next = editor.map(|e| e.key);
+        if next != focused {
+            if focused.is_some() {
+                text.stop(&window);
+            }
+            if next.is_some() {
+                text.start(&window);
+            }
+            focused = next;
+        }
+        if let Some(r) = frames.fields.iter().find_map(|f| f.caret) {
+            let sx = f64::from(logical.0) / f64::from(vp.size.0);
+            let sy = f64::from(logical.1) / f64::from(vp.size.1);
+            text.set_rect(
+                &window,
+                Rect::new(
+                    (r.x * sx).round() as i32,
+                    (r.y * sy).round() as i32,
+                    1,
+                    (r.h * sy).ceil() as u32,
+                ),
+                0,
+            );
+        }
         let (kind, request) = match events.wait_event() {
             Event::Quit { .. }
             | Event::Window {
                 win_event: WindowEvent::CloseRequested,
                 ..
-            } => return Ok(()),
+            } => {
+                if focused.is_some() {
+                    text.stop(&window);
+                }
+                return Ok(());
+            }
+            Event::TextEditing { text, start, .. } if editor.is_some() => {
+                ("composition", editing::preedit(&text, start))
+            }
+            Event::TextInput { text, .. } if editor.is_some() => (
+                "commit",
+                editing::commit(&text).unwrap_or_else(|| "edit cancel".into()),
+            ),
             Event::Window {
                 win_event: WindowEvent::FocusLost,
                 ..
@@ -141,10 +183,15 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 repeat,
                 ..
             } => {
-                let Some(request) = key_event(key, keymod, repeat) else {
+                pressed = None;
+                let request = match editor {
+                    Some(e) => editing::key(e, key, keymod, repeat, &clipboard),
+                    None => key_event(key, keymod, repeat).map(str::to_owned),
+                };
+                let Some(request) = request else {
                     continue;
                 };
-                ("key", request.to_owned())
+                ("key", request)
             }
             Event::MouseWheel { y, direction, .. } if y.is_finite() && y != 0.0 => {
                 let lines = if direction == MouseWheelDirection::Flipped {
@@ -175,10 +222,24 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 else {
                     continue;
                 };
-                ("gesture", format!("{px},{py} {x},{y}"))
+                let request = editing::place(
+                    &frames.fields,
+                    editor,
+                    (px, py),
+                    x,
+                    sdl.keyboard().mod_state(),
+                )
+                .unwrap_or_else(|| format!("{px},{py} {x},{y}"));
+                ("gesture", request)
             }
             _ => continue,
         };
+        if editor.is_some_and(|e| !e.pending.is_empty())
+            && (request == "edit cancel" || request.starts_with("place "))
+        {
+            text.stop(&window);
+            focused = None;
+        }
         // A keyboard action can replace the button under a held pointer.
         pressed = None;
         writeln!(input, "{request}")?;

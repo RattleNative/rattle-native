@@ -13,9 +13,110 @@ host = run / "rattle-window"
 producer = fixtures / "software"
 
 
+def inputs(name, history, compare):
+    assert os.environ["WAYLAND_DISPLAY"] == "wayland-1" and "WAYLAND_SOCKET" not in os.environ
+    ime = subprocess.Popen([run / "ime", run], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def check(label, *requests):
+        history.extend(requests)
+        compare(label)
+
+    def compose(cmd, request, label):
+        ime.stdin.write(cmd + "\n")
+        ime.stdin.flush()
+        check(label, request)
+
+    def key(symbol, modifier=None):
+        args = ["-k", symbol]
+        if modifier:
+            args = ["-M", modifier, *args, "-m", modifier]
+        subprocess.run(["wtype", "-s", "70", *args, "-s", "60"], check=True, timeout=5)
+
+    def clipboard(expected):
+        for _ in range(50):
+            result = subprocess.run(["wl-paste", "--no-newline"], timeout=3, capture_output=True)
+            if result.returncode == 0 and result.stdout == expected.encode():
+                return
+            time.sleep(.02)
+        raise AssertionError("Private clipboard mismatch")
+
+    def paste(value, label, *requests):
+        owner = subprocess.Popen(["wl-copy", "--foreground", "--type", "text/plain;charset=utf-8", value])
+        try:
+            clipboard(value)
+            key("v", "ctrl")
+            check(label, *requests)
+        finally:
+            owner.terminate()
+            owner.wait(timeout=3)
+
+    try:
+        assert ime.stdout.readline() == "ready\n"
+        if name == "tasks":
+            subprocess.run([run / "click", "80", "150"], check=True, timeout=3)
+            check("search", "place 80,150 0 0")
+            compose("p10000", "edit preedit 5 10000", "pending")
+            compose("c10000", "edit commit 10000", "filtered")
+            key("a", "ctrl")
+            key("BackSpace")
+            check("restored", "edit select", "edit erase 4")
+        else:
+            key("Tab")
+            check("focus", "tab")
+            compose("pni", "edit preedit 2 ni", "preedit")
+            compose("c你", "edit commit 你", "commit")
+            compose("phao", "edit preedit 3 hao", "pending")
+            compose("p", "edit preedit 0 ", "cancel")
+            key("Tab")
+            check("second", "tab")
+            paste("好é", "paste", "edit commit 好é")
+            key("Left", "Shift")
+            check("selection", "edit extend 6")
+            key("c", "ctrl")
+            clipboard("é")
+            key("Left")
+            key("Home", "Shift")
+            key("x", "ctrl")
+            clipboard("你好")
+            check("cut", "edit move 6", "edit extend 0", "edit cut")
+            key("v", "ctrl")
+            check("restored", "edit commit 你好")
+            subprocess.run([run / "click", "46", "150", "180", "150"], check=True, timeout=3)
+            check("drag", "place 46,150 0 9")
+            paste("a\nclear", "multiline")
+            paste("x" * 513, "oversized")
+            key("BackSpace")
+            check("empty", "edit erase 6")
+            key("a")
+            key("space")
+            check("typed", "edit commit a", "edit commit  ")
+            compose("pni", "edit preedit 2 ni", "unfinished")
+            key("Tab", "Shift")
+            check("handoff", "backtab")
+            compose("pni", "edit preedit 2 ni", "before-escape")
+            key("Escape")
+            check("escaped", "edit cancel")
+            key("a", "ctrl")
+            word = "a" * 509 + "字"
+            paste(word, "long", "edit select", "edit commit " + word)
+            # The right edge holds the caret at x=542. A click there must land
+            # at the end of the scrolled text, not near the 50th character.
+            subprocess.run([run / "click", "545", "100"], check=True, timeout=3)
+            key("BackSpace")
+            check("pan", "place 545,100 512 512", "edit erase 509")
+            key("Home")
+            key("Delete")
+            check("delete", "edit move 0", "edit erase 1")
+            key("Escape")
+            check("blur", "clear")
+    finally:
+        ime.stdin.close()
+        assert ime.wait(timeout=5) == 0
+
+
 def exercise(name, steps):
     history = []
-    demo = ["--demo-rows=10000"] if name == "virtual-list" else []
+    demo = ["--demo-rows=10000"] if name in ("virtual-list", "tasks") else []
     bundle = (fixtures / f"{name}.rshb").read_bytes()
     log = run / f"{name}.log"
     with (fixtures / f"{name}.rshb").open("rb") as source, log.open("wb") as output:
@@ -55,6 +156,9 @@ def exercise(name, steps):
             exe = Path(f"/proc/{child}/exe")
             assert exe.samefile(producer)
             compare(0)
+
+            if name in ("mirror", "tasks"):
+                inputs(name, history, compare)
 
             def action(command, request, label, state, pixels):
                 subprocess.run(command, check=True, timeout=5)
@@ -149,6 +253,8 @@ assert bad.returncode and b"unsupported: software bundle" in bad.stderr and b"re
 # the last keyboard would send a focus-loss event between every key.
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 try:
+    exercise("mirror", [])
+    exercise("tasks", [])
     exercise("virtual-list", [])
     exercise("counter", [
         ("12 12", 0, 0),

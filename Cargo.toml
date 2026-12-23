@@ -20,7 +20,7 @@ gpu = ["desktop", "dep:vello", "dep:wgpu", "dep:pollster", "sdl3/raw-window-hand
 desktop = ["dep:sdl3", "dep:taffy", "dep:pangocairo", "dep:unicode-segmentation"]
 
 software-drawing = ["dep:cosmic-text", "dep:tiny-skia"]
-software-window = ["software-drawing", "dep:sdl3"]
+software-window = ["software-drawing", "dep:sdl3", "dep:unicode-segmentation"]
 
 [dependencies]
 cosmic-text = { version = "0.19", optional = true }
