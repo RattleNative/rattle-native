@@ -12,7 +12,7 @@ mod theme;
 
 use layout::{Bounds, Item, WINDOW};
 use state::Runtime;
-use std::io::{self, Read};
+use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
 
 fn arrange(ui: &Runtime) -> Checked<Vec<Item>> {
@@ -76,10 +76,39 @@ fn frame(out: &mut String, ui: &Runtime, items: &[Item], damage: &[Bounds]) -> C
     Ok(())
 }
 
+fn target(items: &[Item], point: &str) -> Checked<Option<usize>> {
+    let (x, y) = point.split_once(',').ok_or("invalid: expected x,y")?;
+    let x = x.parse::<u32>().map_err(|_| "invalid: x")?;
+    let y = y.parse::<u32>().map_err(|_| "invalid: y")?;
+    if x >= WINDOW.w as u32 || y >= WINDOW.h as u32 { return Err("invalid: outside viewport"); }
+    Ok(layout::hit(items, x as f32, y as f32))
+}
+
+fn click(out: &mut String, ui: &mut Runtime, items: &mut Vec<Item>, down: &str, up: &str) -> Checked<()> {
+    let pressed = target(items, down)?;
+    let released = target(items, up)?;
+    if let Some(index) = released {
+        if pressed == released { ui.click(items[index].slot)?; }
+    }
+    let next = arrange(ui)?;
+    frame(out, ui, &next, &layout::damage(items, &next, WINDOW.h))?;
+    *items = next;
+    Ok(())
+}
+
 fn draw() -> Checked<()> {
+    let mut args = std::env::args().skip(1).peekable();
+    let live = args.peek().map(|a| a.as_str()) == Some("--live");
+    let limit = if live {
+        args.next();
+        let n = args.next().and_then(|s| s.parse::<usize>().ok()).ok_or("invalid: bundle length")?;
+        if n > bundle::MAX_BYTES || args.next().is_some() { return Err("invalid: live arguments"); }
+        n
+    } else { bundle::MAX_BYTES + 1 };
     let mut input = String::new();
-    io::stdin().take((bundle::MAX_BYTES + 1) as u64).read_to_string(&mut input)
+    io::stdin().take(limit as u64).read_to_string(&mut input)
         .map_err(|_| "invalid: expected UTF-8")?;
+    if live && input.len() != limit { return Err("invalid: truncated bundle"); }
     let mut ui = bundle::load(&input)?;
     if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") {
         return Err("unsupported: software bundle");
@@ -87,18 +116,23 @@ fn draw() -> Checked<()> {
     let mut items = arrange(&ui)?;
     let mut out = format!("viewport {} {}\n", WINDOW.w, WINDOW.h);
     frame(&mut out, &ui, &items, &[WINDOW])?;
-    for (i, arg) in std::env::args().skip(1).enumerate() {
-        if i >= 64 { return Err("invalid: too many clicks"); }
-        let (x, y) = arg.split_once(',').ok_or("invalid: expected x,y")?;
-        let x = x.parse::<u32>().map_err(|_| "invalid: x")?;
-        let y = y.parse::<u32>().map_err(|_| "invalid: y")?;
-        if x >= WINDOW.w as u32 || y >= WINDOW.h as u32 { return Err("invalid: outside viewport"); }
-        if let Some(index) = layout::hit(&items, x as f32, y as f32) {
-            ui.click(items[index].slot)?;
+    if live {
+        // One complete frame per gesture. Both hits use the same mounted tree.
+        loop {
+            print!("{}", out);
+            out.clear();
+            let mut line = String::new();
+            if io::stdin().lock().take(32).read_line(&mut line).map_err(|_| "invalid: gesture")? == 0 {
+                return Ok(());
+            }
+            let (down, up) = line.strip_suffix('\n').and_then(|s| s.split_once(' '))
+                .ok_or("invalid: gesture")?;
+            click(&mut out, &mut ui, &mut items, down, up)?;
         }
-        let next = arrange(&ui)?;
-        frame(&mut out, &ui, &next, &layout::damage(&items, &next, WINDOW.h))?;
-        items = next;
+    }
+    for (i, arg) in args.enumerate() {
+        if i >= 64 { return Err("invalid: too many clicks"); }
+        click(&mut out, &mut ui, &mut items, &arg, &arg)?;
     }
     // An invalid action or unsupported frame must not publish a partial sequence.
     print!("{}", out);

@@ -108,6 +108,25 @@ invoke([painter], one_stream.replace(b"dirty 0 0 600 420", b"dirty 1 0 429496729
 invoke([painter, "--check"], one_stream.replace(b"dirty 44 122 512 72\n", b""), b"incomplete damage")
 print("PASS rejected bad patch, unsupported features, invalid clicks, malformed stream and missing damage")
 
+# Keep one mounted tree across gestures, with a byte-counted bundle followed
+# by down/up pairs. Only batch mode has a 64-click limit.
+counter = bundle("counter")
+live = [producer, "--live", str(len(counter))]
+gestures = b"44,202 555,297\n43,202 44,202\n44,202 555,245\n"
+actual = invoke(live, counter + gestures).stdout
+assert actual == invoke([producer, "0,0", "0,0", add], counter).stdout
+assert invoke(live, counter + b"44,202 44,202\n" * 70).stdout.count(b"end\n") == 71
+board = bundle("board")
+assert invoke([producer, "--live", str(len(board))],
+              board + b"90,210 90,210\n90,210 90,210\n350,210 350,210\n").stdout == (
+                  invoke([producer, left, left, right], board).stdout)
+invoke(live, counter[:-1], b"truncated bundle")
+invoke([producer, "--live", "4194305"], b"", b"live arguments")
+for bad in (b"44,202 44,202", b"x" * 40 + b"\n", b"44,202 600,0\n"):
+    result = subprocess.run(live, input=counter + bad, capture_output=True, timeout=5)
+    assert result.returncode != 0 and result.stdout == invoke([producer], counter).stdout
+print("PASS live Rattle gestures, drag cancellation, persistent state and bounded input")
+
 for binary in (producer, painter):
     dynamic = subprocess.check_output(["readelf", "-d", binary])
     assert all(lib not in dynamic for lib in (b"libSDL", b"libcairo", b"libpango", b"libsqlite"))
