@@ -48,7 +48,13 @@ const colors = new Map([
   ["background-color", "bg"], ["color", "color"], ["border-color", "border"], ["accent-color", "accent"],
 ]);
 
-function convert(property, value, hover) {
+function convert(property, value, hover, dark) {
+  // Only a direct semantic variable can select a second color. Matching
+  // already-resolved RGB would also recolor unrelated literal utilities.
+  if (dark && colors.has(property)) {
+    const variable = /^var\(--([\w-]+)\)$/.exec(value);
+    if (variable) value = system.resolveThemeValue("--dark-" + variable[1]) ?? value;
+  }
   value = value.replace(/var\((--[\w-]+)\)/g, (_, name) => system.resolveThemeValue(name) ?? "");
   if (hover && property !== "background-color") return;
   if (colors.has(property)) {
@@ -83,7 +89,7 @@ function convert(property, value, hover) {
     return ["justify", value === "space-between" ? "between" : align.get(value)];
 }
 
-export function utilities(className) {
+export function utilities(className, dark = false) {
   const result = new Map();
   const classes = className.trim().split(/\s+/);
   const ast = system.candidatesToAst(classes);
@@ -114,7 +120,7 @@ export function utilities(className) {
         (hasSize && d.property === "line-height" && d.value.startsWith("var(--tw-leading,"))
       )
         continue;
-      const [key, value] = convert(d.property, d.value, hover) ?? [];
+      const [key, value] = convert(d.property, d.value, hover, dark) ?? [];
       if (!value) error();
       if (result.has(key)) throw new Error(`conflicting Tailwind utilities for ${key} at "${name}"`);
       result.set(key, value);

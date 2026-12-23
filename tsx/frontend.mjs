@@ -30,7 +30,7 @@ export async function createTranslator(path, engine) {
     snapshot = api = program = undefined;
   }
 
-  async function build() {
+  async function build({ themePair = false } = {}) {
     if (statSync(source).size > 65536) throw new Error("expected TSX up to 64 KiB");
     const settings = readFileSync(config, "utf8");
     const declarations = new Map([types, bindings].map(file => [file, readFileSync(file, "utf8")]));
@@ -86,7 +86,12 @@ export async function createTranslator(path, engine) {
     try {
       for (const { file } of modules) check(program.getSemanticDiagnostics(file.fileName));
       if (modules.some(({ file }) => /className|styled/.test(file.text))) await designSystem();
-      return lower(modules, ast, program.getSourceFile(bindings));
+      const commands = program.getSourceFile(bindings);
+      const light = lower(modules, ast, commands);
+      if (!themePair) return light;
+      // Reuse the checked AST. Each lowering resolves its own component recipes.
+      for (const mod of modules) mod.exports.clear();
+      return { ...light, dark: lower(modules, ast, commands, true) };
     } finally {
       // Do not retain cached contents of files that can now change outside
       // the watch set. A later import must read them from disk again.
@@ -109,7 +114,7 @@ export async function translate(path, engine) {
 }
 
 // Only explicit syntax is lowered. No eval, JSX runtime or user module loading.
-function lower(modules, { SyntaxKind: K, NodeFlags }, bindings) {
+function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, dark = false) {
   const declarations = [],
     components = [],
     view = [];
@@ -402,7 +407,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings) {
   function styleValues(n) {
     const classes = literal(n);
     try {
-      return utilities(classes);
+      return utilities(classes, dark);
     } catch (e) {
       fail(n, e.message);
     }

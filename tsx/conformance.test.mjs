@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { translate } from "./frontend.mjs";
+import { createTranslator, translate } from "./frontend.mjs";
 
 // Check the inputs to rtnc even on hosts without a bootstrapped compiler.
 for (const [file, fragments] of [
@@ -18,3 +18,25 @@ for (const [file, fragments] of [
     for (const fragment of fragments) assert.ok(go.source.includes(fragment), fragment);
   });
 }
+
+test("theme pairs preserve explicit RGB even when it matches a semantic color", async () => {
+  const file = "examples/semantic.tsx";
+  let reference;
+  for (const engine of ["tsgo", "tsrs"]) {
+    const t = await createTranslator(file, engine);
+    try {
+      const { dark, ...light } = await t.build({ themePair: true });
+      assert.deepEqual(light, await t.build());
+      assert.deepEqual(light.locations, dark.locations);
+      assert.match(light.source, /style @clear bg=#0F766E color=#FFFFFF hover=#115E59/);
+      assert.match(dark.source, /style @clear bg=#5EEAD4 color=#042F2E hover=#99F6E4/);
+      assert.match(dark.source, /style @name bg=#10131E color=#F0F3FF border=#687590/);
+      for (const variant of [light, dark])
+        assert.match(variant.source, /style @swatch bg=#0F766E color=#FFFFFF/);
+      reference ??= { light, dark };
+      assert.deepEqual({ light, dark }, reference);
+    } finally {
+      t.close();
+    }
+  }
+});

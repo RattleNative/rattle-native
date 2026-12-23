@@ -49,3 +49,27 @@
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
 }
+
+/* Paired software previews resolve the same semantic variables against
+   these overrides. Keep literal colors and Tailwind's stock palette fixed. */
+@theme {
+  --dark-background: #10131e;
+  --dark-foreground: #f0f3ff;
+  --dark-card: #202638;
+  --dark-card-foreground: #f0f3ff;
+  --dark-muted: #282e40;
+  --dark-muted-foreground: #c2c9e2;
+  --dark-border: #49546e;
+  --dark-input: #687590;
+  --dark-primary: #5eead4;
+  --dark-primary-hover: #99f6e4;
+  --dark-primary-foreground: #042f2e;
+  --dark-secondary: #134e4a;
+  --dark-secondary-foreground: #ccfbf1;
+  --dark-secondary-hover: #115e59;
+  --dark-destructive: #ff8ba2;
+  --dark-destructive-hover: #ffa1b4;
+  --dark-destructive-foreground: #500724;
+  --dark-chart-1: #5eead4;
+  --dark-chart-2: #b8aaff;
+}

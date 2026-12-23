@@ -4,8 +4,7 @@ import { createInterface } from "node:readline";
 import { createTranslator } from "./frontend.mjs";
 
 const [file, compiler, mode] = process.argv.slice(2);
-async function compile(translator) {
-  const { source, locations } = await translator.build();
+function compileSource({ source, locations }) {
   if (!compiler) return source;
   const result = spawnSync(compiler, [], { input: source, encoding: "utf8", maxBuffer: 5 * 1024 * 1024 });
   if (result.error) throw result.error;
@@ -16,6 +15,18 @@ async function compile(translator) {
     );
   }
   return result.stdout;
+}
+
+async function compile(translator) {
+  const themePair = mode === "--theme-pair";
+  const light = await translator.build({ themePair });
+  const bundle = compileSource(light);
+  if (!themePair) return bundle;
+  if (!bundle.startsWith("RSH6 ")) throw new Error("--theme-pair requires a styled RSH6 app");
+  const dark = compileSource(light.dark);
+  if (Buffer.byteLength(bundle) + Buffer.byteLength(dark) > 4 * 1024 * 1024)
+    throw new Error("theme pair exceeds 4 MiB");
+  return bundle + dark;
 }
 
 let translator;
