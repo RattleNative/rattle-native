@@ -10,6 +10,7 @@ mod style;
 mod theme;
 mod trace;
 mod layout;
+mod tokens;
 mod ffi;
 mod paint;
 mod edit;

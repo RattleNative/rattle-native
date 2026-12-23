@@ -1,0 +1,68 @@
+//! Shared by Rattle layout and the software presenters. Geometry stays
+//! independent of color so a palette change never moves a hit target.
+pub const GAP: i32 = 8;
+pub const PANEL_PADDING: i32 = 14;
+pub const CONTROL_HEIGHT: i32 = 44;
+pub const MIN_ACTION_WIDTH: i32 = 80;
+pub const CONTROL_RADIUS: i32 = 12;
+pub const PANEL_RADIUS: i32 = 13;
+pub const ALERT_RADIUS: i32 = 8;
+pub const FIELD_RADIUS: i32 = 10;
+pub const FIELD_PADDING: i32 = 12;
+pub const STROKE: i32 = 2;
+pub const HOVER_PERCENT: u32 = 12;
+pub const PRESS_PERCENT: u32 = 24;
+
+pub struct Palette {
+    pub background: &'static str,
+    pub heading: &'static str,
+    pub body: &'static str,
+    pub card: &'static str,
+    pub nested: &'static str,
+    pub foreground: &'static str,
+    pub primary: &'static str,
+    pub on_primary: &'static str,
+    pub action: &'static str,
+    pub destructive: &'static str,
+    pub checked: &'static str,
+    pub disabled: &'static str,
+    pub on_disabled: &'static str,
+    pub focus: &'static str,
+    pub focus_gap: &'static str,
+    pub scrollbar: &'static str,
+    pub alert: &'static str,
+    pub on_alert: &'static str,
+    pub invalid: &'static str,
+    pub border: &'static str,
+    pub placeholder: &'static str,
+    pub selection: &'static str,
+    pub caret: &'static str,
+    pub tint: u32,
+}
+
+pub const LIGHT: Palette = Palette {
+    background: "#F0F3FA",
+    heading: "#1C1F3B",
+    body: "#3D4561",
+    card: "#FFFFFF",
+    nested: "#F0EDFF",
+    foreground: "#151E34",
+    primary: "#5440DE",
+    on_primary: "#FFFFFF",
+    action: "#4231B8",
+    destructive: "#AB3449",
+    checked: "#D2E7DF",
+    disabled: "#E6E9F2",
+    on_disabled: "#697386",
+    focus: "#101C33",
+    focus_gap: "#FFFFFF",
+    scrollbar: "#A9B2C7",
+    alert: "#FFE6E8",
+    on_alert: "#922038",
+    invalid: "#B52D48",
+    border: "#CBD3E4",
+    placeholder: "#697693",
+    selection: "#C8D7FF",
+    caret: "#3021AC",
+    tint: 0,
+};

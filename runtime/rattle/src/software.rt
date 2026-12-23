@@ -10,6 +10,7 @@ mod list;
 mod state;
 mod style;
 mod theme;
+mod tokens;
 
 use layout::{Bounds, Control, Item, WINDOW};
 use state::Runtime;
@@ -46,24 +47,25 @@ fn disabled(ui: &Runtime, item: Item) -> bool {
     }
 }
 
-fn surface(color: &str, control: Control) -> String {
+fn surface(color: &str, control: Control, palette: &tokens::Palette) -> String {
     let strength = match control {
-        Control::Disabled => return "#E6E9F2".to_string(),
-        Control::Hover => 12,
-        Control::Pressed => 24,
+        Control::Disabled => return palette.disabled.to_string(),
+        Control::Hover => tokens::HOVER_PERCENT,
+        Control::Pressed => tokens::PRESS_PERCENT,
         _ => return color.to_string(),
     };
-    // Blend the resolved fill with a dark tint. Named styles keep their hue.
+    // Blend the resolved fill with the state tint. Named styles keep their hue.
     let mut result = "#".to_string();
     for i in [1, 3, 5] {
         let channel = u32::from_str_radix(&color[i..i+2], 16).expect("validated color");
-        result.push_str(&format!("{:02X}", channel * (100 - strength) / 100));
+        result.push_str(&format!("{:02X}", (channel * (100 - strength) + palette.tint * strength) / 100));
     }
     result
 }
 
 fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &input::Editor, damage: &[Bounds], scroll: i32, maximum: i32) -> Checked<()> {
-    let bg = ui.styles.get("canvas", None).get("bg").unwrap_or("#F0F3FA");
+    let palette = &tokens::LIGHT;
+    let bg = ui.styles.get("canvas", None).get("bg").unwrap_or(palette.background);
     out.push_str(&format!("frame {} {}\n", ui.state, bg));
     for r in damage {
         // Row damage may extend under the fixed title or past the bottom.
@@ -76,21 +78,21 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
         Bounds { x: 36, y: 2, w: area.w - 72, h: 36 }
     } else { Bounds { x: 36, y: 12, w: area.w - 72, h: 46 } };
     label(out, title,
-          ui.styles.get("title", None), &ui.title, "#1C1F3B", "25", "bold")?;
+          ui.styles.get("title", None), &ui.title, palette.heading, "25", "bold")?;
     if let Some(message) = editor.error {
         let alert = Bounds { x: (area.w - 420).max(16) / 2, y: 39, w: (area.w - 16).min(420), h: 28 };
-        panel(out, alert, "#FFE6E8", 8);
-        out.push_str(&format!("text {} 39 {} 28 #922038 14 bold {}\n", alert.x, alert.w, message));
+        panel(out, alert, palette.alert, tokens::ALERT_RADIUS);
+        out.push_str(&format!("text {} 39 {} 28 {} 14 bold {}\n", alert.x, alert.w, palette.on_alert, message));
     } else {
         panel(out, Bounds { x: area.w / 2 - 18, y: 60, w: 36, h: 4 },
-              ui.styles.get("marker", None).get("bg").unwrap_or("#5440DE"), 2);
+              ui.styles.get("marker", None).get("bg").unwrap_or(palette.primary), 2);
     }
     if maximum > 0 {
         out.push_str(&format!("clip 0 72 {} {}\n", area.w, area.h - 72));
         let track = area.h - 88;
         let thumb = (track * track / (track + maximum)).max(24);
         let y = 80 + ((track - thumb) as i64 * scroll as i64 / maximum as i64) as i32;
-        panel(out, Bounds { x: area.w - 12, y, w: 5, h: thumb }, "#A9B2C7", 2);
+        panel(out, Bounds { x: area.w - 12, y, w: 5, h: thumb }, palette.scrollbar, 2);
     }
     for item in items {
         if matches!(item.kind, b'R' | b'U') || !visible(item.bounds, area) { continue; }
@@ -108,36 +110,37 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
         let row = item.task != 0;
         let rule = ui.style(item.key, item.kind);
         let default = match item.kind {
-            b'C' if item.depth > 1 => Some("#F0EDFF"),
-            b'C' => Some("#FFFFFF"),
-            b'X' if item.revision != 0 => Some("#D2E7DF"),
-            b'X' | b'B' if row => Some("#FFFFFF"),
-            b'B' => Some("#5440DE"),
+            b'C' if item.depth > 1 => Some(palette.nested),
+            b'C' => Some(palette.card),
+            b'X' if item.revision != 0 => Some(palette.checked),
+            b'X' | b'B' if row => Some(palette.card),
+            b'B' => Some(palette.primary),
             _ => None,
         };
         let mut bounds = item.bounds;
         if let Some(color) = rule.get("bg").or(default) {
             let radius = rule.get("radius").and_then(|v| v.parse::<i32>().ok())
-                .unwrap_or(if item.kind == b'C' { 13 } else { 12 });
+                .unwrap_or(if item.kind == b'C' { tokens::PANEL_RADIUS } else { tokens::CONTROL_RADIUS });
             // Both bands stay inside the damage rectangle, even at zero gap.
             if item.focused {
-                for ink in ["#101C33", "#FFFFFF"] {
+                for ink in [palette.focus, palette.focus_gap] {
                     if visible(bounds, area) { panel(out, bounds, ink, radius); }
-                    bounds = Bounds { x: bounds.x + 2, y: bounds.y + 2,
-                                      w: bounds.w - 4, h: bounds.h - 4 };
+                    let inset = tokens::STROKE;
+                    bounds = Bounds { x: bounds.x + inset, y: bounds.y + inset,
+                                      w: bounds.w - 2 * inset, h: bounds.h - 2 * inset };
                 }
             }
             if !visible(bounds, area) { continue; }
-            panel(out, bounds, &surface(color, item.control), radius);
+            panel(out, bounds, &surface(color, item.control, palette), radius);
         }
         if item.kind == b'C' { continue; }
         let (color, size, weight) = match item.kind {
-            b'X' => ("#151E34", "16", "normal"),
-            b'B' if row && ui.form.templates[&item.id].cells[item.part].action == "remove" => ("#AB3449", "14", "bold"),
-            b'B' if row => ("#4231B8", "18", "bold"),
-            b'B' => ("#FFFFFF", "17", "bold"),
-            b'V' => ("#1C1F3B", "56", "bold"),
-            b'T' => ("#3D4561", "18", "normal"),
+            b'X' => (palette.foreground, "16", "normal"),
+            b'B' if row && ui.form.templates[&item.id].cells[item.part].action == "remove" => (palette.destructive, "14", "bold"),
+            b'B' if row => (palette.action, "18", "bold"),
+            b'B' => (palette.on_primary, "17", "bold"),
+            b'V' => (palette.heading, "56", "bold"),
+            b'T' => (palette.body, "18", "normal"),
             _ => return Err("unsupported: software node"),
         };
         let value = if row {
@@ -149,7 +152,7 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
             } else { text }
         } else { ui.form.value(item.id, &ui.pool[item.id]) };
         if item.control == Control::Disabled {
-            label(out, bounds, &style::Style::default(), &value, "#697386", size, weight)?;
+            label(out, bounds, &style::Style::default(), &value, palette.on_disabled, size, weight)?;
         } else {
             label(out, bounds, rule, &value, color, size, weight)?;
         }

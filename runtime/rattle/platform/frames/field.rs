@@ -1,6 +1,6 @@
 //! Text geometry belongs to the renderer. The selection and committed text
 //! arrive from Rattle with each frame, even when the field has scrolled away.
-use super::{Bounds, Canvas, Font, Result, Slot};
+use super::{Bounds, Canvas, Font, Result, Slot, color, tokens};
 use rattle_native::desktop::drawing::TextRun;
 
 pub struct Editing {
@@ -67,13 +67,18 @@ impl Field {
         clip: Bounds,
         command: &str,
         editing: Option<&Editing>,
+        palette: &tokens::Palette,
     ) -> Result<Self> {
         let words: Vec<_> = command.splitn(8, ' ').collect();
         let [kind, _, _, _, _, key, mode, content] = words.as_slice() else {
             return Err("invalid field".into());
         };
         let key = key.parse()?;
-        if !matches!(*mode, "hint" | "value") || !valid(content) || b.w < 36. || b.h != 44. {
+        if !matches!(*mode, "hint" | "value")
+            || !valid(content)
+            || b.w < 36.
+            || b.h != f64::from(tokens::CONTROL_HEIGHT)
+        {
             return Err("invalid input label".into());
         }
         let value = if *mode == "hint" { "" } else { *content };
@@ -82,10 +87,10 @@ impl Field {
             return Err("field value mismatch".into());
         }
         let border = match (*kind, active.is_some()) {
-            ("invalid-field", true) => 0xb52d48,
+            ("invalid-field", true) => color(palette.invalid)?,
             ("invalid-field", false) => return Err("invalid field without focus".into()),
-            (_, true) => 0x5440de,
-            (_, false) => 0xcbd3e4,
+            (_, true) => color(palette.primary)?,
+            (_, false) => color(palette.border)?,
         };
         let composing = active.filter(|e| !e.pending.is_empty());
         let hint = *mode == "hint" && composing.is_none();
@@ -99,17 +104,34 @@ impl Field {
         let font = Font::new("Sans", 17.);
         let context = canvas.text_context();
         let run = context.layout(&display, font)?;
-        let inner = Bounds::new(b.x + 12., b.y + 6., b.w - 24., b.h - 12.);
+        let pad = f64::from(tokens::FIELD_PADDING);
+        let radius = f64::from(tokens::FIELD_RADIUS);
+        let stroke = f64::from(tokens::STROKE);
+        let inner = Bounds::new(b.x + pad, b.y + 6., b.w - 2. * pad, b.h - 12.);
+        let fill = color(palette.card)?;
+        let ink = color(if hint {
+            palette.placeholder
+        } else {
+            palette.foreground
+        })?;
+        let selection = color(palette.selection)?;
+        let underline = color(palette.primary)?;
+        let caret_ink = color(palette.caret)?;
         let edge = |i| run.cursor(i).map_or(0., |r| r.x);
         let caret_x = edge(pos);
-        let origin = inner.x - (caret_x + 2. - inner.w).max(0.);
-        let caret = active.map(|_| Bounds::new(origin + caret_x, b.y + 10., 2., 24.));
+        let origin = inner.x - (caret_x + stroke - inner.w).max(0.);
+        let caret = active.map(|_| Bounds::new(origin + caret_x, b.y + 10., stroke, 24.));
         canvas.set_layer(Slot::Content(slot), clip, |layer| {
-            layer.fill(b, 10., border);
+            layer.fill(b, radius, border);
             layer.fill(
-                Bounds::new(b.x + 2., b.y + 2., b.w - 4., b.h - 4.),
-                8.,
-                0xffffff,
+                Bounds::new(
+                    b.x + stroke,
+                    b.y + stroke,
+                    b.w - 2. * stroke,
+                    b.h - 2. * stroke,
+                ),
+                radius - stroke,
+                fill,
             );
             layer.clipped(inner, |layer| {
                 if let Some(e) = active {
@@ -120,18 +142,14 @@ impl Field {
                     let x = origin + from.min(to);
                     let w = (from - to).abs();
                     if pending {
-                        layer.fill(Bounds::new(x, b.y + 34., w.max(1.), 2.), 0., 0x5440de);
+                        layer.fill(Bounds::new(x, b.y + 34., w.max(1.), stroke), 0., underline);
                     } else if w > 0. {
-                        layer.fill(Bounds::new(x, b.y + 10., w, 24.), 0., 0xc8d7ff);
+                        layer.fill(Bounds::new(x, b.y + 10., w, 24.), 0., selection);
                     }
                 }
-                layer.text(
-                    (origin, b.y + (b.h - run.size().1) / 2.),
-                    &run,
-                    if hint { 0x697693 } else { 0x151e34 },
-                );
+                layer.text((origin, b.y + (b.h - run.size().1) / 2.), &run, ink);
                 if let Some(caret) = caret {
-                    layer.fill(caret, 0., 0x3021ac);
+                    layer.fill(caret, 0., caret_ink);
                 }
             });
         })?;

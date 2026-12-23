@@ -1,6 +1,6 @@
 //! SDL owns the surface and input devices. A single Rattle child owns the mounted UI.
 mod editing;
-mod frames;
+pub mod frames;
 use frames::{Frames, Result};
 use rattle_native::desktop::drawing::{Canvas, Pixels};
 use sdl3::{

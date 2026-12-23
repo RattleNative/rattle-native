@@ -1,6 +1,7 @@
 // Equal-width Row children, vertical root and Columns.
 // Static entries retain their mounted slots. Row controls follow the static entries.
 use crate::state::Runtime;
+use crate::tokens::{CONTROL_HEIGHT, GAP, MIN_ACTION_WIDTH, PANEL_PADDING};
 use crate::Checked;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,8 +47,8 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
         if row.parent != parent { continue; }
         let kind = ui.pool[row.id].kind;
         let style = ui.style(row.key, kind);
-        let inner_gap = style.get("gap").and_then(|n| n.parse::<i32>().ok()).unwrap_or(8);
-        let pad = style.get("padding").and_then(|n| n.parse::<i32>().ok()).unwrap_or(14);
+        let inner_gap = style.get("gap").and_then(|n| n.parse::<i32>().ok()).unwrap_or(GAP);
+        let pad = style.get("padding").and_then(|n| n.parse::<i32>().ok()).unwrap_or(PANEL_PADDING);
         let y = if across { top } else { top + height };
         let mut bounds = Bounds { x, y, w, h: 0 };
         items.push(Item { bounds, slot, task: 0, part: 0, key: row.key, id: row.id, kind, depth, focused: false,
@@ -60,15 +61,15 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
                 let n = template.len(&ui.form.lists[&template.source]) as i32;
                 let buttons = (template.cells.len() - template.column.max(1)) as i32;
                 // Leave at least 80 units per action, including the focus ring.
-                let stacked = responsive && buttons > 0 && w / 6 < 80;
-                if stacked && w < buttons * 80 + (buttons - 1) * 8 {
+                let stacked = responsive && buttons > 0 && w / 6 < MIN_ACTION_WIDTH;
+                if stacked && w < buttons * MIN_ACTION_WIDTH + (buttons - 1) * GAP {
                     return Err("unsupported: narrow list");
                 }
                 items[slot].stacked = stacked;
-                (n * (row_height(template.column, stacked) + 8) - 8).max(0)
+                (n * (row_height(template.column, stacked) + GAP) - GAP).max(0)
             }
             b'V' => 72,
-            b'B' | b'I' | b'X' => 44,
+            b'B' | b'I' | b'X' => CONTROL_HEIGHT,
             _ => 32,
         };
         items[slot].bounds = bounds;
@@ -83,7 +84,7 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
 }
 
 fn row_height(column: usize, stacked: bool) -> i32 {
-    (column as i32 * 28).max(44) + if stacked { 52 } else { 0 }
+    (column as i32 * 28).max(CONTROL_HEIGHT) + if stacked { CONTROL_HEIGHT + GAP } else { 0 }
 }
 
 // The list origin is already in viewport coordinates. Treat both intervals
@@ -94,15 +95,15 @@ fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, bottom: i32, eager:
     let leading = template.column.max(1);
     let buttons = (template.cells.len() - leading) as i32;
     let w = base.bounds.w;
-    let bw = if base.stacked { (w + 8) / buttons - 8 } else { (w / 6).min(88) };
-    let first = if base.stacked { w } else { w - (bw + 8) * buttons };
+    let bw = if base.stacked { (w + GAP) / buttons - GAP } else { (w / 6).min(88) };
+    let first = if base.stacked { w } else { w - (bw + GAP) * buttons };
     if first < 60 || (buttons > 0 && bw < 40) { return Err("unsupported: narrow list"); }
     let height = row_height(template.column, base.stacked);
     let content = row_height(template.column, false);
-    let pitch = height + 8;
+    let pitch = height + GAP;
     let n = template.len(tasks);
     let origin = base.bounds.y;
-    let start = if eager { 0 } else { ((72 - origin + 8).max(0) / pitch) as usize };
+    let start = if eager { 0 } else { ((72 - origin + GAP).max(0) / pitch) as usize };
     let end = if eager { n } else { (((bottom - origin).max(0) + pitch - 1) / pitch) as usize };
     for index in start..end.min(n) {
         let task = &tasks.rows[template.source_index(index)];
@@ -112,11 +113,11 @@ fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, bottom: i32, eager:
                 let h = content / leading as i32;
                 Bounds { x: base.bounds.x, y: y + part as i32 * h, w: first, h }
             } else if base.stacked {
-                let offset = (part - leading) as i32 * (bw + 8);
+                let offset = (part - leading) as i32 * (bw + GAP);
                 let width = if part + 1 == template.cells.len() { w - offset } else { bw };
-                Bounds { x: base.bounds.x + offset, y: y + content + 8, w: width, h: 44 }
+                Bounds { x: base.bounds.x + offset, y: y + content + GAP, w: width, h: CONTROL_HEIGHT }
             } else {
-                let x = base.bounds.x + first + 8 + (part - leading) as i32 * (bw + 8);
+                let x = base.bounds.x + first + GAP + (part - leading) as i32 * (bw + GAP);
                 Bounds { x, y, w: bw, h: height }
             };
             let kind = if cell.kind == b'L' { b'T' } else { cell.kind };
@@ -138,7 +139,7 @@ pub fn focused(ui: &Runtime, items: &[Item], cell: (usize, usize)) -> Option<Ite
         let height = row_height(template.column, item.stacked);
         item.task = cell.0;
         item.part = cell.1;
-        item.bounds.y += index as i32 * (height + 8);
+        item.bounds.y += index as i32 * (height + GAP);
         item.bounds.h = height;
     }
     Some(item)
@@ -210,7 +211,7 @@ pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usi
     let margin = (viewport.w * 44 / 600).clamp(16, 44);
     let width = (viewport.w - 2 * margin).min(760);
     let left = (viewport.w - width) / 2;
-    let height = place(ui, &mut items, 0, 0, false, left, 82, width, 8, previous.is_some())?;
+    let height = place(ui, &mut items, 0, 0, false, left, 82, width, GAP, previous.is_some())?;
     let limit = (height + 106 - viewport.h).max(0);
     if !reveal {
         if let Some(old) = previous {
@@ -223,10 +224,10 @@ pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usi
                     continue;
                 }
                 let column = ui.form.templates[&base.id].column;
-                let old_pitch = row_height(column, before.stacked) + 8;
-                let pitch = row_height(column, base.stacked) + 8;
+                let old_pitch = row_height(column, before.stacked) + GAP;
+                let pitch = row_height(column, base.stacked) + GAP;
                 let offset = 72 - r.y;
-                let inset = (offset % old_pitch).min(pitch - 9);
+                let inset = (offset % old_pitch).min(pitch - GAP - 1);
                 *scroll = if *scroll == *maximum { limit }
                     else { base.bounds.y - 72 + offset / old_pitch * pitch + inset };
                 break;

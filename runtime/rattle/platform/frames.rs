@@ -1,5 +1,7 @@
 //! One bounded command reader shared by the offline and live presenters.
 pub mod field;
+#[path = "../src/tokens.rt"]
+pub mod tokens;
 use field::{Editing, Field};
 use rattle_native::desktop::drawing::{Bounds, Canvas, Font, Pixels, Slot, Viewport};
 use std::io::{BufRead, Read};
@@ -158,7 +160,15 @@ impl<R: BufRead> Frames<R> {
                 continue;
             }
             // Bound the command count by viewport capacity, never list length.
-            if slot >= 136 + 12 * (vp.pixels.1.div_ceil(52) as usize + 1) {
+            if slot
+                >= 136
+                    + 12 * (vp
+                        .pixels
+                        .1
+                        .div_ceil((tokens::CONTROL_HEIGHT + tokens::GAP) as u32)
+                        as usize
+                        + 1)
+            {
                 return Err("too many drawing commands".into());
             }
             let (b, coverage) = if let Some(clip) = clip {
@@ -177,6 +187,7 @@ impl<R: BufRead> Frames<R> {
                         coverage,
                         &line,
                         self.editing.as_ref(),
+                        &tokens::LIGHT,
                     )?);
                 }
                 ["fill", _, _, _, _, ink, radius] => {
