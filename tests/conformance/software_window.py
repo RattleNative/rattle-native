@@ -13,7 +13,7 @@ host = run / "rattle-window"
 producer = fixtures / "software"
 
 
-def inputs(name, history, compare):
+def inputs(name, history, compare, resize):
     assert os.environ["WAYLAND_DISPLAY"] == "wayland-1" and "WAYLAND_SOCKET" not in os.environ
     ime = subprocess.Popen([run / "ime", run], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
@@ -52,7 +52,23 @@ def inputs(name, history, compare):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "controls":
+        if name == "layout":
+            key("Tab")
+            check("focus", "tab")
+            compose("c你好", "edit commit 你好", "wide")
+            resize(320, 420)
+            key("F6")
+            check("narrow-dark", "theme toggle")
+            # The virtual mouse maps 600 x 420 onto the private output.
+            # Preview and Edit have different measured widths but share a right edge.
+            for label in ("review", "back"):
+                subprocess.run([run / "click", "480", "300"], check=True, timeout=5)
+                check(label, "press 256,300", "release 256,300")
+            subprocess.run([run / "click", "420", "230"], check=True, timeout=5)
+            check("clear", "press 224,230", "release 224,230")
+            resize(900, 630)
+            resize(600, 420)
+        elif name == "controls":
             key("Tab")
             check("focus", "tab")
             paste("bad\ntext", "invalid", "edit reject")
@@ -212,7 +228,7 @@ def exercise(name, steps):
     if name == "theme":
         demo = ["--theme=dark", "--demo-rows=10000"]
     path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
-    if name in ("semantic", "controls"):
+    if name in ("semantic", "controls", "layout"):
         demo = ["--theme-pair"]
         if name == "controls":
             demo.append("--disabled=clear")
@@ -258,10 +274,6 @@ def exercise(name, steps):
             assert exe.samefile(producer)
             compare(0)
 
-            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls"):
-                inputs(name, history, compare)
-                assert children.read_text().split() == [child]
-
             def received():
                 return 1 + sum(not e.startswith(("resize ", "move ", "press ")) for e in history)
 
@@ -287,6 +299,10 @@ def exercise(name, steps):
                 subprocess.run(["swaymsg", "-q", f"output HEADLESS-1 mode {w}x{h}"], check=True, timeout=5)
                 history.append(f"resize {w} {h}")
                 compare(len(history))
+
+            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout"):
+                inputs(name, history, compare, resize)
+                assert children.read_text().split() == [child]
 
             if name == "counter":
                 subprocess.run([run / "click", "300", "220", "move"], check=True, timeout=5)
@@ -387,6 +403,7 @@ for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=ligh
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("layout", [])
     exercise("controls", [])
     exercise("semantic", [])
     exercise("theme", [])
