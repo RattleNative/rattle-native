@@ -230,7 +230,32 @@ Type a title, open **Preview**, then choose **Edit title**. Try **Title tips** a
 
 The optional `--disabled=clear` flag previews one named button on the initial RSH6 screen. It stays in the Tab order and ignores activation by keyboard and pointer, even after leaving the screen and returning. Omit the flag to enable **Clear**. This setting belongs to the software preview only.
 
-The stock button recipes produce heights of 34 (`sm`), 40 (`default`) and 46 (`lg`) logical pixels. Font size and padding determine the hit area. Cards pass their text color to plain labels. A label's own color takes priority. The software font API renders `semibold` as bold. This example covers the four button variants and a subset of the component library. Rows still give children equal widths.
+The stock button recipes produce heights of 34 (`sm`), 40 (`default`) and 46 (`lg`) logical pixels. Font size and padding determine the hit area. Cards pass their text color to plain labels. A label's own color takes priority. The software font API renders `semibold` as bold. This example covers the four button variants and a subset of the component library. Rows share width equally unless a child sets a width constraint.
+
+#### Responsive rows and measured labels
+
+The [layout example](examples/layout.tsx) keeps **Clear** at 80 logical pixels and lets the input take the remaining space. At 600 pixels wide, the field is 384 pixels wide. At 320, it shrinks to 146. **Preview note** and the **Draft** badge fit their labels.
+
+After building the [interactive software window](#interactive-software-window) and running `npm ci`, build the drawing host and pass its path to the TSX frontend.
+
+```sh
+cargo build --locked --no-default-features --features software-drawing --example rattle-frame
+node tsx/cli.mjs examples/layout.tsx bazel-bin/compiler/rtnc --theme-pair --measure=target/debug/examples/rattle-frame |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair
+```
+
+Try resizing while editing, press F6, then click **Preview note** and **Edit**. The same rectangles place the controls, handle pointer input and determine what to repaint.
+
+| Tailwind classes | Software layout |
+| --- | --- |
+| `w-20`, `w-[96px]` | Reserve a fixed width. Siblings without a fixed width share the remaining space. |
+| `min-w-20`, `max-w-64` | Bound the share. When a sibling reaches its limit, the others share the rest. |
+| `w-fit` | Measure literal Text and Button labels, including Badge. Include padding and apply width limits. |
+| `items-start`, `items-center`, `items-end` | Align children vertically in a Row or horizontally in a Column. |
+| `justify-start`, `justify-center`, `justify-end`, `justify-between` | Distribute spare space along the container's main axis. Use `min-h-64` to reserve vertical space in a Column. |
+| `text-left`, `text-center`, `text-right` | Align text within the label's rectangle. |
+
+The optional `--measure` argument uses the same text shaper as the software window at build time. Both themes reuse the measurements. The bundle stores numeric widths, so rebuild on the target system when its fonts change. Leave dynamic labels flexible. Using `w-fit` on a binding or without a measurement tool fails the build. If a narrow window cannot accommodate the minimum widths, the software window retries at its original logical width. An impossible layout reports an error.
 
 #### Text input and live search
 

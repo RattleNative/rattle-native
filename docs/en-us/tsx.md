@@ -45,6 +45,8 @@ Try [semantic Tailwind colors](../../README.md#semantic-tailwind-colors) in the 
 
 Open [Studio notes](../../README.md#styled-controls-in-the-software-window) to try Button, Input, Card and Badge from `@rattlenative/ui`. Use `--disabled=clear` to preview a disabled button. Paste multiple lines into the title field to see the validation border.
 
+Resize the [layout example](../../README.md#responsive-rows-and-measured-labels). The input takes the remaining width beside a fixed button. Use `items-center` for vertical alignment in a row and `justify-end` to move controls to the right. With `--measure`, `w-fit` sizes literal labels at build time. Leave dynamic text flexible.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

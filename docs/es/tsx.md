@@ -45,6 +45,8 @@ Prueba los [colores semánticos de Tailwind](../../README.md#semantic-tailwind-c
 
 Abre [Studio notes](../../README.md#styled-controls-in-the-software-window) para probar Button, Input, Card y Badge de `@rattlenative/ui`. Usa `--disabled=clear` para ver un botón desactivado. Pega varias líneas en el título para ver el borde de error.
 
+Cambia el tamaño de la ventana del [ejemplo de diseño](../../README.md#responsive-rows-and-measured-labels). El campo ocupa el espacio que deja el botón de ancho fijo. Usa `items-center` para centrar los controles de una fila en vertical y `justify-end` para alinearlos a la derecha. Con `--measure`, `w-fit` mide las etiquetas literales al compilar. Deja que el ancho del texto dinámico sea flexible.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

@@ -45,6 +45,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [Studio notes](../../README.md#styled-controls-in-the-software-window)에서 `@rattlenative/ui`의 Button, Input, Card, Badge를 사용해 보세요. `--disabled=clear`를 지정하면 비활성 버튼을 확인할 수 있습니다. 제목 입력란에 여러 줄을 붙여 넣으면 오류를 나타내는 테두리가 표시됩니다.
 
+[레이아웃 예제](../../README.md#responsive-rows-and-measured-labels)의 창 크기를 바꿔 보세요. 너비가 고정된 버튼 옆에서 입력란이 남은 공간을 채웁니다. 행 안에서 세로로 가운데 정렬하려면 `items-center`를, 오른쪽으로 정렬하려면 `justify-end`를 사용하세요. `--measure`를 지정하면 `w-fit`이 빌드 시 고정된 레이블의 너비를 측정합니다. 동적 텍스트는 너비를 유연하게 유지하세요.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

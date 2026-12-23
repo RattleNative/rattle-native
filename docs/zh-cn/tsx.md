@@ -45,6 +45,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 打开 [Studio notes](../../README.md#styled-controls-in-the-software-window)，试用 `@rattlenative/ui` 的 Button、Input、Card 和 Badge。加上 `--disabled=clear` 可预览禁用按钮。在标题输入框中粘贴多行文字即可看到输入错误提示和红色边框。
 
+调整[布局示例](../../README.md#responsive-rows-and-measured-labels)的窗口大小，输入框会占用固定宽度按钮旁的剩余空间。用 `items-center` 让行内控件垂直居中，用 `justify-end` 靠右排列。加上 `--measure` 后，`w-fit` 会在构建时测量静态标签。动态文字请使用弹性宽度。
+
 ## 用键盘操作组件
 
 在[多层菜单示例](../../examples/layers.tsx)中体验对话框内的菜单，或在[搜索示例](../../examples/search.tsx)中按 Ctrl+K 打开命令面板。这些带有预设样式的组件来自 `@rattlenative/ui`。

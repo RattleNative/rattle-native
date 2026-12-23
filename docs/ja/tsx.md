@@ -45,6 +45,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [Studio notes](../../README.md#styled-controls-in-the-software-window) で `@rattlenative/ui` の Button、Input、Card、Badge を試せます。`--disabled=clear` を指定すると、ボタンを無効にした状態を確認できます。タイトル欄に複数行のテキストを貼り付けると、枠の色が変わり入力エラーを示します。
 
+[レイアウト例](../../README.md#responsive-rows-and-measured-labels)のウィンドウ幅を変えてみてください。固定幅のボタンの横で入力欄が残りの幅を使います。行内で上下中央に揃えるには `items-center`、右に寄せるには `justify-end` を指定します。`--measure` を使うと `w-fit` で固定のラベルをビルド時に計測できます。動的な文字列には可変幅を使ってください。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。
