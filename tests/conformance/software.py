@@ -259,17 +259,48 @@ print("PASS 100-step text history, mirrored selection, IME isolation, branching 
 
 tasks = bundle("tasks")
 add_task = "310,100 310,100"
-created, _ = events(tasks, [add_task, "tab", "edit commit 中文", add_task], [0] * 5)
-assert "0 open" in created[1] and "1 open" in created[4] and "#1  中文" in created[4]
-assert "2 hint New task" in created[4]
+# Enter only targets a unique push action on the current screen. A failed
+# submit preserves the selection, history, counts and the next task ID.
+empty = "Enter a task before adding it."
+limit = "Use one line of up to 512 UTF-8 bytes."
+full = "List full. Remove a task and try again."
+commands = ["tab", "edit commit    ", "edit select", "edit submit", "resize 320 420",
+            "resize 600 420", "edit commit 中文", "edit undo", "edit redo",
+            "edit preedit 2 ni", "edit submit", "edit cancel", "edit submit", "edit undo",
+            "edit commit  more ", "edit submit", "tab", "tab", "edit commit 中文",
+            "edit submit", "edit undo"]
+forms, _ = events(tasks, commands, [0] * (len(commands) + 1))
+assert empty in forms[4] and "editing 2 0 3 0 0    \n" in forms[4]
+assert "dirty 0 0 600 72" in forms[4] and empty in forms[5] and empty in forms[6]
+assert empty not in forms[7] and "dirty 0 0 600 72" in forms[7]
+assert "editing 2 0 3 0 0    \n" in forms[8] and "2 value 中文\n" in forms[9]
+assert "editing 2 6 6 2 2 ni中文" in forms[11] and "dirty " not in forms[11]
+assert "editing 2 0 0 0 0 \n" in forms[13] and "#1  中文\n" in forms[13]
+assert "dirty " not in forms[14] and "2 hint New task" in forms[14]
+assert "#2  more\n" in forms[16] and "2 open" in forms[16]
+assert "editing 5 6 6 0 0 中文" in forms[20] and "dirty " not in forms[20]
+assert "#2  more" not in forms[20] and "#2  more" in forms[21]
+ambiguous = tasks.replace(b"A 0 5 clear query", b"A 0 5 push tasks draft")
+multi, _ = events(ambiguous, ["tab", "edit commit first", "edit submit", add_task], [0] * 5)
+assert "0 open" in multi[3] and "dirty " not in multi[3] and "#1  first" in multi[4]
+rejected, _ = events(mirror, ["tab", "edit commit A", "edit commit B", "edit undo",
+                              "edit reject", "edit commit " + long_word, "edit redo"], [0] * 8)
+assert all(limit in frame and "editing 1 1 1 0 0 A\n" in frame for frame in rejected[5:7])
+assert limit not in rejected[7] and "Result • AB\n" in rejected[7]
+print("PASS unique Enter submission, IME guard, correction, retry, selection and preserved redo")
+
+created, _ = events(tasks, [add_task, "edit commit 中文", add_task], [0] * 4)
+assert empty in created[1] and "0 open" in created[1] and "editing 2 " in created[1]
+assert "1 open" in created[3] and "#1  中文" in created[3] and "2 hint New task" in created[3]
 search = ["place 80,150 0 0", "edit preedit 5 10000", "edit commit 10000", "310,152 310,152",
-          "place 80,100 0 0", "edit commit Full", add_task]
+          "place 80,100 0 0", "edit commit Full", add_task, "edit undo", "edit redo", "edit submit"]
 stream = invoke([producer, "--live", str(len(tasks)), "--demo-rows=10000"],
                 tasks + "".join(cmd + "\n" for cmd in search).encode()).stdout
 results = stream.decode().split("\nend\n")[:-1]
-assert [r.count("  Task ") for r in results] == [4, 4, 4, 1, 4, 4, 4, 4]
+assert [r.count("  Task ") for r in results] == [4, 4, 4, 1, 4, 4, 4, 4, 4, 4, 4]
 assert "editing 5 0 0 5 5 10000" in results[2] and "#10000  Task 10000" in results[3]
-assert "2 value Full" in results[-1] and "10000 open" in results[-1]
+assert full in results[7] and full not in results[8] and "2 hint New task" in results[8]
+assert full in results[-1] and "2 value Full" in results[-1] and "10000 open" in results[-1]
 invoke([painter, "--check"], stream)
 print("PASS empty/full draft handling and live filtering of 10,000 rows only on commit")
 

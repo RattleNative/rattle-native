@@ -39,15 +39,24 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
     out.push_str(&format!("frame {} {}\n", ui.state, bg));
     for r in damage {
         // Row damage may extend under the fixed title or past the bottom.
-        let top = if *r == area { 0 } else { r.y.max(72) };
+        let top = if *r == area || (r.y == 0 && r.h == 72) { 0 } else { r.y.max(72) };
         let height = (r.y + r.h).min(area.h) - top;
         if height > 0 { out.push_str(&format!("dirty {} {} {} {}\n", r.x, top, r.w, height)); }
     }
     editor.emit(out, ui);
-    label(out, Bounds { x: 36, y: 12, w: area.w - 72, h: 46 },
+    let title = if editor.error.is_some() {
+        Bounds { x: 36, y: 2, w: area.w - 72, h: 36 }
+    } else { Bounds { x: 36, y: 12, w: area.w - 72, h: 46 } };
+    label(out, title,
           ui.styles.get("title", None), &ui.title, "#1C1F3B", "25", "bold")?;
-    panel(out, Bounds { x: area.w / 2 - 18, y: 60, w: 36, h: 4 },
-          ui.styles.get("marker", None).get("bg").unwrap_or("#5440DE"), 2);
+    if let Some(message) = editor.error {
+        let alert = Bounds { x: (area.w - 420).max(16) / 2, y: 39, w: (area.w - 16).min(420), h: 28 };
+        panel(out, alert, "#FFE6E8", 8);
+        out.push_str(&format!("text {} 39 {} 28 #922038 14 bold {}\n", alert.x, alert.w, message));
+    } else {
+        panel(out, Bounds { x: area.w / 2 - 18, y: 60, w: 36, h: 4 },
+              ui.styles.get("marker", None).get("bg").unwrap_or("#5440DE"), 2);
+    }
     if maximum > 0 {
         out.push_str(&format!("clip 0 72 {} {}\n", area.w, area.h - 72));
         let track = area.h - 88;
@@ -134,6 +143,7 @@ struct Scene {
     maximum: i32,
     reveal: bool,
     editor: input::Editor,
+    painted_error: Option<&'static str>,
 }
 
 impl Scene {
@@ -143,6 +153,7 @@ impl Scene {
     }
 
     fn clear(&mut self) {
+        self.editor.error = None;
         self.keyboard = false;
         self.ui.focus = None;
         self.cell = (0, 0);
@@ -153,16 +164,7 @@ impl Scene {
             if item.kind == b'I' {
                 self.ui.focus = Some(item.key);
             } else {
-                let button = (self.ui.state, item.slot);
-                match self.ui.click(item.slot) {
-                    Err("invalid: empty task" | "invalid: list full") => return Ok(()),
-                    Ok(()) => {
-                        if let Some(action) = self.ui.form.actions.get(&button) {
-                            self.editor.clicked(action);
-                        }
-                    }
-                    Err(reason) => return Err(reason),
-                }
+                self.editor.click(&mut self.ui, item.slot, false)?;
             }
             self.cell = (0, 0);
         } else {
@@ -174,7 +176,7 @@ impl Scene {
                 self.cell = (item.task, item.part);
             }
         }
-        self.reveal = self.keyboard;
+        self.reveal = self.keyboard || self.editor.error.is_some();
         Ok(())
     }
 
@@ -258,7 +260,7 @@ impl Scene {
         };
         self.reveal = false;
         let body = Bounds { y: 72, h: self.area.h - 72, ..self.area };
-        let damage = if previous.map(|v| v.0) != Some(self.area) {
+        let mut damage = if previous.map(|v| v.0) != Some(self.area) {
             out.push_str(&format!("viewport {} {}\n", self.area.w, self.area.h));
             vec![self.area]
         } else if previous != Some((self.area, self.scroll, self.maximum)) {
@@ -273,6 +275,11 @@ impl Scene {
             }
             if dirty.len() > 128 { vec![body] } else { dirty }
         };
+        if previous.map(|v| v.0) == Some(self.area) && self.painted_error != self.editor.error {
+            if damage.len() == 128 { damage = vec![body]; }
+            damage.push(Bounds { h: 72, ..self.area });
+        }
+        self.painted_error = self.editor.error;
         self.editor.dirty = false;
         frame(out, &self.ui, self.area, &next, &self.editor, &damage, self.scroll, self.maximum)?;
         self.items = next;
@@ -310,7 +317,7 @@ fn draw() -> Checked<()> {
         }
     }
     let mut scene = Scene { ui, area: WINDOW, items: Vec::new(), keyboard: false,
-        cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default() };
+        cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default(), painted_error: None };
     let mut out = String::new();
     scene.paint(&mut out, None)?;
     if live {

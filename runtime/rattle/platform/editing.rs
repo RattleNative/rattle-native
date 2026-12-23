@@ -47,7 +47,14 @@ pub fn preedit(text: &str, start: i32) -> String {
 }
 
 pub fn commit(text: &str) -> Option<String> {
-    (!text.is_empty() && valid(text)).then(|| format!("edit commit {text}"))
+    if text.is_empty() {
+        return None;
+    }
+    Some(if valid(text) {
+        format!("edit commit {text}")
+    } else {
+        "edit reject".into()
+    })
 }
 
 pub fn key(
@@ -85,6 +92,11 @@ pub fn key(
         };
     }
     match key {
+        Key::Return | Key::KpEnter
+            if !repeat && !mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) =>
+        {
+            Some("edit submit".into())
+        }
         Key::Tab | Key::PageUp | Key::PageDown | Key::Escape if !repeat || key != Key::Escape => {
             super::key_event(key, mods, repeat).map(str::to_owned)
         }
@@ -135,7 +147,7 @@ mod tests {
         assert_eq!(preedit("", -1), "edit preedit 0 ");
         assert_eq!(commit("  ").unwrap(), "edit commit   ");
         for invalid in ["\nactivate", "\r", "a\tb", "\0", &"a".repeat(513)] {
-            assert!(commit(invalid).is_none());
+            assert_eq!(commit(invalid).unwrap(), "edit reject");
             assert_eq!(preedit(invalid, 1), "edit cancel");
         }
     }

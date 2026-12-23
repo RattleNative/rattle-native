@@ -4,6 +4,8 @@
 use crate::{Checked, form, state::Runtime};
 use std::collections::BTreeMap;
 
+const TEXT_ERROR: &str = "Use one line of up to 512 UTF-8 bytes.";
+
 // A history follows the binding across focus changes. Mirrored fields must
 // never replay independent, stale versions of the same string.
 struct Snapshot {
@@ -38,6 +40,7 @@ impl History {
 pub struct Editor {
     pub slot: Option<usize>,
     pub dirty: bool,
+    pub error: Option<&'static str>,
     anchor: usize,
     cursor: usize,
     pending: String,
@@ -55,6 +58,7 @@ impl Editor {
     pub fn sync(&mut self, ui: &Runtime) {
         let slot = ui.focused_slot().filter(|&i| ui.pool[ui.mounted[i].id].kind == b'I');
         if self.slot == slot { return; }
+        self.error = None;
         self.pending.clear();
         self.caret = 0;
         self.slot = slot;
@@ -65,12 +69,60 @@ impl Editor {
         }
     }
 
-    // A successful button action writes its signal outside the editor.
-    pub fn clicked(&mut self, action: &form::Action) {
-        let draft = match action {
+    // Only one mounted push may consume this draft. Search fields and
+    // ambiguous bindings have no default action.
+    fn submit(&mut self, ui: &mut Runtime, draft: &str) -> Checked<()> {
+        let mut target = None;
+        for (&(state, slot), action) in &ui.form.actions {
+            if state != ui.state { continue; }
+            if let form::Action::Push(_, name) = action {
+                if name == draft {
+                    if target.is_some() { return Ok(()); }
+                    target = Some(slot);
+                }
+            }
+        }
+        if let Some(button) = target { self.click(ui, button, true)?; }
+        Ok(())
+    }
+
+    // Enter and pointer/keyboard activation use the same checked operation.
+    // Only Enter keeps focus in the emptied draft after a successful push.
+    pub fn click(&mut self, ui: &mut Runtime, slot: usize, enter: bool) -> Checked<()> {
+        let Some(action) = ui.form.actions.get(&(ui.state, slot)).cloned() else {
+            return ui.click(slot);
+        };
+        let name = match action {
             form::Action::Push(_, name) | form::Action::Clear(name) => name,
         };
-        self.histories.remove(draft);
+        let focus = ui.focus;
+        match ui.click(slot) {
+            Ok(()) => {
+                self.histories.remove(&name);
+                self.error = None;
+                if enter {
+                    ui.focus = focus;
+                    self.anchor = 0;
+                    self.cursor = 0;
+                    self.dirty = true;
+                }
+            }
+            Err(reason) => {
+                let message = match reason {
+                    "invalid: empty task" => "Enter a task before adding it.",
+                    "invalid: list full" => "List full. Remove a task and try again.",
+                    _ => return Err(reason),
+                };
+                // A failed push never consumes the draft or its selection.
+                let bound = |i: usize| ui.form.fields.get(&ui.mounted[i].id) == Some(&name);
+                let field = self.slot.filter(|&i| bound(i))
+                    .or_else(|| (0..ui.mounted.len()).find(|&i| bound(i)));
+                ui.focus = Some(ui.mounted[field.unwrap_or(slot)].key);
+                self.sync(ui);
+                self.error = Some(message);
+            }
+        }
+        Ok(())
     }
 
     fn snapshot(&self, value: &str) -> Snapshot {
@@ -106,13 +158,20 @@ impl Editor {
             }
             return Ok(());
         }
+        if op == "reject" {
+            self.cancel();
+            self.error = Some(TEXT_ERROR);
+            return Ok(());
+        }
         if op == "cancel" { self.cancel(); return Ok(()); }
         if op != "commit" && op != "place" && !self.pending.is_empty() { return Ok(()); }
+        if op == "submit" { return self.submit(ui, &key); }
         if op == "undo" || op == "redo" {
             let current = self.snapshot(value);
             if let Some(history) = self.histories.get_mut(&key) {
                 if let Some(previous) = history.step(op == "redo", current) {
                     ui.form.set(&key, &previous.text)?;
+                    self.error = None;
                     self.anchor = previous.anchor;
                     self.cursor = previous.cursor;
                     self.dirty = true;
@@ -145,7 +204,11 @@ impl Editor {
                 let insert = if op == "commit" { arg } else { "" };
                 if op == "commit" && insert.is_empty() { return Ok(()); }
                 let next = format!("{}{}{}", &value[..lo], insert, &value[hi..]);
-                if !form::valid(&next) { return Ok(()); }
+                if !form::valid(&next) {
+                    self.error = Some(TEXT_ERROR);
+                    return Ok(());
+                }
+                self.error = None;
                 if next != *value {
                     let before = self.snapshot(value);
                     ui.form.set(&key, &next)?;

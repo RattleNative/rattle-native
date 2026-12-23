@@ -52,7 +52,22 @@ def inputs(name, history, compare):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "tasks":
+        if name == "draft":
+            key("Tab")
+            key("Return")
+            check("empty", "tab", "edit submit")
+            compose("pni", "edit preedit 2 ni", "preedit")
+            key("Return")
+            check("composing")
+            compose("c你好", "edit commit 你好", "corrected")
+            key("Return")
+            check("submitted", "edit submit")
+            key("z", "ctrl")
+            check("after-undo", "edit undo")
+            paste("  Next  ", "second", "edit commit   Next  ")
+            key("KP_Enter")
+            check("two", "edit submit")
+        elif name == "tasks":
             subprocess.run([run / "click", "80", "150"], check=True, timeout=3)
             check("search", "place 80,150 0 0")
             compose("p10000", "edit preedit 5 10000", "pending")
@@ -64,6 +79,11 @@ def inputs(name, history, compare):
             check("undo-filter", "edit undo")
             key("y", "ctrl")
             check("redo-filter", "edit redo")
+            subprocess.run([run / "click", "80", "100"], check=True, timeout=3)
+            check("draft", "place 80,100 0 0")
+            paste("Keep this draft", "retained", "edit commit Keep this draft")
+            key("Return")
+            check("full", "edit submit")
         else:
             key("Tab")
             check("focus", "tab")
@@ -92,8 +112,8 @@ def inputs(name, history, compare):
             check("restored", "edit commit 你好")
             subprocess.run([run / "click", "46", "150", "180", "150"], check=True, timeout=3)
             check("drag", "place 46,150 0 9")
-            paste("a\nclear", "multiline")
-            paste("x" * 513, "oversized")
+            paste("a\nclear", "multiline", "edit reject")
+            paste("x" * 513, "oversized", "edit reject")
             key("BackSpace")
             check("empty", "edit erase 6")
             key("a")
@@ -126,9 +146,10 @@ def inputs(name, history, compare):
 def exercise(name, steps):
     history = []
     demo = ["--demo-rows=10000"] if name in ("virtual-list", "tasks") else []
-    bundle = (fixtures / f"{name}.rshb").read_bytes()
+    path = fixtures / ("tasks.rshb" if name == "draft" else f"{name}.rshb")
+    bundle = path.read_bytes()
     log = run / f"{name}.log"
-    with (fixtures / f"{name}.rshb").open("rb") as source, log.open("wb") as output:
+    with path.open("rb") as source, log.open("wb") as output:
         proc = subprocess.Popen([host, producer, *demo], stdin=source, stderr=output)
         try:
             def wait(index, expected):
@@ -166,7 +187,7 @@ def exercise(name, steps):
             assert exe.samefile(producer)
             compare(0)
 
-            if name in ("mirror", "tasks"):
+            if name in ("draft", "mirror", "tasks"):
                 inputs(name, history, compare)
 
             def action(command, request, label, state, pixels):
@@ -262,6 +283,7 @@ assert bad.returncode and b"unsupported: software bundle" in bad.stderr and b"re
 # the last keyboard would send a focus-loss event between every key.
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 try:
+    exercise("draft", [])
     exercise("mirror", [])
     exercise("tasks", [])
     exercise("virtual-list", [])
