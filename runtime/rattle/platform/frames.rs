@@ -44,6 +44,20 @@ fn line(reader: &mut impl BufRead) -> Result<Option<String>> {
     Ok(Some(text))
 }
 
+fn viewport(header: &str) -> Result<Viewport> {
+    let Some((w, h)) = header
+        .strip_prefix("viewport ")
+        .and_then(|s| s.split_once(' '))
+    else {
+        return Err("expected viewport".into());
+    };
+    let size = (w.parse::<u32>()?, h.parse::<u32>()?);
+    if size.0 > 4096 || size.1 > 4096 {
+        return Err("oversized viewport".into());
+    }
+    Ok(Viewport { size, pixels: size })
+}
+
 pub struct Frames<R> {
     reader: R,
     pub canvas: Canvas,
@@ -53,17 +67,7 @@ pub struct Frames<R> {
 impl<R: BufRead> Frames<R> {
     pub fn open(mut reader: R) -> Result<Self> {
         let header = line(&mut reader)?.ok_or("missing viewport")?;
-        let Some((w, h)) = header
-            .strip_prefix("viewport ")
-            .and_then(|s| s.split_once(' '))
-        else {
-            return Err("expected viewport".into());
-        };
-        let size = (w.parse::<u32>()?, h.parse::<u32>()?);
-        if size.0 > 1024 || size.1 > 768 {
-            return Err("oversized viewport".into());
-        }
-        let vp = Viewport { size, pixels: size };
+        let vp = viewport(&header)?;
         Ok(Self {
             reader,
             canvas: Canvas::new(vp)?,
@@ -72,9 +76,14 @@ impl<R: BufRead> Frames<R> {
     }
 
     pub fn next(&mut self) -> Result<Option<(u8, Vec<Pixels>)>> {
-        let Some(header) = line(&mut self.reader)? else {
+        let Some(mut header) = line(&mut self.reader)? else {
             return Ok(None);
         };
+        if !self.initial && header.starts_with("viewport ") {
+            self.canvas.resize(viewport(&header)?)?;
+            self.initial = true;
+            header = line(&mut self.reader)?.ok_or("missing resize frame")?;
+        }
         let canvas = &mut self.canvas;
         let vp = canvas.viewport();
         let context = canvas.text_context();
@@ -101,7 +110,8 @@ impl<R: BufRead> Frames<R> {
                 damage.push(r);
                 continue;
             }
-            if slot >= 130 {
+            // Two commands per mounted node, title and marker, two focus bands.
+            if slot >= 2 * 64 + 4 {
                 return Err("too many drawing commands".into());
             }
             let b = Bounds::new(r.x.into(), r.y.into(), r.w.into(), r.h.into());

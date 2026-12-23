@@ -147,6 +147,61 @@ for bad in (b"44,202 44,202", b"x" * 40 + b"\n", b"44,202 600,0\n"):
     assert result.returncode != 0 and result.stdout == invoke([producer], counter).stdout
 print("PASS live Rattle gestures, drag cancellation, persistent state and bounded input")
 
+
+def events(data, commands, states):
+    requests = "".join(command + "\n" for command in commands).encode()
+    stream = invoke([producer, "--live", str(len(data))], data + requests).stdout
+    frames = stream.decode().split("\nend\n")[:-1]
+    assert len(frames) == len(states) == len(commands) + 1
+    for frame, state in zip(frames, states):
+        assert f"frame {state} " in frame
+    checked = invoke([painter, "--check"], stream)
+    assert len(checked.stderr.splitlines()) == len(states)
+    assert invoke([painter], stream).stdout == checked.stdout
+    return frames, checked.stdout
+
+
+# Tab wraps both ways. Clearing focus prevents a later activation.
+keys, resting = events(counter, ["activate", "tab", "backtab", "tab", "activate",
+                                "tab", "activate", "clear", "activate"],
+                       [0, 0, 0, 0, 0, 1, 1, 0, 0, 0])
+assert resting == header + zero
+for frame, y in zip(keys, [None, None, 202, 306, 202, 202, 254, 254, None, None]):
+    rings = [line for line in frame.splitlines() if "#101C33" in line]
+    assert rings == ([] if y is None else [f"fill 44 {y} 512 44 #101C33 12"])
+assert "dirty 44 202 512 44\ndirty 44 306 512 44" in keys[3]
+assert "dirty " not in keys[-1]
+pointer, _ = events(counter, ["tab", "300,220 300,220", "tab", "12,12 12,12", "activate"],
+                    [0, 0, 1, 1, 1, 1])
+assert "#101C33" not in pointer[2] and "fill 44 254 512 44 #101C33" in pointer[3]
+assert "#101C33" not in pointer[-1]
+# The toggle keeps the same key when it changes columns and label.
+card, restored = events(board, ["tab", "activate", "resize 900 630", "activate",
+                                "resize 600 420", "clear"], [0, 0, 1, 1, 0, 0, 0])
+assert "fill 332 190 196 44 #101C33" in card[2]
+assert "fill 482 295 320 44 #101C33" in card[3] and "Reopen" in card[3]
+assert "fill 98 295 320 44 #101C33" in card[4] and "Finish" in card[4]
+assert restored == header + start
+print("PASS keyboard focus, wraparound, pointer handoff and activation after reparenting")
+
+# These points are inside the new button but outside the old one, and vice versa.
+sized, pixels = events(counter, ["resize 900 630", "300,220 300,220", "810,320 810,320",
+                                 "resize 400 420", "resize 400 420", "resize 600 420"],
+                        [0, 0, 0, 1, 1, 1, 1])
+assert "dirty 0 0 900 630" in sized[1] and "fill 70 307 760 44 " in sized[1]
+assert "dirty " not in sized[2] and "dirty 70 227 760 72" in sized[3]
+assert "fill 29 202 342 44 " in sized[4] and "dirty " not in sized[5]
+assert pixels == header + one
+small, _ = events(counter, ["resize 1 1"], [0, 0])
+assert small[1].startswith("viewport 320 420\n")
+for request in (b"resize 0 420\n", b"resize 400 -1\n", b"resize 400\n", b"tab extra\n"):
+    result = subprocess.run(live, input=counter + request, capture_output=True, timeout=5)
+    assert result.returncode != 0 and result.stdout == first
+invoke([painter], first + b"viewport 4097 420\n", b"oversized viewport")
+invoke([painter], first + b"viewport 900 630\n", b"missing resize frame")
+invoke([painter], first + b"viewport 900 630\n" + one_stream[len(first):], b"initial full damage")
+print("PASS responsive geometry, resized hit testing, full damage and viewport bounds")
+
 for binary in (producer, painter):
     dynamic = subprocess.check_output(["readelf", "-d", binary])
     assert all(lib not in dynamic for lib in (b"libSDL", b"libcairo", b"libpango", b"libsqlite"))

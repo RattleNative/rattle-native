@@ -1,4 +1,4 @@
-//! Offscreen adapter. Only this process reads the bundle and interprets clicks.
+//! Software adapter. Only this process reads the bundle and interprets UI events.
 #![dialect(Rust)]
 #![targets("x86_64-linux")]
 
@@ -15,10 +15,10 @@ use state::Runtime;
 use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
 
-fn arrange(ui: &Runtime) -> Checked<Vec<Item>> {
+fn arrange(ui: &Runtime, area: Bounds, keyboard: bool) -> Checked<Vec<Item>> {
     let mut scroll = 0;
     let mut maximum = 0;
-    let items = layout::layout(ui, WINDOW, false, (0, 0), &mut scroll, &mut maximum, false, false)?;
+    let items = layout::layout(ui, area, keyboard, (0, 0), &mut scroll, &mut maximum, false, false)?;
     if maximum != 0 { return Err("unsupported: scrolling"); }
     Ok(items)
 }
@@ -37,15 +37,15 @@ fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
     Ok(())
 }
 
-fn frame(out: &mut String, ui: &Runtime, items: &[Item], damage: &[Bounds]) -> Checked<()> {
+fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], damage: &[Bounds]) -> Checked<()> {
     let bg = ui.styles.get("canvas", None).get("bg").unwrap_or("#F0F3FA");
     out.push_str(&format!("frame {} {}\n", ui.state, bg));
     for r in damage {
         out.push_str(&format!("dirty {} {} {} {}\n", r.x, r.y, r.w, r.h));
     }
-    label(out, Bounds { x: 36, y: 12, w: WINDOW.w - 72, h: 46 },
+    label(out, Bounds { x: 36, y: 12, w: area.w - 72, h: 46 },
           ui.styles.get("title", None), &ui.title, "#1C1F3B", "25", "bold")?;
-    panel(out, Bounds { x: WINDOW.w / 2 - 18, y: 60, w: 36, h: 4 },
+    panel(out, Bounds { x: area.w / 2 - 18, y: 60, w: 36, h: 4 },
           ui.styles.get("marker", None).get("bg").unwrap_or("#5440DE"), 2);
     for item in items {
         if item.kind == b'R' || item.bounds.h == 0 { continue; }
@@ -56,10 +56,19 @@ fn frame(out: &mut String, ui: &Runtime, items: &[Item], damage: &[Bounds]) -> C
             b'B' => Some("#5440DE"),
             _ => None,
         };
+        let mut bounds = item.bounds;
         if let Some(color) = rule.get("bg").or(default) {
             let radius = rule.get("radius").and_then(|v| v.parse::<i32>().ok())
                 .unwrap_or(if item.kind == b'C' { 13 } else { 12 });
-            panel(out, item.bounds, color, radius);
+            // Both bands stay inside the damage rectangle, even at zero gap.
+            if item.focused {
+                for ink in ["#101C33", "#FFFFFF"] {
+                    panel(out, bounds, ink, radius);
+                    bounds = Bounds { x: bounds.x + 2, y: bounds.y + 2,
+                                      w: bounds.w - 4, h: bounds.h - 4 };
+                }
+            }
+            panel(out, bounds, color, radius);
         }
         if item.kind == b'C' { continue; }
         let (color, size, weight) = match item.kind {
@@ -70,30 +79,97 @@ fn frame(out: &mut String, ui: &Runtime, items: &[Item], damage: &[Bounds]) -> C
         };
         // RSH6 bindings share the text node kind. Resolve them through the form.
         let value = ui.form.value(item.id, &ui.pool[item.id]);
-        label(out, item.bounds, rule, &value, color, size, weight)?;
+        label(out, bounds, rule, &value, color, size, weight)?;
     }
     out.push_str("end\n");
     Ok(())
 }
 
-fn target(items: &[Item], point: &str) -> Checked<Option<usize>> {
+fn target(area: Bounds, items: &[Item], point: &str) -> Checked<Option<usize>> {
     let (x, y) = point.split_once(',').ok_or("invalid: expected x,y")?;
     let x = x.parse::<u32>().map_err(|_| "invalid: x")?;
     let y = y.parse::<u32>().map_err(|_| "invalid: y")?;
-    if x >= WINDOW.w as u32 || y >= WINDOW.h as u32 { return Err("invalid: outside viewport"); }
+    if x >= area.w as u32 || y >= area.h as u32 { return Err("invalid: outside viewport"); }
     Ok(layout::hit(items, x as f32, y as f32))
 }
 
-fn click(out: &mut String, ui: &mut Runtime, items: &mut Vec<Item>, down: &str, up: &str) -> Checked<()> {
-    let pressed = target(items, down)?;
-    let released = target(items, up)?;
-    if let Some(index) = released {
-        if pressed == released { ui.click(items[index].slot)?; }
+struct Scene {
+    ui: Runtime,
+    area: Bounds,
+    items: Vec<Item>,
+    keyboard: bool,
+}
+
+impl Scene {
+    fn gesture(&mut self, down: &str, up: &str) -> Checked<()> {
+        let pressed = target(self.area, &self.items, down)?;
+        let released = target(self.area, &self.items, up)?;
+        if pressed == released {
+            self.keyboard = false;
+            if let Some(index) = released {
+                self.ui.click(self.items[index].slot)?;
+            } else {
+                self.ui.focus = None;
+            }
+        }
+        Ok(())
     }
-    let next = arrange(ui)?;
-    frame(out, ui, &next, &layout::damage(items, &next, WINDOW.h))?;
-    *items = next;
-    Ok(())
+
+    fn event(&mut self, line: &str) -> Checked<()> {
+        match line {
+            "tab" | "backtab" => {
+                self.keyboard = true;
+                let mut cell = (0, 0);
+                layout::tab(&mut self.ui, &self.items, &mut cell, line == "backtab");
+            }
+            "activate" => {
+                if let Some(item) = layout::focused(&self.ui, &self.items, (0, 0)) {
+                    if item.kind == b'B' {
+                        self.keyboard = true;
+                        self.ui.click(item.slot)?;
+                    }
+                }
+            }
+            "clear" => {
+                self.keyboard = false;
+                self.ui.focus = None;
+            }
+            _ => {
+                let (first, second) = line.split_once(' ').ok_or("invalid: gesture")?;
+                if first == "resize" {
+                    let (w, h) = second.split_once(' ').ok_or("invalid: size")?;
+                    let w = w.parse::<i32>().map_err(|_| "invalid: size")?;
+                    let h = h.parse::<i32>().map_err(|_| "invalid: size")?;
+                    if w < 1 || h < 1 { return Err("invalid: size"); }
+                    self.area.w = w.clamp(320, 4096);
+                    self.area.h = h.clamp(WINDOW.h, 4096);
+                } else {
+                    self.gesture(first, second)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn paint(&mut self, out: &mut String, previous: Option<Bounds>) -> Checked<()> {
+        let next = match arrange(&self.ui, self.area, self.keyboard) {
+            // A deeply nested row may need the original width even at 320 px.
+            Err("unsupported: narrow layout") if self.area.w < WINDOW.w => {
+                self.area.w = WINDOW.w;
+                arrange(&self.ui, self.area, self.keyboard)?
+            }
+            other => other?,
+        };
+        if previous != Some(self.area) {
+            out.push_str(&format!("viewport {} {}\n", self.area.w, self.area.h));
+            frame(out, &self.ui, self.area, &next, &[self.area])?;
+        } else {
+            let damage = layout::damage(&self.items, &next, self.area.h);
+            frame(out, &self.ui, self.area, &next, &damage)?;
+        }
+        self.items = next;
+        Ok(())
+    }
 }
 
 fn draw() -> Checked<()> {
@@ -109,15 +185,15 @@ fn draw() -> Checked<()> {
     io::stdin().take(limit as u64).read_to_string(&mut input)
         .map_err(|_| "invalid: expected UTF-8")?;
     if live && input.len() != limit { return Err("invalid: truncated bundle"); }
-    let mut ui = bundle::load(&input)?;
+    let ui = bundle::load(&input)?;
     if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") {
         return Err("unsupported: software bundle");
     }
-    let mut items = arrange(&ui)?;
-    let mut out = format!("viewport {} {}\n", WINDOW.w, WINDOW.h);
-    frame(&mut out, &ui, &items, &[WINDOW])?;
+    let mut scene = Scene { ui, area: WINDOW, items: Vec::new(), keyboard: false };
+    let mut out = String::new();
+    scene.paint(&mut out, None)?;
     if live {
-        // One complete frame per gesture. Both hits use the same mounted tree.
+        // One complete frame per event, including no-ops.
         loop {
             print!("{}", out);
             out.clear();
@@ -125,14 +201,15 @@ fn draw() -> Checked<()> {
             if io::stdin().lock().take(32).read_line(&mut line).map_err(|_| "invalid: gesture")? == 0 {
                 return Ok(());
             }
-            let (down, up) = line.strip_suffix('\n').and_then(|s| s.split_once(' '))
-                .ok_or("invalid: gesture")?;
-            click(&mut out, &mut ui, &mut items, down, up)?;
+            let previous = scene.area;
+            scene.event(line.strip_suffix('\n').ok_or("invalid: gesture")?)?;
+            scene.paint(&mut out, Some(previous))?;
         }
     }
     for (i, arg) in args.enumerate() {
         if i >= 64 { return Err("invalid: too many clicks"); }
-        click(&mut out, &mut ui, &mut items, &arg, &arg)?;
+        scene.gesture(&arg, &arg)?;
+        scene.paint(&mut out, Some(scene.area))?;
     }
     // An invalid action or unsupported frame must not publish a partial sequence.
     print!("{}", out);
