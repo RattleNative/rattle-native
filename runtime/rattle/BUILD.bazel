@@ -5,3 +5,11 @@ rattle_binary(
     fallback = False,
     deps = ["@rattle//library/std"],
 )
+
+# Emit a private drawing stream without linking a window system or a Rust host.
+rattle_binary(
+    name = "software",
+    root = "src/software.rt",
+    fallback = False,
+    deps = ["@rattle//library/std"],
+)
