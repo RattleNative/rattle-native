@@ -202,6 +202,8 @@ impl Block {
                         _ => AlignItems::START,
                     }
                 }
+                // Resolve sibling-dependent flex rules after all widths are known.
+                "flex" | "grow" | "shrink" => {}
                 "flex-wrap" => {
                     s.flex_wrap = if v == "wrap" {
                         FlexWrap::Wrap
@@ -458,7 +460,14 @@ fn branch(ui: &Runtime, parent: usize, row: bool, font: &Font, windows: &Windows
         && ui
             .children(parent)
             .any(|i| matches!(i.node, Node::Input { .. }));
-    ui.children(parent)
+    let flex = row
+        && ui.children(parent).any(|item| {
+            ["flex", "grow", "shrink"]
+                .iter()
+                .any(|name| item.style.get(name).is_some())
+        });
+    let mut blocks: Vec<_> = ui
+        .children(parent)
         .map(|item| {
             let slot = item.slot;
             let key = item_key(&item);
@@ -655,7 +664,35 @@ fn branch(ui: &Runtime, parent: usize, row: bool, font: &Font, windows: &Windows
             b.apply(item.style);
             b
         })
-        .collect()
+        .collect();
+    if flex {
+        for (block, item) in blocks.iter_mut().zip(ui.children(parent)) {
+            let rule = item.style;
+            let width = rule.get("width").and_then(|s| s.parse::<f32>().ok());
+            let basis = if rule.get("flex").is_some() {
+                0.
+            } else {
+                width.unwrap_or(0.)
+            };
+            let s = &mut block.style;
+            s.flex_basis = length(basis);
+            s.flex_grow = if basis == 0. || rule.get("grow").is_some() {
+                1.
+            } else {
+                0.
+            };
+            s.flex_shrink = if rule.get("shrink").is_some() { 0. } else { 1. };
+            if rule.get("min-w").is_none() {
+                let cap = rule
+                    .get("max-w")
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(48.);
+                s.min_size.width =
+                    length(48_f32.min(cap).min(if basis > 0. { basis } else { 48. }));
+            }
+        }
+    }
+    blocks
 }
 
 fn describe(ui: &Runtime, width: f32, windows: &Windows) -> Block {

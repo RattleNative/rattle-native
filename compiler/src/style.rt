@@ -33,6 +33,8 @@ fn valid(name: &str, value: &str) -> bool {
         }
         "align" | "text-align" => matches!(value, "start" | "center" | "end"),
         "line-clamp" => bounded(value, 1, 6),
+        "flex" | "grow" => value == "1",
+        "shrink" => value == "0",
         "flex-wrap" => matches!(value, "wrap" | "nowrap"),
         "justify" => matches!(value, "start" | "center" | "end" | "between"),
         _ => false,
@@ -78,6 +80,14 @@ impl Style {
             }
             if prop == "line-clamp" && role != "text" {
                 return Err("line-clamp requires text");
+            }
+            if matches!(prop, "flex" | "grow" | "shrink")
+                && !matches!(role, "row" | "column" | "button" | "input" | "text" | "value")
+            {
+                return Err("unsupported flex item");
+            }
+            if prop == "flex" && self.get("grow").is_some() {
+                return Err("conflicting flex and grow");
             }
             if prop == "flex-wrap" && role != "row" {
                 return Err("flex-wrap requires a row");

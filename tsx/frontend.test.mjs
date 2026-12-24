@@ -242,6 +242,9 @@ test("Tailwind resolves tokens, absolute lengths, hover and alignment", async ()
     justify: "between",
     width: "184",
   });
+  for (const [name, key, value] of [
+    ["flex-1", "flex", "1"], ["grow", "grow", "1"], ["shrink-0", "shrink", "0"],
+  ]) assert.deepEqual([...utilities(name)], [[key, value]]);
   assert.equal(utilities("flex-wrap").get("flex-wrap"), "wrap");
   assert.equal(utilities("flex-nowrap").get("flex-wrap"), "nowrap");
   for (const css of [
@@ -249,6 +252,9 @@ test("Tailwind resolves tokens, absolute lengths, hover and alignment", async ()
     "line-clamp-7",
     "truncate line-clamp-2",
     "overflow-hidden",
+    "flex-1 grow",
+    "grow-2",
+    "flex-2",
     "flex-wrap-reverse",
     "flex-wrap flex-nowrap",
     "not-a-class",

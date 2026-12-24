@@ -50,6 +50,23 @@ assert boxes("justify=between gap=5", "width=71", "width=80", "width=90") == [
     (44, 82, 71, 32), (250, 82, 80, 32), (466, 82, 90, 32)]
 print("PASS fixed, minimum, maximum and shared widths, rounding and horizontal distribution")
 
+# Distinguish zero and width bases. Respect floors, caps and locked items
+# when redistributing either surplus or a deficit.
+assert boxes("gap=0", "width=128 grow=1", "width=80 flex=1") == [
+    (44, 82, 320, 32), (364, 82, 192, 32)]
+assert boxes("gap=0", "width=160 grow=1", "flex=1 padding=16") == [
+    (44, 82, 320, 32), (380, 82, 160, 56)]
+assert boxes("gap=8", "width=128 max-w=180 grow=1", "flex=1", "width=80 shrink=0") == [
+    (44, 82, 180, 32), (232, 82, 236, 32), (476, 82, 80, 32)]
+assert boxes("gap=0", "width=320 grow=1", "width=160", "width=128 shrink=0") == [
+    (44, 82, 256, 32), (300, 82, 128, 32), (428, 82, 128, 32)]
+assert boxes("gap=0", "width=320 min-w=300 grow=1", "width=160", "width=128 shrink=0") == [
+    (44, 82, 300, 32), (344, 82, 84, 32), (428, 82, 128, 32)]
+assert boxes("flex-wrap=wrap", "width=320 grow=1", "width=240 grow=1") == [
+    (44, 82, 512, 32), (44, 122, 512, 32)]
+assert boxes("gap=7", "flex=1", "flex=1") == [(44, 82, 253, 32), (304, 82, 252, 32)]
+print("PASS flex bases, proportional shrink, locked widths and per-line redistribution")
+
 # The last pixel fits. One more forces the second child to the next line.
 assert boxes("flex-wrap=wrap", "width=252", "width=252") == [
     (44, 82, 252, 32), (304, 82, 252, 32)]
@@ -90,7 +107,9 @@ narrow = row("gap=8", "width=200", "min-w=180")
 fallback, image = draw(narrow, "resize 320 420")
 assert "viewport " not in fallback[-1] and "dirty " not in fallback[-1]
 assert image == draw(narrow)[1]
-for invalid in [row("flex-wrap=wrap", "width=513"), row("flex-wrap=reverse", ""),
+for invalid in [row("", "grow=1 flex=1"), row("", "shrink=1"), row("", "flex=2"),
+                row("", "width=300 shrink=0", "width=300 shrink=0"),
+                row("flex-wrap=wrap", "width=513"), row("flex-wrap=reverse", ""),
                 row("", "line-clamp=0"), row("", "line-clamp=7"), row("line-clamp=1", ""),
                 row("", "flex-wrap=wrap"), row("", "width=380", "min-w=180"), row("", "min-w=90 max-w=80"),
                 row("", "width=80 min-w=90"), row("gap=256", "", "", ""),

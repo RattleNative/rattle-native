@@ -54,6 +54,44 @@ A 0 2 add n 10";
 }
 
 #[test]
+fn flex_rows_share_surplus_and_keep_locked_widths() {
+    let data = "RSH6 1 Flex
+G n 0
+Y row gap=0
+Y button padding=0
+Y @a width=160 grow=1 min-w=48
+Y @b width=100 flex=1 min-w=48
+Y @c width=80 shrink=0
+K 2 a
+K 3 b
+K 4 c
+N R
+N B A
+N B B
+N B C
+S 1:0:0 2:1:1 3:1:2 4:1:3
+A 0 1 add n 1
+A 0 2 add n 1
+A 0 3 add n 1";
+    let mut v = View::new(Runtime::load(data).unwrap());
+    for width in [640, 360, 640] {
+        draw(&mut v, width, 420);
+        let widths: Vec<_> = v.hits.iter().map(|h| h.bounds.w).collect();
+        assert_eq!(widths[2], 80.);
+        if width == 640 {
+            assert_eq!(widths[0] - widths[1], 160.);
+        } else {
+            assert!(widths[0] < 160.);
+            assert_eq!(widths[1], 48.);
+        }
+    }
+    v.ui.reload(&data.replace("padding=0", "padding=16"))
+        .unwrap();
+    draw(&mut v, 640, 420);
+    assert_eq!(v.hits[0].bounds.w - v.hits[1].bounds.w, 160. - 32.);
+}
+
+#[test]
 fn changing_a_line_limit_invalidates_the_shaped_label() {
     let data = "RSH6 1 Preview
 Y text line-clamp=2 width=128

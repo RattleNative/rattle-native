@@ -49,31 +49,55 @@ fn offset(mode: &str, spare: i32, index: i32, count: i32) -> i32 {
     }
 }
 
-// Fixed widths have identical lower and upper bounds. Share the remaining
-// space equally, redistributing space released by capped siblings. Searching
-// for the largest feasible share also handles mixed lower and upper bounds.
+// Keep the original fixed and equal widths until a row opts in to flex.
 struct Limits {
     lo: i32,
     hi: i32,
+    basis: i32,
+    grow: bool,
     constrained: bool,
 }
 
-fn limits(ui: &Runtime, slot: usize, wrap: bool) -> Limits {
+fn limits(ui: &Runtime, slot: usize, wrap: bool, flex: bool) -> Limits {
     let row = &ui.mounted[slot];
     let kind = ui.pool[row.id].kind;
     let rule = ui.style(row.key, kind);
-    let fixed = length(rule, "width", 0);
-    if fixed > 0 { return Limits { lo: fixed, hi: fixed, constrained: true }; }
+    let width = length(rule, "width", 0);
+    let zero = rule.get("flex").is_some();
+    let auto = zero || width == 0;
+    let grow = auto || rule.get("grow").is_some();
+    let default_pad = match kind {
+        b'I' => tokens::FIELD_PADDING,
+        b'C' => PANEL_PADDING,
+        _ => 0,
+    };
+    let pad = length(rule, "padding", default_pad);
+    // Like Taffy, a zero content basis still occupies both padding edges.
+    let basis = if auto { if flex { 2 * pad } else { 0 } } else { width };
+    let locked = !flex || rule.get("shrink").is_some();
+    if locked && !grow {
+        return Limits { lo: basis, hi: basis, basis, grow, constrained: true };
+    }
     let hi = length(rule, "max-w", 4096);
-    let mut lo = length(rule, "min-w", 48.min(hi));
-    // A wrapped control must have room for its own padding on the chosen line.
-    if wrap {
-        let pad = length(rule, "padding", if kind == b'I' { tokens::FIELD_PADDING } else { 0 });
+    let floor = if auto { 48.min(hi) } else { 48.min(width) };
+    let mut lo = length(rule, "min-w", floor);
+    if locked { lo = lo.max(basis); }
+    if wrap || flex {
         if matches!(kind, b'I' | b'B' | b'T') && pad > 0 { lo = lo.max(2 * pad + 8); }
         if kind == b'I' { lo = lo.max(36); }
         if kind == b'B' { lo = lo.max(16); }
     }
-    Limits { lo, hi, constrained: rule.get("min-w").is_some() || rule.get("max-w").is_some() || lo > 48 }
+    Limits { lo, hi, basis, grow, constrained: flex || rule.get("min-w").is_some()
+        || rule.get("max-w").is_some() || lo > 48 }
+}
+
+// Positive adjustments add equal shares to growing bases. Negative ones
+// shrink in proportion to the basis. A 4096-unit scale covers every legal
+// width, so increasing the adjustment by one adds at most one pixel per item.
+fn adjusted(bound: &Limits, delta: i32) -> i32 {
+    let width = if delta < 0 { bound.basis * (4096 + delta) / 4096 }
+        else if bound.grow { bound.basis + delta } else { bound.basis };
+    width.clamp(bound.lo, bound.hi)
 }
 
 fn row_widths(limits: &[Limits], available: i32) -> Checked<(Vec<i32>, i32)> {
@@ -88,26 +112,26 @@ fn row_widths(limits: &[Limits], available: i32) -> Checked<(Vec<i32>, i32)> {
     let mut widths = Vec::new();
     let mut share = available / limits.len() as i32;
     if constrained {
-        let mut low = 0;
+        let mut low = -4096;
         let mut high = available;
         while low < high {
-            let candidate = (low + high + 1) / 2;
+            let candidate = low + (high - low + 1) / 2;
             let mut used = 0;
-            for bound in limits { used += candidate.clamp(bound.lo, bound.hi); }
+            for bound in limits { used += adjusted(bound, candidate); }
             if used <= available { low = candidate; } else { high = candidate - 1; }
         }
         share = low;
     }
     let mut spare = available;
     for bound in limits {
-        let w = share.clamp(bound.lo, bound.hi);
+        let w = adjusted(bound, share);
         widths.push(w);
         spare -= w;
     }
     // Unconstrained rows historically leave rounding pixels at the end.
     if constrained {
         for (i, bound) in limits.iter().enumerate() {
-            if spare > 0 && bound.lo <= share && share < bound.hi {
+            if spare > 0 && adjusted(bound, share + 1) > widths[i] {
                 widths[i] += 1;
                 spare -= 1;
             }
@@ -119,15 +143,22 @@ fn row_widths(limits: &[Limits], available: i32) -> Checked<(Vec<i32>, i32)> {
 fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
          across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool) -> Checked<i32> {
     let mut slots = Vec::new();
-    let mut bounds = Vec::new();
+    let mut flex = false;
     let wrap = across && group.get("flex-wrap") == Some("wrap");
     for (slot, row) in ui.mounted.iter().enumerate() {
         if row.parent != parent { continue; }
         slots.push(slot);
-        if across { bounds.push(limits(ui, slot, wrap)); }
+        if across {
+            let style = ui.style(row.key, ui.pool[row.id].kind);
+            flex |= style.get("flex").is_some() || style.get("grow").is_some() || style.get("shrink").is_some();
+        }
     }
     if slots.is_empty() { return Ok(minimum); }
-    // Greedy line breaks use minimum widths. Each line independently shares
+    let mut bounds = Vec::new();
+    if across {
+        for &slot in &slots { bounds.push(limits(ui, slot, wrap, flex)); }
+    }
+    // Break before shrinking a declared basis. Each line independently shares
     // spare pixels, aligns its subtrees and appends them in mounted order.
     let gap = length(group, "gap", GAP);
     let mut first = 0;
@@ -135,13 +166,14 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
     let mut used = 0;
     if wrap {
         for (i, bound) in bounds.iter().enumerate() {
-            if i > first && used + bound.lo > width {
+            let preferred = bound.lo.max(bound.basis);
+            if i > first && used + preferred > width {
                 height += place_line(ui, items, &slots[first..i], &bounds[first..i], depth,
                     left, top + height, width, group, 0, responsive)? + gap;
                 first = i;
                 used = 0;
             }
-            used += bound.lo + gap;
+            used += preferred + gap;
         }
     }
     let line_min = if first == 0 { minimum } else { 0 };

@@ -20,7 +20,7 @@ pub fn check(role: &str, rule: &Style, software: bool) -> Checked<()> {
         let supported = match role {
             "row" | "column" if software && matches!(key.as_str(), "padding" | "align" | "justify" | "min-h") => true,
             "button" | "input" | "text" | "value" | "row" | "column"
-                if software && matches!(key.as_str(), "width" | "min-w" | "max-w") => true,
+                if software && matches!(key.as_str(), "width" | "min-w" | "max-w" | "flex" | "grow" | "shrink") => true,
             "panel" if software => key == "bg",
             "input" if software => matches!(key.as_str(), "bg" | "color" | "border" | "size" | "padding" | "radius"),
             "column" if software && matches!(key.as_str(), "color" | "border") => true,

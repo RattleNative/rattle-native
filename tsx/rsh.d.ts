@@ -134,6 +134,9 @@ declare module "rsh" {
     align?: Alignment;
     justify?: Alignment | "between";
     textAlign?: Alignment;
+    flex?: 1;
+    grow?: 1;
+    shrink?: 0;
     flexWrap?: "wrap" | "nowrap";
     lineClamp?: 1 | 2 | 3 | 4 | 5 | 6;
   }

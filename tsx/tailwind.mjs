@@ -83,6 +83,9 @@ function convert(property, value, hover, dark) {
     ["end", "end"],
     ["center", "center"],
   ]);
+  if (property === "flex" && value === "1") return ["flex", "1"];
+  if (property === "flex-grow" && value === "1") return ["grow", "1"];
+  if (property === "flex-shrink" && value === "0") return ["shrink", "0"];
   if (property === "flex-wrap" && ["wrap", "nowrap"].includes(value)) return ["flex-wrap", value];
   if (property === "text-align")
     return ["text-align", value === "left" ? "start" : value === "right" ? "end" : align.get(value)];
@@ -147,5 +150,6 @@ export function utilities(className, dark = false) {
     }
     if (!count) error();
   }
+  if (result.has("flex") && result.has("grow")) throw new Error("conflicting Tailwind utilities flex-1 and grow");
   return result;
 }
