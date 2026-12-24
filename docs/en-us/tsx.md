@@ -59,6 +59,8 @@ Run the [project inbox](../../examples/inbox.tsx) in the [software window](../..
 
 Add `--scroll-area=queue` to the `rattle-window` command to keep the form visible. Press End before focusing a field. The list shows task 10,000 and you can search without scrolling back to the top.
 
+In [Task explorer](../../examples/streams.tsx), wrap each task list in [ScrollArea](../../README.md#independent-lists-with-scrollarea) from `@rattlenative/core`. Use `flex-1` to fill a column or `h-32` for a fixed height. Scroll each pane, open **Summary**, then choose **Back to lists**. Stable keys restore each position. The right filter affects only its pane. Both panes share checkbox changes.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

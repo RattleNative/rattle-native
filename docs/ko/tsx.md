@@ -59,6 +59,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 폼을 계속 표시하려면 `rattle-window` 명령에 `--scroll-area=queue`를 추가하세요. 입력란을 선택하기 전에 End를 누르면 10,000번째 작업이 표시됩니다. 맨 위로 돌아가지 않고도 검색할 수 있습니다.
 
+[작업 탐색기](../../examples/streams.tsx)에서는 각 목록을 `@rattlenative/core`의 [ScrollArea](../../README.md#independent-lists-with-scrollarea)로 감쌉니다. 열의 남은 공간은 `flex-1`으로 채우고 고정 높이는 `h-32`로 지정할 수 있습니다. 양쪽을 따로 스크롤한 후 **Summary**를 열고 **Back to lists**로 돌아오면 각 키에 저장된 위치가 복원됩니다. 검색은 오른쪽에만 적용되고 체크 상태는 양쪽에 반영됩니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

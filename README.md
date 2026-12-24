@@ -354,7 +354,32 @@ node tsx/cli.mjs examples/inbox.tsx bazel-bin/compiler/rtnc --theme-pair |
 
 Press End before focusing a field. The last task appears while navigation, search, the draft, and counts stay in view. Roll the wheel over the list to move it. Rolling over the sidebar or form leaves the list in place. Home, End, Page Up, and Page Down use the list viewport when a text field is not handling the key. Tab and Shift+Tab reveal the focused task.
 
-This preview supports one named task list on the initial screen. Place it last in its column and leave room for at least one complete row, including stacked actions at narrow widths. The list fills the remaining height and reserves a scrollbar gutter even when the filter matches no tasks.
+Use this option for an existing single-list app. For new TSX apps, declare each scroll area in the component tree.
+
+#### Independent lists with ScrollArea
+
+[Task explorer](examples/streams.tsx) shows the same tasks in two panes. Try scrolling the left pane, then move the pointer over the right pane and scroll there. Click **Summary**, resize the window, and choose **Back to lists**. Each pane restores its own position. Filtering on the right leaves the left pane in place. Checking a task updates both views.
+
+```sh
+node tsx/cli.mjs examples/streams.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair --demo-rows=10000
+```
+
+Import `ScrollArea` from `@rattlenative/core`. Wrap a single task `List` and put the key on either element. Keep the key stable to restore the same viewport when returning to a screen. The compiler supplies a key if you omit it.
+
+```tsx
+<ScrollArea key="results" className="flex-1">
+  <List items={tasks} filter={query} className="gap-2">
+    {task => <Checkbox>{task.text}</Checkbox>}
+  </List>
+</ScrollArea>
+```
+
+- Use `flex-1` or omit the class to fill the rest of a column. Use a fixed height such as `h-32` for an earlier pane in a vertical stack. Leave room for a complete row at the narrowest window size.
+- The wheel targets the pane under the pointer. Page Up, Page Down, Home, and End target a focused list, then the last active pane, then the first visible pane. Text fields keep their editing shortcuts.
+- Use a scroll area for every visible list on the screen. Each reserves an 8-pixel scrollbar gutter. Positions live in memory until the window closes.
+
+Independent scrolling runs in the optional Rattle software window. The default Rust desktop keeps its existing page scrolling. Omit `--demo-rows=10000` to start empty and add your own tasks.
 
 #### Text input and live search
 

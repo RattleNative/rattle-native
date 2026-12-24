@@ -59,6 +59,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 フォームを表示したままにするには、`rattle-window` コマンドに `--scroll-area=queue` を追加します。入力欄を選ぶ前に End を押すと、10,000 件目のタスクが表示されます。先頭に戻らずに検索できます。
 
+[タスク一覧](../../examples/streams.tsx)では各リストを `@rattlenative/core` の [ScrollArea](../../README.md#independent-lists-with-scrollarea) で囲みます。列の残りの高さを使うには `flex-1`、高さを固定するには `h-32` を指定します。左右を別々にスクロールし、**Summary** から **Back to lists** で戻ると、各ペインの位置がキーごとに復元されます。検索は右側だけに適用され、チェックの変更は両方に反映されます。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

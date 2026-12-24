@@ -59,6 +59,8 @@ Abre la [bandeja del proyecto](../../examples/inbox.tsx) en la [ventana con rend
 
 Añade `--scroll-area=queue` al comando `rattle-window` para mantener el formulario a la vista. Pulsa Fin antes de seleccionar un campo. La lista muestra la tarea 10 000 y puedes buscar sin volver al principio.
 
+En el [explorador de tareas](../../examples/streams.tsx), envuelve cada lista en un [ScrollArea](../../README.md#independent-lists-with-scrollarea) de `@rattlenative/core`. Usa `flex-1` para ocupar el espacio restante de la columna o `h-32` para fijar la altura. Desplázate por cada panel, abre **Summary** y selecciona **Back to lists**. Cada clave estable permite recuperar la posición de su panel. El filtro solo afecta al panel derecho. Las casillas se sincronizan en ambos.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.
