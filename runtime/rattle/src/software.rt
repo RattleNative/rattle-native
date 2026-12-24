@@ -19,7 +19,7 @@ use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
 
 fn visible(r: Bounds, area: Bounds) -> bool {
-    r.h > 0 && r.y < area.h && r.y + r.h > 72
+    r.h > 0 && r.y < area.y + area.h && r.y + r.h > area.y.max(72)
 }
 
 fn panel(out: &mut String, r: Bounds, color: &str, radius: i32) {
@@ -127,7 +127,8 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
         panel(out, Bounds { x: area.w / 2 - 18, y: 60, w: 36, h: 4 },
               ui.styles.get("marker", None).get("bg").unwrap_or(palette.primary), 2);
     }
-    if maximum > 0 {
+    let port = layout::scroll_area(items);
+    if maximum > 0 && port.is_none() {
         out.push_str(&format!("clip 0 72 {} {}\n", area.w, area.h - 72));
         let track = area.h - 88;
         let thumb = (track * track / (track + maximum)).max(24);
@@ -137,7 +138,20 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
     // Generated cells share the list's key, but are not named list nodes
     // or standalone buttons. Keep their fixed geometry and control palette.
     let cell = style::Style::default();
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
+        // All static nodes precede virtual cells. Emit the existing single
+        // content clip at that boundary so the shell stays outside it.
+        if index == ui.mounted.len() {
+            if let Some(c) = port {
+                out.push_str(&format!("clip {} {} {} {}\n", c.x, c.y, c.w, c.h));
+                if maximum > 0 {
+                    let thumb = (c.h * c.h / (c.h + maximum)).max(24);
+                    let y = c.y + ((c.h - thumb) as i64 * scroll as i64 / maximum as i64) as i32;
+                    panel(out, Bounds { x: c.x + c.w - 5, y, w: 5, h: thumb }, palette.scrollbar, 2);
+                }
+            }
+        }
+        let area = item.clip.unwrap_or(area);
         if matches!(item.kind, b'R' | b'U') || !visible(item.bounds, area) { continue; }
         if item.kind == b'P' {
             let rule = ui.styles.get("item", None);
@@ -244,12 +258,23 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
     Ok(())
 }
 
-fn target(area: Bounds, items: &[Item], point: &str) -> Checked<Option<usize>> {
+fn coordinates(area: Bounds, point: &str) -> Checked<(i32, i32)> {
     let (x, y) = point.split_once(',').ok_or("invalid: expected x,y")?;
     let x = x.parse::<u32>().map_err(|_| "invalid: x")?;
     let y = y.parse::<u32>().map_err(|_| "invalid: y")?;
     if x >= area.w as u32 || y >= area.h as u32 { return Err("invalid: outside viewport"); }
+    Ok((x as i32, y as i32))
+}
+
+fn target(area: Bounds, items: &[Item], point: &str) -> Checked<Option<usize>> {
+    let (x, y) = coordinates(area, point)?;
     Ok(layout::hit(items, x as f32, y as f32))
+}
+
+fn scroll_delta(value: &str) -> Checked<i32> {
+    let dy = value.parse::<i32>().map_err(|_| "invalid: scroll")?;
+    if dy < -4096 || dy > 4096 { return Err("invalid: scroll"); }
+    Ok(dy)
 }
 
 struct Scene {
@@ -259,6 +284,7 @@ struct Scene {
     painted_theme: Theme,
     alternate: Option<style::Sheet>,
     disabled_key: Option<usize>,
+    scroll_key: Option<usize>,
     area: Bounds,
     items: Vec<Item>,
     keyboard: bool,
@@ -275,8 +301,8 @@ struct Scene {
 }
 
 impl Scene {
-    fn arrange(&mut self, old_width: Option<i32>) -> Checked<Vec<Item>> {
-        let mut tree = layout::geometry(&self.ui, self.area, true, &self.items)?;
+    fn arrange(&mut self, previous: Option<Bounds>) -> Checked<Vec<Item>> {
+        let mut tree = layout::geometry(&self.ui, self.area, true, &self.items, self.scroll_key)?;
         let mut requests = String::new();
         let mut pending = Vec::new();
         for item in &tree.0 {
@@ -308,9 +334,9 @@ impl Scene {
                 tree.0[slot].bounds.h = h + 2 * inset;
             }
             if words.next().is_some() { return Err(invalid); }
-            tree = layout::geometry(&self.ui, self.area, true, &tree.0)?;
+            tree = layout::geometry(&self.ui, self.area, true, &tree.0, self.scroll_key)?;
         }
-        let anchor = if old_width == Some(self.area.w) { None } else { Some(self.items.as_slice()) };
+        let anchor = if previous == Some(self.area) { None } else { Some(self.items.as_slice()) };
         layout::arrange(&self.ui, self.area, self.keyboard, self.cell,
             &mut self.scroll, &mut self.maximum, self.reveal, false, anchor, tree)
     }
@@ -370,6 +396,18 @@ impl Scene {
             self.hot = target(self.area, &self.items, point)?;
             return Ok(());
         }
+        if let Some(request) = line.strip_prefix("wheel ") {
+            let (point, delta) = request.split_once(' ').ok_or("invalid: wheel")?;
+            let (x, y) = coordinates(self.area, point)?;
+            let dy = scroll_delta(delta)?;
+            if let Some(c) = layout::scroll_area(&self.items) {
+                if x < c.x || x >= c.x + c.w || y < c.y || y >= c.y + c.h { return Ok(()); }
+            }
+            self.hot = None;
+            self.held = None;
+            self.scroll += dy;
+            return Ok(());
+        }
         let held = self.held.take();
         self.hot = None;
         if let Some(point) = line.strip_prefix("press ") {
@@ -422,14 +460,14 @@ impl Scene {
             }
             "home" => self.scroll = 0,
             "end" => self.scroll = self.maximum,
-            "pageup" => self.scroll -= self.area.h - 96,
-            "pagedown" => self.scroll += self.area.h - 96,
+            "pageup" | "pagedown" => {
+                let page = layout::scroll_area(&self.items).map(|r| r.h - 24).unwrap_or(self.area.h - 96);
+                self.scroll += if line == "pageup" { -page } else { page };
+            }
             _ => {
                 let (first, second) = line.split_once(' ').ok_or("invalid: gesture")?;
                 if first == "scroll" {
-                    let dy = second.parse::<i32>().map_err(|_| "invalid: scroll")?;
-                    if dy < -4096 || dy > 4096 { return Err("invalid: scroll"); }
-                    self.scroll += dy;
+                    self.scroll += scroll_delta(second)?;
                 } else if first == "resize" {
                     self.reveal = self.keyboard;
                     let (w, h) = second.split_once(' ').ok_or("invalid: size")?;
@@ -448,12 +486,12 @@ impl Scene {
 
     fn paint(&mut self, out: &mut String, previous: Option<(Bounds, i32, i32)>) -> Checked<()> {
         self.editor.sync(&self.ui);
-        let old_width = previous.map(|v| v.0.w);
-        let mut next = match self.arrange(old_width) {
+        let old_area = previous.map(|v| v.0);
+        let mut next = match self.arrange(old_area) {
             // A deeply nested row may need the original width even at 320 px.
             Err("unsupported: narrow layout" | "unsupported: narrow list") if self.area.w < WINDOW.w => {
                 self.area.w = WINDOW.w;
-                self.arrange(old_width)?
+                self.arrange(old_area)?
             }
             other => other?,
         };
@@ -486,15 +524,22 @@ impl Scene {
             }
         }
         let body = Bounds { y: 72, h: self.area.h - 72, ..self.area };
+        let port = layout::scroll_area(&next);
+        let scrolled = previous != Some((self.area, self.scroll, self.maximum));
         let mut damage = if previous.map(|v| v.0) != Some(self.area) {
             out.push_str(&format!("viewport {} {}\n", self.area.w, self.area.h));
             vec![self.area]
         } else if self.theme != self.painted_theme {
             vec![self.area]
-        } else if previous != Some((self.area, self.scroll, self.maximum)) {
+        } else if port != layout::scroll_area(&self.items) || (scrolled && port.is_none()) {
             vec![body]
         } else {
             let mut dirty = layout::damage(&self.items, &next, self.area.h);
+            if let Some(c) = port.filter(|_| scrolled) {
+                // The thumb moves too. Preserve unrelated edits outside the list.
+                dirty.retain(|r| r.x < c.x || r.y < c.y || r.x + r.w > c.x + c.w || r.y + r.h > c.y + c.h);
+                dirty.push(c);
+            }
             if self.editor.dirty {
                 if let Some(i) = self.editor.slot {
                     let r = next[i].bounds;
@@ -565,6 +610,7 @@ fn draw() -> Checked<()> {
     let mut metrics = false;
     let mut pair = false;
     let mut disabled_name = None;
+    let mut scroll_name = None;
     if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") && !input.starts_with("RSH5 ") && !input.starts_with("RSH4 ") {
         return Err("unsupported: software bundle");
     }
@@ -577,6 +623,9 @@ fn draw() -> Checked<()> {
         } else if arg == "--theme-pair" {
             if pair { return Err("invalid: duplicate theme pair"); }
             pair = true;
+        } else if let Some(name) = arg.strip_prefix("--scroll-area=") {
+            if scroll_name.is_some() { return Err("invalid: duplicate scroll area"); }
+            scroll_name = Some(name.to_string());
         } else if let Some(name) = arg.strip_prefix("--disabled=") {
             if disabled_name.is_some() { return Err("invalid: duplicate disabled key"); }
             disabled_name = Some(name.to_string());
@@ -612,8 +661,13 @@ fn draw() -> Checked<()> {
             && ui.pool[r.id].kind == b'B').ok_or("invalid: expected initial button key")?;
         Some(row.key)
     } else { None };
+    let scroll_key = if let Some(name) = scroll_name {
+        let row = ui.mounted.iter().find(|r| ui.names.get(&r.key) == Some(&name)
+            && ui.pool[r.id].kind == b'U').ok_or("invalid: expected initial list key")?;
+        Some(row.key)
+    } else { None };
     let theme = theme.unwrap_or(Theme::Light);
-    let mut scene = Scene { metrics, ui, theme, alternate, disabled_key, painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
+    let mut scene = Scene { metrics, ui, theme, alternate, disabled_key, scroll_key, painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
         cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default(), painted_error: None };
     let mut out = String::new();
     scene.paint(&mut out, None)?;

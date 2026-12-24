@@ -34,6 +34,8 @@ pub struct Item {
     pub control: Control,
     pub revision: usize,
     rows: Rows,
+    // Only generated cells and row backgrounds inherit this clip.
+    pub clip: Option<Bounds>,
 }
 
 // One set of metrics for the full scroll extent, visible range, focus and
@@ -44,6 +46,19 @@ struct Rows {
     inset: i32,
     gap: i32,
     height: i32,
+    extent: Option<i32>,
+}
+
+// Reserve the remaining vertical space for one list. Each ancestor
+// contributes its bottom padding before laying out its children.
+#[derive(Clone, Copy)]
+struct ScrollArea {
+    key: usize,
+    bottom: i32,
+}
+
+pub fn scroll_area(items: &[Item]) -> Option<Bounds> {
+    items.iter().find(|i| i.kind == b'U' && i.rows.extent.is_some()).map(|i| i.bounds)
 }
 
 impl Rows {
@@ -58,7 +73,7 @@ fn skip_to(ui: &Runtime, items: &mut Vec<Item>, end: usize) {
         let row = &ui.mounted[slot];
         items.push(Item { bounds: Bounds { x: 0, y: 0, w: 0, h: 0 }, slot, task: 0, part: 0,
             key: row.key, id: row.id, kind: 0, depth: 0, focused: false, control: Control::Normal,
-            revision: 0, rows: Rows::default() });
+            revision: 0, rows: Rows::default(), clip: None });
     }
 }
 
@@ -173,7 +188,7 @@ fn row_widths(limits: &[Limits], available: i32) -> Checked<(Vec<i32>, i32)> {
 }
 
 fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
-         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item]) -> Checked<i32> {
+         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item], port: Option<ScrollArea>) -> Checked<i32> {
     let columns = group.columns();
     let across = across && columns == 0;
     let mut slots = Vec::new();
@@ -206,7 +221,7 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
             let span = resolved.as_ref().unwrap_or(raw).span(columns) as i32;
             if used + span > n {
                 height += place_line(ui, items, &slots[first..i], &[], &tracks, depth,
-                    left, top + height, width, group, 0, viewport, measured)? + gap;
+                    left, top + height, width, group, 0, viewport, measured, port)? + gap;
                 first = i;
                 used = 0;
                 tracks.clear();
@@ -216,7 +231,7 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
             tracks.push(used * (width + gap) / n - start - gap);
         }
         height += place_line(ui, items, &slots[first..], &[], &tracks, depth,
-            left, top + height, width, group, 0, viewport, measured)?;
+            left, top + height, width, group, 0, viewport, measured, port)?;
         return Ok(height.max(minimum));
     }
     let mut bounds = Vec::new();
@@ -233,7 +248,7 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
             let preferred = bound.lo.max(bound.basis);
             if i > first && used + preferred > width {
                 height += place_line(ui, items, &slots[first..i], &bounds[first..i], &[], depth,
-                    left, top + height, width, group, 0, viewport, measured)? + gap;
+                    left, top + height, width, group, 0, viewport, measured, port)? + gap;
                 first = i;
                 used = 0;
             }
@@ -242,12 +257,12 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
     }
     let line_min = if first == 0 { minimum } else { 0 };
     height += place_line(ui, items, &slots[first..], &bounds[first..], &[], depth,
-        left, top + height, width, group, line_min, viewport, measured)?;
+        left, top + height, width, group, line_min, viewport, measured, port)?;
     Ok(height.max(minimum))
 }
 
 fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Limits], tracks: &[i32], depth: usize,
-              left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item]) -> Checked<i32> {
+              left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item], port: Option<ScrollArea>) -> Checked<i32> {
     let count = slots.len() as i32;
     let grid = !tracks.is_empty();
     let across = grid || !limits.is_empty();
@@ -284,12 +299,13 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
         let mut bounds = Bounds { x, y, w, h: 0 };
         skip_to(ui, items, slot);
         items.push(Item { bounds, slot, task: 0, part: 0, key: row.key, id: row.id, kind, depth, focused: false,
-            revision: ui.form.version(row.id), control: Control::Normal, rows: Rows::default() });
+            revision: ui.form.version(row.id), control: Control::Normal, rows: Rows::default(), clip: None });
         bounds.h = match kind {
             b'R' | b'C' => {
                 let min_h = (length(style, "min-h", 0) - 2 * pad).max(0);
                 2 * pad + place(ui, items, row.key, depth + 1, kind == b'R',
-                    x + pad, y + pad, w - 2 * pad, style, min_h, viewport, measured)?
+                    x + pad, y + pad, w - 2 * pad, style, min_h, viewport, measured,
+                    port.map(|p| ScrollArea { bottom: p.bottom - pad, ..p }))?
             }
             b'U' => {
                 let template = &ui.form.templates[&row.id];
@@ -297,16 +313,22 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
                 let buttons = (template.cells.len() - template.column.max(1)) as i32;
                 // Leave at least 80 units per action, including the focus ring.
                 let inset = length(ui.styles.get("item", None), "padding", 0);
-                let inner = w - 2 * inset;
+                let local = port.filter(|p| p.key == row.key);
+                let inner = w - 2 * inset - if local.is_some() { GAP } else { 0 };
                 let stacked = viewport > 0 && buttons > 0 && inner / 6 < MIN_ACTION_WIDTH;
                 if inner < 60 || (stacked && inner < buttons * MIN_ACTION_WIDTH + (buttons - 1) * GAP) {
                     return Err("unsupported: narrow list");
                 }
                 let height = row_height(template.column, stacked) + 2 * inset;
                 if height > WINDOW.h - 94 { return Err("unsupported: oversized list item"); }
-                let rows = Rows { stacked, inset, gap: length(style, "gap", GAP), height };
+                let mut rows = Rows { stacked, inset, gap: length(style, "gap", GAP), height, extent: None };
+                let content = (n * rows.pitch() - rows.gap).max(0);
+                let h = if let Some(p) = local {
+                    rows.extent = Some(content);
+                    p.bottom - y
+                } else { content };
                 items[slot].rows = rows;
-                (n * rows.pitch() - rows.gap).max(0)
+                h
             }
             b'I' => {
                 let size = style.get("size").and_then(|v| v.parse().ok()).unwrap_or(tokens::FIELD_SIZE);
@@ -382,12 +404,18 @@ fn row_height(column: usize, stacked: bool) -> i32 {
 
 // The list origin is already in viewport coordinates. Treat both intervals
 // as half-open and exclude the configured gap between rows.
-fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, bottom: i32, eager: bool) -> Checked<()> {
+fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, offset: i32, bottom: i32, eager: bool) -> Checked<()> {
     let template = &ui.form.templates[&base.id];
     let tasks = &ui.form.lists[&template.source];
     let leading = template.column.max(1);
     let buttons = (template.cells.len() - leading) as i32;
     let rows = base.rows;
+    let (base, top_edge, bottom) = if rows.extent.is_some() {
+        let r = base.bounds;
+        // Keep the scrollbar gutter stable when filtering removes the thumb.
+        let bounds = Bounds { y: r.y - offset, w: r.w - GAP, ..r };
+        (Item { bounds, clip: Some(r), ..base }, r.y, r.y + r.h)
+    } else { (base, 72, bottom) };
     let card = !ui.styles.get("item", None).values.is_empty();
     let left = base.bounds.x + rows.inset;
     let w = base.bounds.w - 2 * rows.inset;
@@ -399,7 +427,7 @@ fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, bottom: i32, eager:
     let pitch = rows.pitch();
     let n = template.len(tasks);
     let origin = base.bounds.y;
-    let start = if eager { 0 } else { ((72 - origin + rows.gap).max(0) / pitch) as usize };
+    let start = if eager { 0 } else { ((top_edge - origin + rows.gap).max(0) / pitch) as usize };
     let end = if eager { n } else { (((bottom - origin).max(0) + pitch - 1) / pitch) as usize };
     for index in start..end.min(n) {
         let task = &tasks.rows[template.source_index(index)];
@@ -501,66 +529,94 @@ pub fn tab(ui: &mut Runtime, items: &[Item], cell: &mut (usize, usize), back: bo
 
 pub fn layout(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usize), scroll: &mut i32,
               maximum: &mut i32, reveal: bool, eager: bool) -> Checked<Vec<Item>> {
-    let tree = geometry(ui, viewport, false, &[])?;
+    let tree = geometry(ui, viewport, false, &[], None)?;
     arrange(ui, viewport, keyboard, cell, scroll, maximum, reveal, eager, None, tree)
 }
 
 // Horizontal constraints are independent of label heights. The software
 // adapter can resolve them before committing scroll or virtualizing lists.
-pub fn geometry(ui: &Runtime, viewport: Bounds, responsive: bool, measured: &[Item]) -> Checked<(Vec<Item>, i32)> {
+pub fn geometry(ui: &Runtime, viewport: Bounds, responsive: bool, measured: &[Item], scroll_key: Option<usize>) -> Checked<(Vec<Item>, i32)> {
     let mut items = Vec::new();
     let margin = (viewport.w * 44 / 600).clamp(16, 44);
     let width = (viewport.w - 2 * margin).min(760);
     let left = (viewport.w - width) / 2;
-    let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0, if responsive { viewport.w as u32 } else { 0 }, measured)?;
+    let port = scroll_key.map(|key| ScrollArea { key, bottom: viewport.h - 24 });
+    let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0,
+        if responsive { viewport.w as u32 } else { 0 }, measured, port)?;
     skip_to(ui, &mut items, ui.mounted.len());
     Ok((items, height))
+}
+
+fn anchored_offset(old: Rows, new: Rows, offset: i32) -> i32 {
+    let within = offset % old.pitch();
+    let inset = if within >= old.height {
+        new.height + (within - old.height).min(new.gap)
+    } else { within.min(new.height - 1) };
+    offset / old.pitch() * new.pitch() + inset
 }
 
 pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usize), scroll: &mut i32,
                maximum: &mut i32, reveal: bool, eager: bool, previous: Option<&[Item]>,
                tree: (Vec<Item>, i32)) -> Checked<Vec<Item>> {
     let (mut items, height) = tree;
-    let limit = (height + 106 - viewport.h).max(0);
-    if !reveal {
-        if let Some(old) = previous {
-            // Preserve the first visible task when the action bar wraps
-            // or the surrounding shell moves the list vertically.
-            for base in &items {
-                if base.kind != b'U' { continue; }
-                let Some(before) = old.get(base.slot) else { continue; };
-                let r = before.bounds;
-                if before.kind != b'U' || before.id != base.id || before.key != base.key
-                    || r.y > 72 || r.y + r.h <= 72
-                    || (before.rows == base.rows && r.y + *scroll == base.bounds.y) {
-                    continue;
-                }
-                let old_pitch = before.rows.pitch();
-                let pitch = base.rows.pitch();
-                let offset = 72 - r.y;
-                let within = offset % old_pitch;
-                let inset = if within >= before.rows.height {
-                    base.rows.height + (within - before.rows.height).min(base.rows.gap)
-                } else { within.min(base.rows.height - 1) };
+    if let Some(base) = items.iter().find(|item| item.rows.extent.is_some()) {
+        let r = base.bounds;
+        if items.iter().filter(|i| i.kind == b'U').count() != 1 {
+            return Err("unsupported: multiple scroll lists");
+        }
+        if height + 106 > viewport.h || r.h < base.rows.height {
+            return Err("unsupported: scroll area does not fit");
+        }
+        let limit = (base.rows.extent.unwrap() - r.h).max(0);
+        if let Some(before) = previous.and_then(|old| old.get(base.slot)) {
+            if before.key == base.key && before.rows.extent.is_some() && *maximum > 0 {
                 *scroll = if *scroll == *maximum { limit }
-                    else { base.bounds.y - 72 + offset / old_pitch * pitch + inset };
-                break;
+                    else { anchored_offset(before.rows, base.rows, *scroll) };
             }
         }
-    }
-    *maximum = limit;
-    let center = (viewport.h - WINDOW.h).max(0).min((viewport.h - 106 - height).max(0)) / 2;
-    if reveal {
-        if let Some(target) = focused(ui, &items, cell) {
-            let r = target.bounds;
-            *scroll = (*scroll).clamp(r.y + r.h + 12 - viewport.h, r.y - 82);
+        *maximum = limit;
+        if reveal && ui.focus == Some(base.key) {
+            if let Some(target) = focused(ui, &items, cell) {
+                let y = target.bounds.y - r.y;
+                *scroll = (*scroll).clamp(y + target.bounds.h - r.h, y);
+            }
         }
+        *scroll = (*scroll).clamp(0, limit);
+    } else {
+        let limit = (height + 106 - viewport.h).max(0);
+        if !reveal {
+            if let Some(old) = previous {
+                // Preserve the first visible task when the action bar wraps
+                // or the surrounding shell moves the list vertically.
+                for base in &items {
+                    if base.kind != b'U' { continue; }
+                    let Some(before) = old.get(base.slot) else { continue; };
+                    let r = before.bounds;
+                    if before.kind != b'U' || before.id != base.id || before.key != base.key
+                        || r.y > 72 || r.y + r.h <= 72
+                        || (before.rows == base.rows && r.y + *scroll == base.bounds.y) {
+                        continue;
+                    }
+                    *scroll = if *scroll == *maximum { limit }
+                        else { base.bounds.y - 72 + anchored_offset(before.rows, base.rows, 72 - r.y) };
+                    break;
+                }
+            }
+        }
+        *maximum = limit;
+        let center = (viewport.h - WINDOW.h).max(0).min((viewport.h - 106 - height).max(0)) / 2;
+        if reveal {
+            if let Some(target) = focused(ui, &items, cell) {
+                let r = target.bounds;
+                *scroll = (*scroll).clamp(r.y + r.h + 12 - viewport.h, r.y - 82);
+            }
+        }
+        *scroll = (*scroll).clamp(0, limit);
+        for item in &mut items { item.bounds.y += center - *scroll; }
     }
-    *scroll = (*scroll).clamp(0, limit);
-    for item in &mut items { item.bounds.y += center - *scroll; }
     for slot in 0..ui.mounted.len() {
         let base = items[slot];
-        if base.kind == b'U' { add_rows(ui, &mut items, base, viewport.h, eager)?; }
+        if base.kind == b'U' { add_rows(ui, &mut items, base, *scroll, viewport.h, eager)?; }
     }
     for item in &mut items {
         item.focused = (keyboard || item.kind == b'I') && ui.focus == Some(item.key)
@@ -572,6 +628,9 @@ pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usi
 pub fn hit(items: &[Item], x: f32, y: f32) -> Option<usize> {
     items.iter().position(|item| {
         let r = item.bounds;
+        if let Some(c) = item.clip {
+            if y < c.y as f32 || y >= (c.y + c.h) as f32 { return false; }
+        }
         y >= 72.0 && matches!(item.kind, b'B' | b'I' | b'X') && x >= r.x as f32 && x < (r.x + r.w) as f32
             && y >= r.y as f32 && y < (r.y + r.h) as f32
     })
@@ -582,9 +641,16 @@ pub fn damage(old: &[Item], new: &[Item], height: i32) -> Vec<Bounds> {
     let mut dirty = Vec::new();
     for item in old.iter().chain(new.iter()) {
         if item.kind == 0 || item.bounds.y >= height || item.bounds.y + item.bounds.h <= 72 { continue; }
-        if matches!(item.kind, b'R' | b'U') || dirty.contains(&item.bounds) { continue; }
-        if !old.contains(item) || !new.contains(item) {
-            dirty.push(item.bounds);
+        if matches!(item.kind, b'R' | b'U') { continue; }
+        let mut r = item.bounds;
+        if let Some(c) = item.clip {
+            let end = (r.y + r.h).min(c.y + c.h);
+            r.y = r.y.max(c.y);
+            r.h = end - r.y;
+            if r.h <= 0 { continue; }
+        }
+        if !dirty.contains(&r) && (!old.contains(item) || !new.contains(item)) {
+            dirty.push(r);
         }
     }
     // Drop descendant damage already covered by a changed container.

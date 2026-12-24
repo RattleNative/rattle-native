@@ -10,9 +10,11 @@ assert data.count(b"RSH6 2 Project inbox\n") == 2
 assert data.count(b"Y @queue gap=12\n") == data.count(b"Y item padding=4 radius=14\n") == 2
 
 
-def replay(*events, bundle=data, count=10000):
+def replay(*events, bundle=data, count=10000, local=False):
     commands = "".join(e + "\n" for e in events).encode()
     options = [f"--demo-rows={count}"] if count else []
+    if local:
+        options.append("--scroll-area=queue")
     result = subprocess.check_output([run / "software", "--live", str(len(bundle)), "--theme-pair", *options],
                                      input=bundle + commands, timeout=25)
     frames = result.decode().split("\nend\n")[:-1]
@@ -77,3 +79,55 @@ assert "fill 52 278 496 52 #FEDCBA 14" in frames[0]
 assert tasks(frames[-1])[-1] == (10000, 288) and "#FEDCBA 14" in frames[-1]
 assert "☐  First" in replay("place 80,210 0 0", "edit commit First", "edit submit", count=0)[-1]
 print("PASS custom row fill, large scroll extent and ordinary empty-list startup")
+
+# The shell stays put. Only the list, including its thumb, needs repainting.
+clip = "52 278 496 110"
+events = ["wheel 80,150 48", "wheel 51,300 48", "wheel 548,300 48", "wheel 80,388 48",
+          "wheel 52,278 48", "wheel 547,387 -48", "pagedown", "pageup", "end", "end", "home"]
+frames = replay(*events, local=True)
+for frame, offset in zip(frames, [0, 0, 0, 0, 0, 48, 0, 86, 0, 639878, 639878, 0], strict=True):
+    before, rows = frame.split(f"clip {clip}\n")
+    assert "field 52 142 408 40" in before and "field 52 190 408 40" in before
+    assert "10000 open" in before and "Task " not in before
+    assert tasks(rows) == [(i + 1, y) for i in range(10000)
+                           if (y := 282 + i * 64 - offset) < 388 and y + 44 > 278]
+for i, frame in enumerate(frames[1:], 1):
+    assert re.findall(r"^dirty (.*)$", frame, re.M) == ([] if i in (1, 2, 3, 4, 10) else [clip])
+print("PASS isolated wheel bounds, paging, stable shell, independent scan and list-only damage")
+
+frames = replay("scroll 24", "100,277 100,277", "100,278 100,278",
+                "100,388 100,388", "100,387 100,387", "press 100,300", "scroll 48", "release 100,300",
+                local=True)
+assert "dirty " not in frames[2] and "dirty " not in frames[4]
+assert "dirty 56 278 304 24" in frames[3] and "☑  Task 1" in frames[3]
+assert "dirty 56 386 304 2" in frames[5] and "☑  Task 3" in frames[5]
+assert "2 completed" in frames[-1] and "☐  Task 2" in frames[-1]
+print("PASS clipped first and last hit pixels, clipped damage and cancelled press during scroll")
+
+frames = replay("scroll 3200", "resize 320 420", "resize 900 600", "theme toggle",
+                "end", "resize 900 420", "resize 600 420", "place 80,150 0 0",
+                "edit preedit 5 10000", "edit commit 10000", "500,300 500,300",
+                "place 80,210 0 0", "edit commit 站會 10000", "edit submit",
+                "400,100 400,100", "150,100 150,100", local=True)
+assert [tasks(f)[0] for f in frames[1:5]] == [(51, 282), (51, 282), (51, 230), (51, 230)]
+assert " WORKSPACE" in frames[5] and "clip 271 226 551 342" in frames[5]
+assert [tasks(f)[-1] for f in frames[5:10]] == [(10000, 520)] + [(10000, 340)] * 4
+assert tasks(frames[10]) == [(10000, 282)] and not tasks(frames[11])
+assert "☐  站會 10000" in frames[14] and " All tasks" in frames[15] and "clip " not in frames[15]
+assert "☐  站會 10000" in frames[16]
+frames = replay("backtab", "home", "backtab", "backtab", "activate", "tab", "tab", "tab", local=True)
+assert tasks(frames[1])[-1][0] == 10000 and tasks(frames[2])[0][0] == 1
+assert "☑  Task 10000" in frames[5] and tasks(frames[-1])[-1][0] == 10000
+assert "☐  First" in replay("place 80,210 0 0", "edit commit First", "edit submit", local=True, count=0)[-1]
+print("PASS scroll area resize anchors, pinned IME and draft, navigation and keyboard reveal")
+
+for options, bundle, message in [
+    (["--scroll-area=missing"], data, b"expected initial list key"),
+    (["--scroll-area=add"], data, b"expected initial list key"),
+    (["--scroll-area=queue"] * 2, data, b"duplicate scroll area"),
+    (["--scroll-area=queue"], data.replace(b"Y item padding=4", b"Y item padding=48"), b"does not fit"),
+]:
+    bad = subprocess.run([run / "software", "--live", str(len(bundle)), "--theme-pair", *options],
+                         input=bundle, capture_output=True, timeout=5)
+    assert bad.returncode and not bad.stdout and message in bad.stderr, bad.stderr
+print("PASS invalid scroll keys, repeated options and insufficient viewport fail before drawing")
