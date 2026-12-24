@@ -130,8 +130,33 @@ impl TextContext {
         lines: u8,
         align: TextAlign,
     ) -> Result<TextRun, Error> {
-        if !(1.0..=4096.0).contains(&width) || !(1..=6).contains(&lines) {
-            return Err(Error("invalid label width or line count".into()));
+        if !(1..=6).contains(&lines) {
+            return Err(Error("invalid label line count".into()));
+        }
+        self.paragraph(text, font, width, Some(lines), align)
+    }
+
+    /// Wrap a display label to its full content height at a logical width.
+    pub fn layout_wrapped(
+        &self,
+        text: &str,
+        font: Font<'_>,
+        width: f64,
+        align: TextAlign,
+    ) -> Result<TextRun, Error> {
+        self.paragraph(text, font, width, None, align)
+    }
+
+    fn paragraph(
+        &self,
+        text: &str,
+        font: Font<'_>,
+        width: f64,
+        lines: Option<u8>,
+        align: TextAlign,
+    ) -> Result<TextRun, Error> {
+        if !(1.0..=4096.0).contains(&width) {
+            return Err(Error("invalid label width".into()));
         }
         #[cfg(not(feature = "desktop"))]
         {
@@ -142,8 +167,10 @@ impl TextContext {
             let run = self.layout(text, font)?;
             run.0.set_width((width * SCALE) as i32);
             run.0.set_wrap(pango::WrapMode::WordChar);
-            run.0.set_ellipsize(pango::EllipsizeMode::End);
-            run.0.set_height(-i32::from(lines));
+            if let Some(limit) = lines {
+                run.0.set_ellipsize(pango::EllipsizeMode::End);
+                run.0.set_height(-i32::from(limit));
+            }
             run.0.set_alignment(match align {
                 TextAlign::Left => pango::Alignment::Left,
                 TextAlign::Center => pango::Alignment::Center,
@@ -507,7 +534,14 @@ fn clamped_labels_respect_line_limits_and_leave_editable_runs_unchanged() {
         assert_eq!(run.0.line_count(), count);
         assert!(run.0.is_ellipsized());
     }
-    assert!(two.cursor(0).is_none());
+    let full = ctx
+        .layout_wrapped(label, font, 90., TextAlign::Left)
+        .unwrap();
+    let wide = ctx
+        .layout_wrapped(label, font, 900., TextAlign::Left)
+        .unwrap();
+    assert!(full.size().1 > two.size().1 && wide.size().1 < full.size().1);
+    assert!(full.cursor(0).is_none() && two.cursor(0).is_none());
     assert!(plain.cursor(label.len()).is_some() && plain.size().0 > 90.);
     assert!(shape(90., 0).is_err() && shape(90., 7).is_err());
     assert!(shape(f64::NAN, 2).is_err() && shape(0., 2).is_err());

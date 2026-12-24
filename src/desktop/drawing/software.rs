@@ -74,7 +74,7 @@ impl TextContext {
         &self,
         text: &str,
         font: Font<'_>,
-        clamp: Option<(f32, u8, TextAlign)>,
+        paragraph: Option<(f32, Option<u8>, TextAlign)>,
     ) -> Result<TextRun, Error> {
         let size = font.size as f32;
         if text.contains('\0')
@@ -99,14 +99,16 @@ impl TextContext {
                     Style::Normal
                 });
             let mut buffer = Buffer::new(&mut fonts.system, metrics);
-            let alignment = if let Some((width, lines, align)) = clamp {
+            let alignment = if let Some((width, lines, align)) = paragraph {
                 buffer.set_size(Some(width), None);
-                buffer.set_wrap(if lines == 1 {
+                buffer.set_wrap(if lines == Some(1) {
                     Wrap::None
                 } else {
                     Wrap::WordOrGlyph
                 });
-                buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(lines.into())));
+                if let Some(limit) = lines {
+                    buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(limit.into())));
+                }
                 Some(match align {
                     TextAlign::Left => Align::Left,
                     TextAlign::Center => Align::Center,
@@ -152,7 +154,7 @@ impl TextContext {
                 context: self.0.clone(),
                 buffer: Rc::new(buffer),
                 // Short labels and terminal cells don't need an index.
-                ink_index: (clamp.is_none() && count >= 64).then(Default::default),
+                ink_index: (paragraph.is_none() && count >= 64).then(Default::default),
                 prefix,
                 width: width as f64,
                 height: height.max(metrics.line_height) as f64,
