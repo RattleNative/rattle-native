@@ -54,6 +54,57 @@ A 0 2 add n 10";
 }
 
 #[test]
+fn responsive_sidebar_preserves_bindings_but_releases_hidden_targets() {
+    let data = r#"RSH6 1 Shell
+Q draft ""
+J tasks
+Y @side display=none md:display=flex width=180
+Y @compact md:display=none
+Y @main flex=1
+K 2 side
+K 3 add
+K 4 compact
+K 5 main
+K 6 field
+K 7 tasks
+N R
+N C
+N B Add
+N B Clear
+N C
+N I draft
+N U tasks -
+W X {item.text}
+S 1:0:0 2:1:1 3:2:2 4:1:3 5:1:4 6:5:5 7:5:6
+A 0 2 push tasks draft
+A 0 3 clear draft"#;
+    let mut v = View::new(Runtime::load(data).unwrap());
+    draw(&mut v, 767, 520);
+    assert_eq!(v.hits.iter().map(|h| h.slot).collect::<Vec<_>>(), [3, 5]);
+    v.navigate(true, 520.);
+    v.edit(|e| e.replace("旅程"));
+    v.activate();
+    assert_eq!(v.ui.text("draft"), Some("旅程"));
+    assert!(v.ui.tasks(6).unwrap().is_empty());
+    draw(&mut v, 768, 520);
+    assert_eq!(v.focused().unwrap().slot, 5);
+    assert_eq!(v.hits[0].slot, 2);
+    v.activate();
+    assert_eq!(v.ui.tasks(6).unwrap().len(), 1);
+    v.navigate(true, 520.);
+    assert_eq!(v.focused().unwrap().slot, 2);
+    v.pressed = v.focus.clone();
+    draw(&mut v, 767, 520);
+    assert!(v.focus.is_none() && v.pressed.is_none());
+    v.navigate(false, 520.);
+    assert_eq!(v.focused().unwrap().slot, 3);
+    draw(&mut v, 768, 520);
+    assert!(v.focus.is_none());
+    v.navigate(false, 520.);
+    assert_eq!(v.focused().unwrap().slot, 2);
+}
+
+#[test]
 fn grid_uses_logical_breakpoints_and_repositions_the_same_hit_targets() {
     let data = "RSH6 1 Grid
 G n 0

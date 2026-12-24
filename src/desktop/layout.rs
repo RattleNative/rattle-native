@@ -472,18 +472,15 @@ fn branch(
 ) -> Vec<Block> {
     let row = row && columns == 0;
     let mut primary = true;
-    let form = row
-        && ui
-            .children(parent)
-            .any(|i| matches!(i.node, Node::Input { .. }));
+    let children = || ui.children(parent).filter(|i| !i.style.hidden_at(width));
+    let form = row && children().any(|i| matches!(i.node, Node::Input { .. }));
     let flex = row
-        && ui.children(parent).any(|item| {
+        && children().any(|item| {
             ["flex", "grow", "shrink"]
                 .iter()
                 .any(|name| item.style.get(name).is_some())
         });
-    let mut blocks: Vec<_> = ui
-        .children(parent)
+    let mut blocks: Vec<_> = children()
         .map(|item| {
             let resolved = item.style.resolved(width);
             let style = resolved.as_ref().unwrap_or(item.style);
@@ -688,7 +685,7 @@ fn branch(
         })
         .collect();
     if flex {
-        for (block, item) in blocks.iter_mut().zip(ui.children(parent)) {
+        for (block, item) in blocks.iter_mut().zip(children()) {
             let resolved = item.style.resolved(width);
             let rule = resolved.as_ref().unwrap_or(item.style);
             let width = rule.get("width").and_then(|s| s.parse::<f32>().ok());
@@ -722,21 +719,28 @@ fn describe(ui: &Runtime, width: f32, windows: &Windows) -> Block {
     let mut panel = Block::group(false, 12.);
     panel.card(0x1d2825, 32., 16.);
     panel.style.size.width = length((width - 48.).max(1.));
-    panel.style.max_size.width = length(if ui.items().any(|i| matches!(i.node, Node::Table(_))) {
-        800
-    } else if ui.items().any(|i| {
-        let resolved = i.style.resolved(width as u32);
-        resolved.as_ref().unwrap_or(i.style).columns() > 0 && ui.dialog_owner(i.slot).is_none()
-    }) {
-        760
-    } else if ui
-        .items()
-        .any(|i| matches!(i.node, Node::Row) && ui.dialog_owner(i.slot).is_none())
-    {
-        600
-    } else {
-        396
-    });
+    // A hidden subtree must not widen the outer panel either.
+    let mut hidden = HashSet::new();
+    let mut cap = 396;
+    for item in ui.items() {
+        if hidden.contains(&item.parent) || item.style.hidden_at(width as u32) {
+            hidden.insert(item.key);
+            continue;
+        }
+        if ui.dialog_owner(item.slot).is_some() {
+            continue;
+        }
+        let resolved = item.style.resolved(width as u32);
+        if matches!(item.node, Node::Table(_)) {
+            cap = 800;
+            break;
+        } else if resolved.as_ref().unwrap_or(item.style).columns() > 0 {
+            cap = 760;
+        } else if matches!(item.node, Node::Row) {
+            cap = cap.max(600);
+        }
+    }
+    panel.style.max_size.width = length(cap);
     panel.apply(ui.style("panel"));
     let mut title = Block::group(true, 12.);
     title.style.align_items = AlignItems::CENTER;
@@ -963,7 +967,9 @@ impl Scene {
                 continue;
             }
             let key = item_key(&item);
-            let list = self.keys[&format!("node:{key}")];
+            let Some(&list) = self.keys.get(&format!("node:{key}")) else {
+                continue;
+            };
             let first = self.tree.child_at_index(list, 0).unwrap();
             let (_, _, top) = self.order.iter().find(|(id, _, _)| *id == first).unwrap();
             let row_height = (self.tree.layout(first).unwrap().size.height as u32).max(1);

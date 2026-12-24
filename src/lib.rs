@@ -697,6 +697,11 @@ impl Runtime {
 
     /// Enter submits when exactly one mounted push or host action reads the input.
     pub fn submit(&mut self, slot: usize) -> Checked<()> {
+        self.submit_where(slot, |_| true)
+    }
+
+    // The desktop knows which mounted controls participate in its current layout.
+    fn submit_where(&mut self, slot: usize, visible: impl Fn(usize) -> bool) -> Checked<()> {
         self.require_scope(slot)?;
         let row = self.mounted.get(slot).ok_or("input not mounted")?;
         let Node::Input { signal, .. } = &self.pool[row.id] else {
@@ -709,7 +714,7 @@ impl Runtime {
                 Edge::Host(command) => command.reads(signal),
                 _ => false,
             };
-            (state == self.state && self.in_scope(slot) && matches).then_some(slot)
+            (state == self.state && self.in_scope(slot) && matches && visible(slot)).then_some(slot)
         });
         if let (Some(button), None) = (buttons.next(), buttons.next()) {
             self.click(button)?;

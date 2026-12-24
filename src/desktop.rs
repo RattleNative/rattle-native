@@ -214,7 +214,9 @@ impl View {
             Target::TableRow(_, id) => self.ui.select_table_row(slot, id),
             Target::Task(_, id, op) => self.ui.list_action(slot, id, op),
             Target::Command(_, id, name) => self.ui.request_row(slot, id, &name),
-            Target::Input(..) => self.ui.submit(slot),
+            Target::Input(..) => self.ui.submit_where(slot, |button| {
+                self.hits.iter().any(|hit| hit.slot == button)
+            }),
         }
         .err()
         .map(str::to_owned);

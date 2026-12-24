@@ -79,12 +79,24 @@ impl Renderer {
     }
 
     pub fn record(&mut self, view: &mut View, vp: Viewport) {
+        // A dialog has one required content container. If the responsive
+        // layout removes it, return to the page before building the modal.
+        let hidden_dialog = view.ui.dialog().is_some_and(|slot| {
+            let trigger = view.ui.items().nth(slot).unwrap();
+            view.ui
+                .children(trigger.key)
+                .any(|i| i.style.hidden_at(vp.size.0))
+        });
+        if hidden_dialog {
+            view.dismiss_dialog();
+        }
         if view.sync_dialog() {
             self.modal_scene = None;
         }
         let dialog = view.ui.dialog();
         let display = &mut self.display;
         if display.viewport != vp {
+            view.pressed = None;
             debug_assert_eq!(display.viewport.scale(), vp.scale());
             display.viewport = vp;
             self.backdrop = None;
@@ -235,6 +247,11 @@ impl Renderer {
                     add(&mut self.damage, rect);
                 }
             }
+        }
+        if let Some(popup) = view.ui.popup()
+            && !view.hits.iter().any(|hit| hit.slot == popup.slot)
+        {
+            view.close_popup();
         }
         view.finish_hits();
         #[cfg(feature = "sqlite")]

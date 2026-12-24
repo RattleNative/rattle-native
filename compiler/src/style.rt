@@ -42,7 +42,7 @@ fn valid(name: &str, value: &str) -> bool {
         name
     };
     match name {
-        "display" => value == "grid",
+        "display" => matches!(value, "grid" | "none" | "flex" | "block"),
         "grid-cols" => bounded(value, 1, 12),
         "col-span" => value == "full" || bounded(value, 1, 12),
         "bg" | "color" | "hover" | "border" | "accent" => color(value),
@@ -98,7 +98,19 @@ impl Style {
         Some(out)
     }
 
+    // Check visibility before computing any sibling widths or grid tracks.
+    pub fn hidden_at(&self, width: u32) -> bool {
+        self.get("md:display")
+            .filter(|_| width >= 768)
+            .or_else(|| self.get("sm:display").filter(|_| width >= 640))
+            .or_else(|| self.get("display"))
+            == Some("none")
+    }
+
     pub fn columns(&self) -> u16 {
+        if matches!(self.get("display"), Some("flex" | "block" | "none")) {
+            return 0;
+        }
         self.get("grid-cols")
             .and_then(|n| n.parse().ok())
             .unwrap_or(if self.get("display") == Some("grid") {
@@ -125,7 +137,7 @@ impl Style {
                 let container = matches!(role, "row" | "column");
                 if !container
                     && (!matches!(role, "button" | "input" | "text" | "value")
-                        || !matches!(prop, "col-span" | "width" | "min-w" | "max-w"))
+                        || !matches!(prop, "display" | "col-span" | "width" | "min-w" | "max-w"))
                 {
                     return Err("unsupported responsive style");
                 }
@@ -143,8 +155,19 @@ impl Style {
     fn check_static(&self, role: &str) -> Checked<()> {
         for name in self.values.keys() {
             let prop = name.as_str();
-            if matches!(prop, "display" | "grid-cols") && !matches!(role, "row" | "column") {
-                return Err("grid requires a row or column");
+            if prop == "display"
+                && !matches!(
+                    role,
+                    "row" | "column" | "button" | "input" | "text" | "value"
+                )
+            {
+                return Err("unsupported display target");
+            }
+            if (prop == "grid-cols"
+                || (prop == "display" && matches!(self.get(prop), Some("grid" | "flex"))))
+                && !matches!(role, "row" | "column")
+            {
+                return Err("grid and flex require a row or column");
             }
             if prop == "col-span"
                 && !matches!(
