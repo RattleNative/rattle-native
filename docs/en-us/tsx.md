@@ -71,6 +71,8 @@ With a cell focused, hold Shift and press Page Up, Page Down, Home or End to ext
 
 Click **−** on a header or press Ctrl+H to hide a column. **Show all** or Ctrl+Shift+H restores all columns. Hidden columns are skipped when copying and pasting. Hiding the sort column restores source order.
 
+Try [Project tracker](../../README.md#reordering-and-pinning-columns) with nine columns. Drag a header or press Ctrl+Left or Ctrl+Right to move a column within its group. Ctrl+P pins or unpins the focused column. Up to three columns can stay on the left. Use Shift+wheel or drag the bottom scrollbar to scroll by whole columns. A selection can include columns that have scrolled out of view. The window forgets the layout when you close it.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

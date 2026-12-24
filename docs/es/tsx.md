@@ -71,6 +71,8 @@ Con el foco en una celda, mantén pulsada Mayús y usa Re Pág, Av Pág, Inicio 
 
 Haz clic en **−** en el encabezado o pulsa Ctrl+H para ocultar una columna. Para volver a mostrar todas las columnas, haz clic en **Show all** o pulsa Ctrl+Mayús+H. Las columnas ocultas se omiten al copiar y pegar. Al ocultar la columna de ordenación, se recupera el orden original.
 
+Prueba [Project tracker](../../README.md#reordering-and-pinning-columns) con nueve columnas. Arrastra un encabezado o pulsa Ctrl y una flecha horizontal para mover la columna dentro de su grupo. Ctrl+P fija o libera la columna activa. Puedes fijar hasta tres columnas a la izquierda. Mantén pulsada Mayús mientras giras la rueda o arrastra la barra inferior para desplazarte por columnas completas. Al copiar se incluyen las columnas seleccionadas que quedaron fuera de la vista. La disposición se restablece al cerrar la ventana.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

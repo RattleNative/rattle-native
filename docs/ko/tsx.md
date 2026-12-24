@@ -71,6 +71,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 열 머리글의 **−** 버튼을 클릭하거나 Ctrl+H를 눌러 열을 숨깁니다. **Show all** 버튼을 클릭하거나 Ctrl+Shift+H를 누르면 모든 열이 다시 표시됩니다. 복사하거나 붙여넣을 때 숨긴 열은 건너뜁니다. 정렬 기준 열을 숨기면 원래 행 순서로 돌아갑니다.
 
+열이 9개인 [Project tracker](../../README.md#reordering-and-pinning-columns)에서 사용해 보세요. 열 머리글을 드래그하거나 Ctrl과 왼쪽 또는 오른쪽 방향키를 함께 누르면 같은 영역 안에서 열을 이동할 수 있습니다. Ctrl+P로 현재 열을 고정하거나 해제합니다. 왼쪽에 최대 3개 열을 고정할 수 있습니다. Shift를 누른 채 마우스 휠을 돌리거나 하단 스크롤 막대를 드래그하면 열 단위로 이동합니다. 화면 밖으로 이동한 선택 열도 복사됩니다. 창을 닫으면 배치가 초기화됩니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

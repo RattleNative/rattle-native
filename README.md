@@ -411,9 +411,9 @@ Both examples use the same Rattle executable. The `columns` array controls order
 
 #### Sorting and pasting a range
 
-In **Study log**, click **Session ID** to sort the full result set. Click again for descending order and a third time to restore source order. Drag the divider between **Subject** and **Minutes** to resize those columns. Widths last until the visible columns change or the window closes.
+In **Study log**, click **Session ID** to sort the full result set. Click again for descending order and a third time to restore source order. Drag the divider between **Subject** and **Minutes** to resize those columns. On wide tables, dragging a divider sets widths for the visible positions. Changing the number of positions resets those widths.
 
-Click **−** on a header or press Ctrl+H in a focused cell to hide the column. Narrow headers only support the shortcut. **Show all** or Ctrl+Shift+H restores the original columns and widths. At least one column stays visible. Hiding the sort column restores source order.
+Click **−** on a header or press Ctrl+H in a focused cell to hide the column. Narrow headers only support the shortcut. **Show all** or Ctrl+Shift+H restores the hidden columns and resets the widths. At least one column stays visible. Hiding the sort column restores source order.
 
 To copy seven rows from a six-row viewport, focus the first subject and press Shift+Right, Shift+Page Down, then Ctrl+C. The clipboard contains two tab-separated fields per row in display order. Shift+Page Up, Shift+Home and Shift+End also extend the selection. Ctrl+A selects all matching rows and displayed columns.
 
@@ -429,6 +429,21 @@ Circuit lab	47
 Ctrl+Z restores all four cells together. Ctrl+Y reapplies them. Try replacing `47` with `0` and pasting again. The status bar identifies the invalid row and column. No cells change.
 
 An explicit selection can span up to 32 rows for pasting. Supply one value per visible editable column in the selection on every line. From a single focused cell, a paste must fit the current page. In a text field, clipboard shortcuts apply to the text.
+
+#### Reordering and pinning columns
+
+The same test build includes **Project tracker**, a nine-column table with synthetic data. Use the directory from [Paged books with ScrollArea](#paged-books-with-scrollarea).
+
+```sh
+target/debug/examples/rattle-window "$run/portfolio-demo" < "$run/portfolio-grid.rshb"
+```
+
+Press Down to focus **Project**, then Ctrl+P or **Pin**. Drag the bottom scrollbar to the right. The project names stay on the left while **Region**, **Team**, **Days** and **ID** come into view. Shift+wheel and horizontal wheel events also scroll one or more whole columns. The arrow keys reveal the focused cell automatically.
+
+- Drag a header onto another header to move it. A click sorts rows. Ctrl+Left and Ctrl+Right move the focused column one position.
+- Pin up to three columns. The green headers mark the pinned group. Reorder columns within either group. To switch groups, press Ctrl+P or click **Pin** or **Unpin**. Hiding a pinned column unpins it.
+- Hold Shift and press Right to extend a selection past the edge. Ctrl+C includes selected fields that scrolled out of view. Explicitly hidden columns stay out of the clipboard.
+- Column order and pins last until the window closes. Finish or cancel a cell edit before scrolling sideways or moving columns.
 
 #### Text input and live search
 

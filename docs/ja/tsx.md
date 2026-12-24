@@ -71,6 +71,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 列見出しの **−** をクリックするか Ctrl+H を押すと列を非表示にできます。**Show all** または Ctrl+Shift+H ですべての列を再表示します。非表示の列はコピーと貼り付けの対象外です。並べ替えに使った列を非表示にすると元の行順に戻ります。
 
+9 列の [Project tracker](../../README.md#reordering-and-pinning-columns) で試せます。列見出しをドラッグするか Ctrl と左右の矢印キーを押すと、同じ領域内で列を移動できます。Ctrl+P で現在の列の固定と解除を切り替えます。左側に固定できるのは最大 3 列です。Shift を押しながらホイールを回すか、下部のスクロールバーをドラッグすると列単位で移動します。画面外に移動した選択列もコピーされます。ウィンドウを閉じると配置はリセットされます。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

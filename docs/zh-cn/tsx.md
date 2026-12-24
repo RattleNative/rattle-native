@@ -71,6 +71,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 点击表头的 **−** 或按 Ctrl+H 可隐藏列。点击 **Show all** 或按 Ctrl+Shift+H 可恢复所有列。复制和粘贴都会跳过隐藏列。隐藏排序列会恢复数据源的顺序。
 
+用九列的 [Project tracker](../../README.md#reordering-and-pinning-columns) 试试看。拖动表头或按 Ctrl+左／右方向键，可在同一区域内移动列。按 Ctrl+P 可以固定或取消固定当前列，左侧最多固定三列。按住 Shift 滚动鼠标滚轮，或拖动底部滚动条，即可按整列滚动。已选中的列即使滚出视图，复制时仍会包含在内。关闭窗口后不保留布局。
+
 ## 用键盘操作组件
 
 在[多层菜单示例](../../examples/layers.tsx)中体验对话框内的菜单，或在[搜索示例](../../examples/search.tsx)中按 Ctrl+K 打开命令面板。这些带有预设样式的组件来自 `@rattlenative/ui`。

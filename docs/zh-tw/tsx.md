@@ -71,6 +71,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 點選表頭的 **−** 或按 Ctrl+H 可隱藏欄位。點選 **Show all** 或按 Ctrl+Shift+H 可還原所有欄位。複製和貼上都會略過隱藏欄位。隱藏排序欄位會還原資料來源的順序。
 
+用九欄的 [Project tracker](../../README.md#reordering-and-pinning-columns) 試試看。拖曳表頭或按 Ctrl+左／右方向鍵，可在同一區內移動欄位。按 Ctrl+P 可固定或取消固定目前欄位，左側最多固定三欄。按住 Shift 滾動滑鼠滾輪，或拖曳底部捲軸，就能以整欄為單位捲動。已選取的欄位即使捲出畫面，複製時仍會包含在內。關閉視窗後不保留配置。
+
 ## 用鍵盤操作元件
 
 用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。
