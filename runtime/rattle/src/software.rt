@@ -443,7 +443,8 @@ impl Scene {
                     self.activate(item)?;
                 }
             }
-            "clear" => self.clear(),
+            "clear" | "blur" => self.clear(),
+            "history undo" | "history redo" => {}
             _ if line.starts_with("edit ") => {
                 self.editor.edit(&mut self.ui, &line[5..], &self.items)?;
                 self.reveal = true;

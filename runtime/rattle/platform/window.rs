@@ -55,10 +55,18 @@ fn point(x: f32, y: f32, (w, h): (u32, u32), (vw, vh): (u32, u32)) -> Option<(u3
 }
 
 fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
-    if mods.intersects(
-        Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD,
-    ) {
+    if mods.intersects(Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD) {
         return None;
+    }
+    // Focused fields dispatch to editing::key before reaching this branch.
+    if mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) {
+        return match key {
+            Key::Z if !repeat && !mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => {
+                Some("history undo")
+            }
+            Key::Z | Key::Y if !repeat => Some("history redo"),
+            _ => None,
+        };
     }
     match key {
         Key::F6 if !repeat && !mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => {
@@ -179,7 +187,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             Event::Window {
                 win_event: WindowEvent::FocusLost,
                 ..
-            } => ("blur", "clear".to_owned()),
+            } => ("blur", "blur".to_owned()),
             Event::Window {
                 win_event: WindowEvent::MouseLeave,
                 ..
@@ -364,6 +372,22 @@ mod tests {
             }
         }
         assert_eq!(key_event(Key::Tab, Mod::RSHIFTMOD, true), Some("backtab"));
+    }
+
+    #[test]
+    fn history_shortcuts_ignore_key_repeat_and_other_modifiers() {
+        let ctrl = Mod::RCTRLMOD;
+        assert_eq!(key_event(Key::Z, ctrl, false), Some("history undo"));
+        assert_eq!(key_event(Key::Y, ctrl, false), Some("history redo"));
+        assert_eq!(
+            key_event(Key::Z, ctrl | Mod::LSHIFTMOD, false),
+            Some("history redo")
+        );
+        for key in [Key::Z, Key::Y] {
+            assert_eq!(key_event(key, ctrl, true), None);
+            assert_eq!(key_event(key, ctrl | Mod::LALTMOD, false), None);
+            assert_eq!(key_event(key, Mod::empty(), false), None);
+        }
     }
 
     #[test]
