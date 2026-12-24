@@ -55,7 +55,32 @@ def inputs(name, history, compare, resize):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name in ("inbox", "scroll-area"):
+        if name == "streams":
+            subprocess.run([run / "click", "100", "200"], check=True, timeout=5)
+            check("shared", "press 100,200", "release 100,200")
+            subprocess.run([run / "click", "100", "220", "10"], check=True, timeout=5)
+            check("left", "wheel 100,220 48")
+            subprocess.run([run / "click", "400", "220", "10"], check=True, timeout=5)
+            check("right", "wheel 400,220 48")
+            # Clear the clicked task focus so End follows the last wheel.
+            key("Escape")
+            check("clear", "clear")
+            key("End")
+            check("last", "end")
+            subprocess.run([run / "click", "100", "100"], check=True, timeout=5)
+            check("summary", "press 100,100", "release 100,100")
+            resize(900, 600)
+            subprocess.run([run / "click", "200", "217"], check=True, timeout=5)
+            check("restored", "press 300,310", "release 300,310")
+            key("F6")
+            check("dark", "theme toggle")
+            resize(320, 420)
+            resize(600, 420)
+            subprocess.run([run / "click", "360", "150"], check=True, timeout=5)
+            check("search", "place 360,150 0 0")
+            compose("p10000", "edit preedit 5 10000", "pending")
+            compose("c10000", "edit commit 10000", "filtered")
+        elif name in ("inbox", "scroll-area"):
             if name == "scroll-area":
                 # A wheel over the pinned counts must not move the list.
                 subprocess.run([run / "click", "100", "250", "10"], check=True, timeout=5)
@@ -341,9 +366,9 @@ def exercise(name, steps):
     if name == "scroll-area":
         demo = ["--theme-pair", "--demo-rows=10000", "--scroll-area=queue"]
         path = fixtures / "inbox.pair"
-    elif name in ("semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox"):
+    elif name in ("semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox", "streams"):
         demo = ["--theme-pair"]
-        if name == "inbox":
+        if name in ("inbox", "streams"):
             demo.append("--demo-rows=10000")
         if name == "controls":
             demo.append("--disabled=clear")
@@ -418,7 +443,7 @@ def exercise(name, steps):
                 history.append(f"resize {w} {h}")
                 compare(len(history))
 
-            if name in ("scroll-area", "draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox"):
+            if name in ("scroll-area", "draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox", "streams"):
                 inputs(name, history, compare, resize)
                 assert children.read_text().split() == [child]
 
@@ -522,6 +547,7 @@ for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=ligh
 keyboard = subprocess.Popen(["wtype", "-s", "480000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("streams", [])
     exercise("scroll-area", [])
     exercise("inbox", [])
     exercise("shell", [])

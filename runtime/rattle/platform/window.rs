@@ -76,7 +76,7 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
     }
 }
 
-fn show(child: &mut Child, bundle: &[u8], scroll_area: bool) -> Result<()> {
+fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
     let mut input = child.stdin.take().ok_or("missing producer input")?;
     input.write_all(bundle)?;
     let mut frames = Frames::open(
@@ -230,14 +230,11 @@ fn show(child: &mut Child, bundle: &[u8], scroll_area: bool) -> Result<()> {
                     -y
                 };
                 let delta = (lines.abs() * 48.).round().clamp(1., 4096.) * lines.signum();
-                if scroll_area {
-                    let Some((x, y)) = point(mouse_x, mouse_y, logical, vp.size) else {
-                        continue;
-                    };
-                    ("wheel", format!("wheel {x},{y} {}", delta as i32))
-                } else {
-                    ("wheel", format!("scroll {}", delta as i32))
-                }
+                // Only the producer knows which list is under the pointer.
+                let Some((x, y)) = point(mouse_x, mouse_y, logical, vp.size) else {
+                    continue;
+                };
+                ("wheel", format!("wheel {x},{y} {}", delta as i32))
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
@@ -344,7 +341,7 @@ fn main() -> Result<()> {
         .stdout(Stdio::piped())
         .spawn()?;
     // Closing the request pipe ends the Rattle loop, including on SDL errors.
-    let result = show(&mut child, &bundle, scroll_area.is_some());
+    let result = show(&mut child, &bundle);
     let status = child.wait()?;
     result?;
     if !status.success() {
