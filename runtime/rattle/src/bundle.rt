@@ -92,6 +92,9 @@ pub fn load_with_styles(input: &str, software: bool) -> Checked<Runtime> {
     if count == 0 || count > 128 { return Err("invalid: state count"); }
     let title = text(title)?;
     let mut form = Form::default();
+    // The compiler already emits RSH6 for styled task lists. Only the
+    // software adapter supports combining styles with virtual rows.
+    let lists = version == "RSH5" || (software && version == "RSH6");
     let mut saw_style = false;
     let mut styles = style::Sheet::default();
     let mut pool = Vec::new();
@@ -105,7 +108,7 @@ pub fn load_with_styles(input: &str, software: bool) -> Checked<Runtime> {
         let (tag, payload) = pair(line)?;
         match tag {
             "Q" | "G" | "J" if version != "RSH2" => {
-                if tag == "J" && version != "RSH5" { return Err("unsupported: list version"); }
+                if tag == "J" && !lists { return Err("unsupported: list version"); }
                 if saw_style || !names.is_empty() || !pool.is_empty() { return Err("invalid: late signal"); }
                 form.define(tag, payload)?;
             }
@@ -129,7 +132,7 @@ pub fn load_with_styles(input: &str, software: bool) -> Checked<Runtime> {
                     return Err("invalid: misplaced or oversized pool");
                 }
                 if let Some(header) = payload.strip_prefix("U ") {
-                    if version != "RSH5" { return Err("unsupported: list version"); }
+                    if !lists { return Err("unsupported: list version"); }
                     let mut cells = Vec::new();
                     while let Some(line) = lines.peek() {
                         if !line.starts_with("W ") { break; }

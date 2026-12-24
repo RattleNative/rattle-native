@@ -1,7 +1,7 @@
 //! A single-line editing session belongs to a mounted field, not its signal.
 //! Positions are UTF-8 byte offsets. The presenter supplies shaped hit positions
 //! and grapheme boundaries. Only committed edits can change bound values.
-use crate::{Checked, form, state::Runtime};
+use crate::{Checked, form, layout::{Control, Item}, state::Runtime};
 use std::collections::BTreeMap;
 
 const TEXT_ERROR: &str = "Use one line of up to 512 UTF-8 bytes.";
@@ -69,12 +69,12 @@ impl Editor {
         }
     }
 
-    // Only one mounted push may consume this draft. Search fields and
+    // Only one visible, enabled push may consume this draft. Search fields and
     // ambiguous bindings have no default action.
-    fn submit(&mut self, ui: &mut Runtime, draft: &str) -> Checked<()> {
+    fn submit(&mut self, ui: &mut Runtime, draft: &str, items: &[Item]) -> Checked<()> {
         let mut target = None;
         for (&(state, slot), action) in &ui.form.actions {
-            if state != ui.state { continue; }
+            if state != ui.state || items[slot].kind != b'B' || items[slot].control == Control::Disabled { continue; }
             if let form::Action::Push(_, name) = action {
                 if name == draft {
                     if target.is_some() { return Ok(()); }
@@ -82,13 +82,13 @@ impl Editor {
                 }
             }
         }
-        if let Some(button) = target { self.click(ui, button, true)?; }
+        if let Some(button) = target { self.click(ui, button, true, items)?; }
         Ok(())
     }
 
     // Enter and pointer/keyboard activation use the same checked operation.
     // Only Enter keeps focus in the emptied draft after a successful push.
-    pub fn click(&mut self, ui: &mut Runtime, slot: usize, enter: bool) -> Checked<()> {
+    pub fn click(&mut self, ui: &mut Runtime, slot: usize, enter: bool, items: &[Item]) -> Checked<()> {
         let Some(action) = ui.form.actions.get(&(ui.state, slot)).cloned() else {
             return ui.click(slot);
         };
@@ -114,7 +114,7 @@ impl Editor {
                     _ => return Err(reason),
                 };
                 // A failed push never consumes the draft or its selection.
-                let bound = |i: usize| ui.form.fields.get(&ui.mounted[i].id) == Some(&name);
+                let bound = |i: usize| items[i].kind == b'I' && ui.form.fields.get(&ui.mounted[i].id) == Some(&name);
                 let field = self.slot.filter(|&i| bound(i))
                     .or_else(|| (0..ui.mounted.len()).find(|&i| bound(i)));
                 ui.focus = Some(ui.mounted[field.unwrap_or(slot)].key);
@@ -144,7 +144,7 @@ impl Editor {
         self.dirty = true;
     }
 
-    pub fn edit(&mut self, ui: &mut Runtime, command: &str) -> Checked<()> {
+    pub fn edit(&mut self, ui: &mut Runtime, command: &str, items: &[Item]) -> Checked<()> {
         let Some(slot) = self.slot else { return Ok(()); };
         let key = ui.form.fields[&ui.mounted[slot].id].clone();
         let value = &ui.form.strings[&key];
@@ -165,7 +165,7 @@ impl Editor {
         }
         if op == "cancel" { self.cancel(); return Ok(()); }
         if op != "commit" && op != "place" && !self.pending.is_empty() { return Ok(()); }
-        if op == "submit" { return self.submit(ui, &key); }
+        if op == "submit" { return self.submit(ui, &key, items); }
         if op == "undo" || op == "redo" {
             let current = self.snapshot(value);
             if let Some(history) = self.histories.get_mut(&key) {

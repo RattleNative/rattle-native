@@ -134,6 +134,9 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
         let y = 80 + ((track - thumb) as i64 * scroll as i64 / maximum as i64) as i32;
         panel(out, Bounds { x: area.w - 12, y, w: 5, h: thumb }, palette.scrollbar, 2);
     }
+    // Generated cells share the list's key, but are not named list nodes
+    // or standalone buttons. Keep their fixed geometry and control palette.
+    let cell = style::Style::default();
     for item in items {
         if matches!(item.kind, b'R' | b'U') || !visible(item.bounds, area) { continue; }
         if item.kind == b'I' {
@@ -159,7 +162,7 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
             continue;
         }
         let row = item.task != 0;
-        let rule = ui.style(item.key, item.kind);
+        let rule = if row { &cell } else { ui.style(item.key, item.kind) };
         let default = match item.kind {
             b'C' if item.depth > 1 => Some(palette.nested),
             b'C' => Some(palette.card),
@@ -311,7 +314,7 @@ impl Scene {
             if item.kind == b'I' {
                 self.ui.focus = Some(item.key);
             } else {
-                self.editor.click(&mut self.ui, item.slot, false)?;
+                self.editor.click(&mut self.ui, item.slot, false, &self.items)?;
             }
             self.cell = (0, 0);
         } else {
@@ -390,7 +393,7 @@ impl Scene {
             }
             "clear" => self.clear(),
             _ if line.starts_with("edit ") => {
-                self.editor.edit(&mut self.ui, &line[5..])?;
+                self.editor.edit(&mut self.ui, &line[5..], &self.items)?;
                 self.reveal = true;
             }
             _ if line.starts_with("place ") => {
@@ -400,7 +403,7 @@ impl Scene {
                 self.keyboard = false;
                 self.activate(self.items[i])?;
                 self.editor.sync(&self.ui);
-                self.editor.edit(&mut self.ui, &format!("place {}", range))?;
+                self.editor.edit(&mut self.ui, &format!("place {}", range), &self.items)?;
                 self.reveal = true;
             }
             "home" => self.scroll = 0,
@@ -586,8 +589,8 @@ fn draw() -> Checked<()> {
         ui.form.list_limit = Some(10000);
         for i in 1..=n { ui.form.insert_task(&source, format!("Task {}", i))?; }
     }
-    // Preview a disabled button by stable key. Never disable an implicit
-    // form submission or reinterpret a list cell as a standalone control.
+    // Preview a disabled standalone button by stable key. Its implicit
+    // submit action must respect the same disabled state as a click.
     let disabled_key = if let Some(name) = disabled_name {
         if !input.starts_with("RSH6 ") { return Err("unsupported: disabled preview requires RSH6"); }
         let row = ui.mounted.iter().find(|r| ui.names.get(&r.key) == Some(&name)

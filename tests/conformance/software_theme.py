@@ -188,3 +188,42 @@ for key in ("title", "edit", "unknown", ""):
 rejected([producer, pair, blocked, blocked], controls, b"duplicate disabled key")
 rejected([producer, blocked], (run / "tasks.rshb").read_bytes(), b"requires RSH6")
 print("PASS disabled button ignores clicks and keys, keeps focus and survives remounting")
+
+# Styled lists use the same J/U/W records the compiler emits for RSH5.
+# The Enter target must be unambiguous in the current layout.
+inbox = b"""RSH6 1 Inbox
+Q draft ""
+J tasks
+Y @extra display=none sm:display=block
+Y button bg=#AE1234 padding=8
+K 2 add
+K 3 extra
+N I draft Title
+N B Add
+N B Also add
+N U tasks -
+W R
+W X {item.text}
+W B remove Remove
+W E
+S 1:0:0 2:0:1 3:0:2 4:0:3
+A 0 1 push tasks draft
+A 0 2 push tasks draft
+"""
+submit = ["tab", "edit commit first", "edit submit"]
+frames, _, _ = replay(inbox, ["resize 640 420", *submit, "resize 639 420", "edit submit"])
+assert "value first" in frames[4] and "dirty " not in frames[4]
+assert "hint Title" in frames[6] and "☐  first" in frames[6]
+assert frames[6].count(" #AE1234 ") == 1  # Row controls never inherit standalone button rules.
+frames, _, _ = replay(inbox, submit, "--disabled=add")
+assert "value first" in frames[3] and "dirty " not in frames[3]
+hidden = inbox.replace(b"Y button ", b"Y @add display=none\nY button ")
+frames, _, _ = replay(hidden, submit)
+assert "value first" in frames[3] and "dirty " not in frames[3]
+for bad, message in [(inbox.replace(b"J tasks", b"J tasks\nP tasks stored"), b"record"),
+                     (inbox.replace(b"U tasks -", b"U tasks missing"), b"list source or filter"),
+                     (inbox.replace(b"W B remove", b"W B bogus"), b"row action"),
+                     (inbox.replace(b"RSH6", b"RSH4"), b"list version")]:
+    rejected([producer], bad, message)
+rejected([run / "replay"], inbox, b"list version")
+print("PASS styled list submit ignores hidden, disabled and ambiguous actions, rejects unsupported records")
