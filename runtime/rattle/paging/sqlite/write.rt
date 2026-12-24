@@ -1,6 +1,6 @@
 // Batch editor. The source stays read-only. Only a new destination
 // directory can acquire a writer, and only the displayed rows are editable.
-use super::{Books, Connection, Statement, Handle, Source, Checked, INVALID, CHANGED,
+use super::{Schema, Store, Connection, Statement, Handle, Source, Checked, INVALID, CHANGED,
     sqlite3_open_v2, sqlite3_bind_int64, sqlite3_bind_text, null, null_mut};
 use crate::{cache::Cache, table::{Column, Table}};
 
@@ -12,12 +12,17 @@ unsafe extern "C" {
     fn sqlite3_get_autocommit(db: Handle) -> i32;
 }
 
-pub fn copy(source: &str, format: &str, root: &str) -> Checked<(Books, String)> {
-    let input = Books::open(source, format)?;
+pub fn copy(source: &str, format: &str, root: &str) -> Checked<(Store, String)> {
+    copy_store(source, format, root, Schema::book()?, "books")
+}
+
+pub fn copy_store(source: &str, format: &str, root: &str, schema: Schema, collection: &str) -> Checked<(Store, String)> {
+    if !super::identifier(collection) { return Err("invalid: collection"); }
+    let input = Store::open_schema(source, format, schema)?;
     std::fs::create_dir(root).map_err(|_| "expected a new edit directory")?;
     let table = format!("{}/table", root);
     std::fs::create_dir(&table).map_err(|_| "cannot create test table directory")?;
-    let path = format!("{}/books.sqlite3", table);
+    let path = format!("{}/{}.sqlite3", table, collection);
     let mut raw = null_mut();
     let db = unsafe {
         let name = format!("{}\0", path);
@@ -32,7 +37,7 @@ pub fn copy(source: &str, format: &str, root: &str) -> Checked<(Books, String)> 
         if step != 101 || finish != 0 { return Err("cannot copy test fixture"); }
         db
     };
-    Ok((Books::validate(db, format, true)?, path))
+    Ok((Store::validate_schema(db, format, true, input.schema)?, path))
 }
 
 impl Connection {
@@ -65,17 +70,12 @@ impl Statement<'_> {
     }
 }
 
-enum Value {
-    Title(String),
-    Pages(i64),
-}
-
-fn parse(col: &Column, text: &str) -> Checked<Value> {
+fn parse(col: &Column, text: &str) -> Checked<String> {
     if col.numeric {
         let n = text.parse::<i64>().map_err(|_| "expected a signed 64-bit integer")?;
         if col.min.is_some_and(|lo| n < lo) { return Err("value is below the column minimum"); }
         if col.max.is_some_and(|hi| n > hi) { return Err("value exceeds the column maximum"); }
-        return Ok(Value::Pages(n));
+        return Ok(n.to_string());
     }
     if text.len() > 512 || text.chars().any(|c| c.is_control()) {
         return Err("expected single-line text up to 512 bytes");
@@ -84,14 +84,15 @@ fn parse(col: &Column, text: &str) -> Checked<Value> {
     if col.max_length.is_some_and(|n| text.chars().count() > n) {
         return Err("text exceeds the column length limit");
     }
-    Ok(Value::Title(text.to_string()))
+    Ok(text.to_string())
 }
 
-// Store only changed values and the immutable author needed for FTS5.
 // No offsets or cache references survive the transaction.
-enum Change {
-    Title { id: u64, author: String, before: String, after: String },
-    Pages { id: u64, before: i64, after: i64 },
+struct Change {
+    id: u64,
+    key: String,
+    before: String,
+    after: String,
 }
 
 struct Batch {
@@ -100,51 +101,51 @@ struct Batch {
 }
 
 impl Change {
-    fn update(&self, books: &Books, undo: bool) -> Checked<()> {
-        let db = &books.db;
-        match self {
-            Self::Title { id, author, before, after } => {
-                let (old, new) = if undo { (after, before) } else { (before, after) };
-                // Both strings outlive statement finalization (SQLITE_STATIC).
-                let stmt = db.prepare("UPDATE records SET f2_title=?1 WHERE id=?2 AND f2_title=?3", Some(new))?;
-                stmt.bind_int(2, *id as i64)?;
-                if unsafe { sqlite3_bind_text(stmt.raw, 3, old.as_ptr(), old.len() as i32, null_mut()) } != 0 {
-                    return Err(INVALID);
-                }
-                stmt.done()?;
-                if unsafe { sqlite3_changes(db.0) } != 1 { return Err(CHANGED); }
-                if books.indexed {
-                    db.posting(*id, &format!("{} {}", author, old).to_lowercase(), true)?;
-                    db.posting(*id, &format!("{} {}", author, new).to_lowercase(), false)?;
-                }
-            }
-            Self::Pages { id, before, after } => {
-                let (old, new) = if undo { (after, before) } else { (before, after) };
-                let stmt = db.prepare("UPDATE records SET f1_pages=?1 WHERE id=?2 AND f1_pages=?3", None)?;
-                stmt.bind_int(1, *new)?;
-                stmt.bind_int(2, *id as i64)?;
-                stmt.bind_int(3, *old)?;
-                stmt.done()?;
-                if unsafe { sqlite3_changes(db.0) } != 1 { return Err(CHANGED); }
-            }
+    fn update(&self, store: &Store, undo: bool) -> Checked<()> {
+        let db = &store.db;
+        let field = store.schema.field(&self.key)?;
+        let (old, new) = if undo { (&self.after, &self.before) } else { (&self.before, &self.after) };
+        // Read inside the transaction so earlier changes to other text fields
+        // on this row participate in both postings, including on undo.
+        let prior = if store.indexed && !field.numeric {
+            let stmt = db.prepare(&format!("{} WHERE id=?1", store.schema.select), None)?;
+            stmt.bind_int(1, self.id as i64)?;
+            if !stmt.next()? { return Err(CHANGED); }
+            Some(stmt.row(&store.schema)?.data)
+        } else { None };
+        let sql = format!("UPDATE records SET {}=?1 WHERE id=?2 AND {}=?3", field.sql, field.sql);
+        let stmt = db.prepare(&sql, if field.numeric { None } else { Some(new.as_str()) })?;
+        stmt.bind_int(2, self.id as i64)?;
+        if field.numeric {
+            stmt.bind_int(1, new.parse::<i64>().map_err(|_| INVALID)?)?;
+            stmt.bind_int(3, old.parse::<i64>().map_err(|_| INVALID)?)?;
+        } else if unsafe { sqlite3_bind_text(stmt.raw, 3, old.as_ptr(), old.len() as i32, null_mut()) } != 0 {
+            return Err(INVALID);
+        }
+        stmt.done()?;
+        if unsafe { sqlite3_changes(db.0) } != 1 { return Err(CHANGED); }
+        if let Some(mut row) = prior {
+            db.posting(self.id, &store.schema.body(&row), true)?;
+            row.insert(self.key.clone(), new.clone());
+            db.posting(self.id, &store.schema.body(&row), false)?;
         }
         Ok(())
     }
 }
 
-fn apply(page: &mut Cache<Books>, batch: &Batch, undo: bool) -> Checked<()> {
-    let books = page.source();
-    let format = books.writer_format.as_ref().ok_or("read-only fixture")?;
-    let db = &books.db;
+fn apply(page: &mut Cache<Store>, batch: &Batch, undo: bool) -> Checked<()> {
+    let store = page.source();
+    let format = store.writer_format.as_ref().ok_or("read-only fixture")?;
+    let db = &store.db;
     db.execute("BEGIN IMMEDIATE", None)?;
     let result = (|| {
-        books.check()?;
-        for change in &batch.changes { change.update(books, undo)?; }
-        // Every UPDATE clears readiness, even when only pages changed.
-        if books.indexed {
+        store.check()?;
+        for change in &batch.changes { change.update(store, undo)?; }
+        // Every UPDATE clears readiness, even when only numbers changed.
+        if store.indexed {
             db.execute("INSERT OR REPLACE INTO rsh_fts_ready(source,format) VALUES('records',?1)", Some(format))?;
         }
-        let block = page.refresh(books.rank(page.query(), batch.anchor)?)?;
+        let block = page.refresh(store.rank(page.query(), batch.anchor)?)?;
         db.execute("COMMIT", None)?;
         Ok(block)
     })();
@@ -179,24 +180,19 @@ pub struct History {
 impl History {
     pub fn new() -> Self { Self { entries: Vec::new(), cursor: 0 } }
 
-    pub fn edit(&mut self, page: &mut Cache<Books>, spec: &Table, edits: &[(u64, &str, &str)]) -> Result<bool, Rejection> {
+    pub fn edit(&mut self, page: &mut Cache<Store>, spec: &Table, edits: &[(u64, &str, &str)]) -> Result<bool, Rejection> {
         let anchor = edits.first().ok_or("empty table edit")?.0;
         let mut changes = Vec::new();
         for (i, &(id, key, text)) in edits.iter().enumerate() {
             let column = spec.columns.iter().position(|c| c.editable && c.key == key).ok_or("table column is read-only")?;
             let row = page.window().iter().find(|r| r.id == id).ok_or(OUTSIDE)?;
-            // At most two editable fields per visible row. Include no-ops in duplicate checks.
+            // Include no-ops in duplicate checks.
             if edits[..i].iter().any(|e| e.0 == id && e.1 == key) { return Err("duplicate cell in table edit".into()); }
             let value = parse(&spec.columns[column], text)
                 .map_err(|reason| Rejection { reason, cell: Some((id, column)) })?;
-            match value {
-                Value::Title(after) if after != row.data.title => changes.push(Change::Title {
-                    id, author: row.data.author.clone(), before: row.data.title.clone(), after,
-                }),
-                Value::Pages(after) if after != row.data.pages => changes.push(Change::Pages {
-                    id, before: row.data.pages, after,
-                }),
-                _ => {}
+            let before = row.data.get(key).ok_or("unknown collection field")?;
+            if value != *before {
+                changes.push(Change { id, key: key.to_string(), before: before.clone(), after: value });
             }
         }
         if changes.is_empty() { page.source().check()?; return Ok(false); }
@@ -209,7 +205,7 @@ impl History {
         Ok(true)
     }
 
-    pub fn paste(&mut self, page: &mut Cache<Books>, spec: &Table, id: u64, text: &str) -> Result<bool, Rejection> {
+    pub fn paste(&mut self, page: &mut Cache<Store>, spec: &Table, id: u64, text: &str) -> Result<bool, Rejection> {
         let rows = page.window();
         let start = rows.iter().position(|r| r.id == id).ok_or(OUTSIDE)?;
         let ids: Vec<_> = rows[start..].iter().map(|row| row.id).collect();
@@ -218,7 +214,7 @@ impl History {
 
     // Resolve against the IDs shown at paste time. edit() still requires
     // each ID to be visible when this command reaches the front of the queue.
-    pub fn paste_ids(&mut self, page: &mut Cache<Books>, spec: &Table, ids: &[u64], text: &str) -> Result<bool, Rejection> {
+    pub fn paste_ids(&mut self, page: &mut Cache<Store>, spec: &Table, ids: &[u64], text: &str) -> Result<bool, Rejection> {
         let mut edits = Vec::new();
         let mut width = None;
         for (i, line) in text.lines().enumerate() {
@@ -237,7 +233,7 @@ impl History {
         self.edit(page, spec, &edits)
     }
 
-    pub fn replay(&mut self, page: &mut Cache<Books>, undo: bool) -> Checked<Option<u64>> {
+    pub fn replay(&mut self, page: &mut Cache<Store>, undo: bool) -> Checked<Option<u64>> {
         if undo && self.cursor == 0 { return Ok(None); }
         let i = if undo { self.cursor - 1 } else { self.cursor };
         let Some(batch) = self.entries.get(i) else { return Ok(None); };

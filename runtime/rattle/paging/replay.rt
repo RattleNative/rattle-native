@@ -9,7 +9,7 @@ mod fixture;
 use std::io;
 type Checked<T> = Result<T, &'static str>;
 
-fn change(action: &str, page: &mut cache::Cache<sqlite::Books>, spec: &table::Table,
+fn change(action: &str, page: &mut cache::Cache<sqlite::Store>, spec: &table::Table,
           history: &mut sqlite::write::History) -> Checked<Option<u64>> {
     if action == "undo" || action == "redo" { return history.replay(page, action == "undo"); }
     if let Some(input) = action.strip_prefix("paste=") {
@@ -43,7 +43,7 @@ fn replay() -> Checked<()> {
     let db = if editing {
         args.next();
         sqlite::write::copy(&path, &format, &args.next().ok_or("missing copy directory")?)?.0
-    } else { sqlite::Books::open(&path, &format)? };
+    } else { sqlite::Store::open(&path, &format)? };
     let mut selected = 0;
     let mut history = sqlite::write::History::new();
     let mut page = cache::Cache::new(db, visible)?;
@@ -53,9 +53,9 @@ fn replay() -> Checked<()> {
         println!("P\t{}\t{}\t{}", page.total(), page.first(), page.indexed() as u8);
         for row in page.window() {
             if editing {
-                println!("R\t{}\t{}\t{}\t{}", row.id, row.data.title, row.data.author, row.data.pages);
+                println!("R\t{}\t{}\t{}\t{}", row.id, row.data["title"], row.data["author"], row.data["pages"]);
             } else {
-                println!("R\t{}\t{}\t{}", row.id, row.data.title, row.data.author);
+                println!("R\t{}\t{}\t{}", row.id, row.data["title"], row.data["author"]);
             }
         }
         if editing { println!("S\t{}\t{}", selected, query); }

@@ -26,7 +26,7 @@ const DOWN: i32 = 28;
 
 struct View {
     fixture: fixture::Fixture,
-    page: Option<cache::Cache<sqlite::Books>>,
+    page: Option<cache::Cache<sqlite::Store>>,
     frozen: Vec<grid::Band>,
     selected: u64,
     editable: bool,
@@ -112,9 +112,9 @@ impl View {
         println!("P\t{}\t{}\t{}", page.total(), page.first(), page.indexed() as u8);
         for row in page.window() {
             if self.editable {
-                println!("R\t{}\t{}\t{}\t{}", row.id, row.data.title, row.data.author, row.data.pages);
+                println!("R\t{}\t{}\t{}\t{}", row.id, row.data["title"], row.data["author"], row.data["pages"]);
             } else {
-                println!("R\t{}\t{}\t{}", row.id, row.data.title, row.data.author);
+                println!("R\t{}\t{}\t{}", row.id, row.data["title"], row.data["author"]);
             }
         }
         println!("S\t{}\t{}", self.selected, self.query);
@@ -303,7 +303,7 @@ fn start() -> Checked<()> {
     };
     let (db, path) = match output {
         Some(root) => sqlite::write::copy(&path, &format, &root)?,
-        None => (sqlite::Books::open(&path, &format)?, path),
+        None => (sqlite::Store::open(&path, &format)?, path),
     };
     let mut page = cache::Cache::new(db, fixture.spec.visible)?;
     page.update("", 0)?;

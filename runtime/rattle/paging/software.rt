@@ -21,7 +21,7 @@ const EDIT: &str = "Enter to save  ·  Esc to cancel";
 
 struct View {
     fixture: fixture::Fixture,
-    page: cache::Cache<sqlite::Books>,
+    page: cache::Cache<sqlite::Store>,
     history: sqlite::write::History,
     editor: text::Editor,
     query: String,
@@ -65,7 +65,7 @@ impl View {
             Hit::Row(id) => self.selected = id,
             Hit::Cell(id, j) => {
                 let row = self.page.window().iter().find(|r| r.id == id).ok_or("invalid: row")?;
-                self.draft = if j == 1 { row.data.title.clone() } else { row.data.pages.to_string() };
+                self.draft = row.data[&self.fixture.spec.columns[j].key].clone();
                 self.selected = id;
                 self.cell = Some((id, j));
                 self.editor.focus(Some(2), &self.draft, true);

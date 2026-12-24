@@ -1,6 +1,6 @@
 // Test-only single writer. Maintenance shares the editor's connection, so a
 // cleanup cannot invalidate its own data_version or discard the undo stack.
-use super::{Books, Cache, Checked, History, Table, retention, retry};
+use super::{Store, Cache, Checked, History, Table, retention, retry};
 use std::io::{self, Write};
 
 unsafe extern "C" {
@@ -13,7 +13,7 @@ fn flush() -> Checked<()> {
     io::stdout().flush().map_err(|_| "worker output failed")
 }
 
-fn clean(page: &Cache<Books>, tick: i64, reason: &str, size: Option<usize>) -> Checked<(usize, bool)> {
+fn clean(page: &Cache<Store>, tick: i64, reason: &str, size: Option<usize>) -> Checked<(usize, bool)> {
     let db = &page.source().db;
     let start = unsafe { retry_clock() };
     let more = if let Some(limit) = size {
@@ -30,7 +30,7 @@ fn clean(page: &Cache<Books>, tick: i64, reason: &str, size: Option<usize>) -> C
     Ok((head - retired, more))
 }
 
-pub fn run(page: &mut Cache<Books>, spec: &Table, history: &mut History,
+pub fn run(page: &mut Cache<Store>, spec: &Table, history: &mut History,
            steps: Vec<String>, mode: &str) -> Checked<()> {
     let mut steps = steps.into_iter();
     // The equal-capacity comparison changes only the amount of cleanup

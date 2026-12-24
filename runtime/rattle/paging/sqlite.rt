@@ -1,7 +1,8 @@
-// SQLite C ABI. Writers are restricted to a fresh test copy. All SQL and identifiers are internal constants.
+// SQLite C ABI. Writers are restricted to a fresh test copy. Only validated schema fields enter SQL identifiers.
 // The caller supplies the index format from the matching Rust fixture writer.
 pub mod write;
 use crate::{Checked, cache::{Count, Row, Source}};
+use std::collections::BTreeMap;
 use std::ptr::{null, null_mut};
 type Handle = *mut std::ffi::c_void;
 const INVALID: &str = "invalid: SQLite store";
@@ -93,29 +94,99 @@ impl Statement<'_> {
             Ok(s.to_string())
         }
     }
-    fn row(&self) -> Checked<Row<Book>> {
-        if unsafe { sqlite3_column_type(self.raw, 3) } != 1 { return Err(INVALID); }
-        let pages = unsafe { sqlite3_column_int64(self.raw, 3) };
-        Ok(Row { id: self.integer(0)? as u64, data: Book { title: self.text(1)?, author: self.text(2)?, pages } })
+    fn row(&self, schema: &Schema) -> Checked<Row<Record>> {
+        let id = self.integer(0)? as u64;
+        let mut data = Record::new();
+        data.insert("id".to_string(), id.to_string());
+        for (i, col) in schema.fields.iter().enumerate() {
+            let n = (i + 1) as i32;
+            let value = if col.numeric {
+                if unsafe { sqlite3_column_type(self.raw, n) } != 1 { return Err(INVALID); }
+                unsafe { sqlite3_column_int64(self.raw, n) }.to_string()
+            } else { self.text(n)? };
+            data.insert(col.key.clone(), value);
+        }
+        Ok(Row { id, data })
     }
 }
 
-pub struct Book {
-    pub title: String,
-    pub author: String,
-    pub pages: i64,
+// Values are canonical display strings. The schema controls integer decoding,
+// validation and binding, independently of the table's display order.
+pub type Record = BTreeMap<String, String>;
+
+struct Field {
+    key: String,
+    sql: String,
+    numeric: bool,
 }
 
-pub struct Books {
+pub fn identifier(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && !name.as_bytes()[0].is_ascii_digit()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+pub struct Schema {
+    fields: Vec<Field>,
+    signature: String,
+    select: String,
+}
+
+impl Schema {
+    // Match RowSchema and the single-collection storage layout in src/sqlite.rs.
+    // The same sorted order also defines the FTS5 body, including hidden fields.
+    pub fn parse(name: &str, columns: &str) -> Checked<Self> {
+        let mut kinds = BTreeMap::new();
+        if !identifier(name) { return Err("invalid: collection name"); }
+        for column in columns.split(',') {
+            let (key, ty) = column.split_once(':').ok_or("invalid: field")?;
+            if !identifier(key) || matches!(key, "done" | "toggle" | "up" | "down" | "remove")
+                || !matches!(ty, "number" | "string") || kinds.len() >= 16
+                || kinds.insert(key, ty == "number").is_some() {
+                return Err("invalid: collection column");
+            }
+        }
+        if kinds.remove("id") != Some(true) { return Err("expected id:number"); }
+        let mut signature = format!("rsh-1 {} id INTEGER PRIMARY KEY CHECK(id>0), position INTEGER NOT NULL CHECK(position>=0), done INTEGER NOT NULL CHECK(done IN (0,1))", name);
+        let mut select = "SELECT id".to_string();
+        let mut fields = Vec::new();
+        for (key, numeric) in kinds {
+            let sql = format!("f{}_{}", fields.len(), key);
+            signature.push_str(&format!(", {} {} NOT NULL", sql, if numeric { "INTEGER" } else { "TEXT" }));
+            select.push_str(&format!(",{}", sql));
+            fields.push(Field { key: key.to_string(), sql, numeric });
+        }
+        select.push_str(" FROM records");
+        Ok(Self { fields, signature, select })
+    }
+
+    pub fn numeric(&self, key: &str) -> Checked<bool> {
+        if key == "id" { return Ok(true); }
+        Ok(self.field(key)?.numeric)
+    }
+
+    fn field(&self, key: &str) -> Checked<&Field> {
+        self.fields.iter().find(|f| f.key == key).ok_or("unknown collection field")
+    }
+
+    fn body(&self, row: &Record) -> String {
+        self.fields.iter().filter(|f| !f.numeric).map(|f| row[&f.key].as_str())
+            .collect::<Vec<_>>().join(" ").to_lowercase()
+    }
+
+    fn book() -> Checked<Self> {
+        Self::parse("Book", "id:number,title:string,author:string,pages:number")
+    }
+}
+
+pub struct Store {
     db: Connection,
     version: usize,
     indexed: bool,
     writer_format: Option<String>,
+    schema: Schema,
 }
 
 const MATCH: &str = "SELECT rowid FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1";
-const FIELDS: &str = "SELECT id,f2_title,f0_author,f1_pages FROM records";
-const SCHEMA: &str = "rsh-1 Book id INTEGER PRIMARY KEY CHECK(id>0), position INTEGER NOT NULL CHECK(position>=0), done INTEGER NOT NULL CHECK(done IN (0,1)), f0_author TEXT NOT NULL, f1_pages INTEGER NOT NULL, f2_title TEXT NOT NULL";
 
 fn use_index(indexed: bool, query: &str) -> bool {
     indexed && query.chars().nth(2).is_some()
@@ -125,25 +196,33 @@ fn phrase(query: &str) -> String {
     format!("\"{}\"", query.replace('"', "\"\""))
 }
 
-impl Books {
+impl Store {
     pub fn open(path: &str, format: &str) -> Checked<Self> {
+        Self::open_schema(path, format, Schema::book()?)
+    }
+
+    fn open_schema(path: &str, format: &str, schema: Schema) -> Checked<Self> {
         let name = format!("{}\0", path);
         let mut raw = null_mut();
         let status = unsafe { sqlite3_open_v2(name.as_ptr(), &mut raw, 1, null()) }; // SQLITE_OPEN_READONLY
         let db = Connection(raw);
         if status != 0 { return Err("invalid: cannot open SQLite fixture"); }
-        Self::validate(db, format, false)
+        Self::validate_schema(db, format, false, schema)
     }
 
     fn validate(db: Connection, format: &str, editing: bool) -> Checked<Self> {
+        Self::validate_schema(db, format, editing, Schema::book()?)
+    }
+
+    fn validate_schema(db: Connection, format: &str, editing: bool, schema: Schema) -> Checked<Self> {
         let version = db.scalar("PRAGMA data_version", None)?;
-        if db.scalar("SELECT count(*) FROM metadata WHERE singleton=1 AND schema_key=?1", Some(SCHEMA))? != 1
+        if db.scalar("SELECT count(*) FROM metadata WHERE singleton=1 AND schema_key=?1", Some(&schema.signature))? != 1
             || db.scalar("SELECT count(*)=0 OR (min(position)=0 AND max(position)=count(*)-1 AND count(DISTINCT position)=count(*) AND min(id)>0 AND max(id)<=(SELECT last_id FROM metadata)) FROM records", None)? != 1 {
             return Err(INVALID);
         }
         let indexed = db.scalar("SELECT EXISTS(SELECT 1 FROM rsh_fts_ready WHERE source='records' AND format=?1)", Some(format)).unwrap_or(0) == 1
             && db.prepare(MATCH, None).is_ok();
-        Ok(Self { db, version, indexed, writer_format: if editing { Some(format.to_string()) } else { None } })
+        Ok(Self { db, version, indexed, schema, writer_format: if editing { Some(format.to_string()) } else { None } })
     }
 
     // Borrowed for synchronous progress-handler registration on the owning thread.
@@ -171,14 +250,14 @@ impl Books {
     }
 
     // Stream the literal fallback one record at a time. SQLite lower() only
-    // handles ASCII. Use Rattle's Unicode mapping for both fields together.
-    fn scan(&self, query: &str, start: usize, size: usize, target: u64) -> Checked<(usize, Vec<Row<Book>>, Option<usize>)> {
-        let stmt = self.db.prepare(&format!("{} ORDER BY position", FIELDS), None)?;
+    // handles ASCII. Use Rattle's Unicode mapping for the full text body.
+    fn scan(&self, query: &str, start: usize, size: usize, target: u64) -> Checked<(usize, Vec<Row<Record>>, Option<usize>)> {
+        let stmt = self.db.prepare(&format!("{} ORDER BY position", self.schema.select), None)?;
         let mut total = 0;
         let mut rows = Vec::new();
         while stmt.next()? {
-            let row = stmt.row()?;
-            if format!("{} {}", row.data.author, row.data.title).to_lowercase().contains(query) {
+            let row = stmt.row(&self.schema)?;
+            if self.schema.body(&row.data).contains(query) {
                 if row.id == target { return Ok((total, rows, Some(total))); }
                 total += 1;
                 if total > start && size > 0 {
@@ -191,8 +270,8 @@ impl Books {
     }
 }
 
-impl Source for Books {
-    type Item = Book;
+impl Source for Store {
+    type Item = Record;
     fn check(&self) -> Checked<()> {
         if self.db.scalar("PRAGMA data_version", None)? != self.version { return Err(CHANGED); }
         Ok(())
@@ -208,13 +287,13 @@ impl Source for Books {
         };
         Ok(Count { total, indexed })
     }
-    fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Book>>> {
+    fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Record>>> {
         let term = phrase(query);
         let stmt = if query.is_empty() {
             // Dense source positions permit a direct seek, even at the tail.
-            self.db.prepare(&format!("{} WHERE position>=?1 ORDER BY position LIMIT ?2", FIELDS), None)?
+            self.db.prepare(&format!("{} WHERE position>=?1 ORDER BY position LIMIT ?2", self.schema.select), None)?
         } else if use_index(self.indexed, query) {
-            self.db.prepare(&format!("{} WHERE id IN ({}) ORDER BY position LIMIT ?2 OFFSET ?3", FIELDS, MATCH), Some(&term))?
+            self.db.prepare(&format!("{} WHERE id IN ({}) ORDER BY position LIMIT ?2 OFFSET ?3", self.schema.select, MATCH), Some(&term))?
         } else {
             return Ok(self.scan(query, start, size, 0)?.1);
         };
@@ -223,7 +302,7 @@ impl Source for Books {
                 || sqlite3_bind_int64(stmt.raw, 2, size as i64) != 0 { return Err(INVALID); }
         }
         let mut rows = Vec::new();
-        while stmt.next()? { rows.push(stmt.row()?); }
+        while stmt.next()? { rows.push(stmt.row(&self.schema)?); }
         Ok(rows)
     }
 }

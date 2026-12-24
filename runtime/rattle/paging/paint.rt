@@ -148,14 +148,13 @@ impl View {
             if let Some(row) = self.page.window().get(i) {
                 let bg = if self.selected == row.id { "#D6F2EE" } else if i % 2 == 0 { "#FFFFFF" } else { "#E7EEF4" };
                 band.fill(area, bg, 0);
-                let data = &row.data;
-                let values = [row.id.to_string(), data.title.clone(), data.author.clone(), data.pages.to_string()];
-                for (j, value) in values.iter().enumerate() {
+                for (j, col) in self.fixture.spec.columns.iter().enumerate() {
+                    let value = &row.data[&col.key];
                     let r = self.column(area, j);
                     if self.cell == Some((row.id, j)) {
                         band.field(self, Rect(r.0, r.1 + (r.3 - 32) / 2, r.2, 32), 2, &self.draft, "Enter a value");
                     } else {
-                        band.label(r, if j == 1 || j == 3 { "#105C60" } else { "#354F65" }, "14 normal", value);
+                        band.label(r, if col.editable { "#105C60" } else { "#354F65" }, "14 normal", value);
                     }
                 }
             }

@@ -1,6 +1,6 @@
 // One replaceable request, one active query and one replaceable reply.
 // Never run a query or wait for the worker while holding the mailbox lock.
-use crate::{Checked, cache::{Block, Cache}, sqlite::{Book, Books}};
+use crate::{Checked, cache::{Block, Cache}, sqlite::{Record, Store}};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ struct Request {
     edited: Instant,
 }
 
-type Reply = Checked<Block<Book>>;
+type Reply = Checked<Block<Record>>;
 
 struct Mailbox {
     generation: u64,
@@ -110,10 +110,10 @@ impl Search {
     }
 }
 
-fn load(reader: &mut Option<Cache<Books>>, path: &str, format: &str, visible: usize,
+fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: usize,
         generation: u64, job: &Request) -> Reply {
     if reader.is_none() {
-        *reader = Some(Cache::new(Books::open(path, format)?, visible)?);
+        *reader = Some(Cache::new(Store::open(path, format)?, visible)?);
     }
     let page = reader.as_mut().unwrap();
     unsafe { paged_watch(page.source().handle(), generation); }
@@ -122,7 +122,7 @@ fn load(reader: &mut Option<Cache<Books>>, path: &str, format: &str, visible: us
     result
 }
 
-fn prepare(page: &mut Cache<Books>, job: &Request, visible: usize) -> Reply {
+fn prepare(page: &mut Cache<Store>, job: &Request, visible: usize) -> Reply {
     let rank = page.source().rank(&job.text, job.selected)?;
     let first = rank.map_or(0, |i| (i + 1).saturating_sub(visible));
     page.update(&job.text, first as isize)?;

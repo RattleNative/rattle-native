@@ -1,6 +1,6 @@
 // Optional writer for the private Book copy. SDL owns the FIFO and sends
 // exactly one command at a time, so a failed transaction stops the tail.
-use crate::{cache::Cache, cell, ffi::*, grid, sqlite::{Books, write::{History, Rejection}},
+use crate::{cache::Cache, cell, ffi::*, grid, sqlite::{Store, write::{History, Rejection}},
             table::Table, Checked, View, UNDO, REDO};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
@@ -30,7 +30,7 @@ impl Command {
         }
     }
 
-    fn apply(&self, page: &mut Cache<Books>, spec: &Table, history: &mut History) -> Outcome {
+    fn apply(&self, page: &mut Cache<Store>, spec: &Table, history: &mut History) -> Outcome {
         match self {
             Self::Cell(id, column, text) => {
                 let changed = history.edit(page, spec, &[(*id, &spec.columns[*column].key, text)])?;
@@ -50,7 +50,7 @@ impl Command {
 
 type Outcome = Result<(Option<u64>, bool), Rejection>;
 struct Job {
-    page: Cache<Books>,
+    page: Cache<Store>,
     command: Command,
 }
 
@@ -72,7 +72,7 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn new(page: &Cache<Books>, events: bool) -> Checked<Self> {
+    pub fn new(page: &Cache<Store>, events: bool) -> Checked<Self> {
         if unsafe { sqlite3_db_mutex(page.source().handle()) }.is_null() {
             return Err("queued writes require serialized SQLite");
         }

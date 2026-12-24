@@ -35,8 +35,7 @@ pub fn bands(view: &View) -> Vec<Band> {
     out.push(Band { cells: cols.iter().map(|c| c.header.clone()).collect(), active: false, focus: None, editor: None });
     for i in 0..view.fixture.spec.visible {
         if let Some(row) = page.window().get(i) {
-            let mut cells = vec![row.id.to_string(), row.data.title.clone(), row.data.author.clone()];
-            if view.editable { cells.push(row.data.pages.to_string()); }
+            let cells = cols.iter().map(|col| row.data[&col.key].clone()).collect();
             let active = row.id == view.selected;
             out.push(Band {
                 cells, active,

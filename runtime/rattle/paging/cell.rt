@@ -79,7 +79,7 @@ impl View {
         let column = &self.fixture.spec.columns[self.column];
         if !column.editable { return Ok(()); }
         let Some(row) = self.page.as_ref().unwrap().window().iter().find(|r| r.id == self.selected) else { return Ok(()); };
-        let text = if column.numeric { row.data.pages.to_string() } else { row.data.title.clone() };
+        let text = row.data[&column.key].clone();
         if !unsafe { SDL_StartTextInput(window) } { return Err("SDL input failed"); }
         self.cell = Some(Editor {
             id: row.id, column: self.column, text, preedit: String::new(), replace: true, error: None,

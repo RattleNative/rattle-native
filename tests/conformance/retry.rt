@@ -1,5 +1,5 @@
 // Test-only child of sqlite::write. The production writer has no receipt table.
-use super::{Books, Cache, Table, Checked, Connection, History, INVALID, null_mut, retention,
+use super::{Store, Cache, Table, Checked, Connection, History, INVALID, null_mut, retention,
             sqlite3_open_v2, sqlite3_bind_text, sqlite3_get_autocommit, Source};
 
 unsafe extern "C" {
@@ -7,7 +7,7 @@ unsafe extern "C" {
     fn retry_scheduler() -> i64;
 }
 
-fn apply(page: &mut Cache<Books>, spec: &Table, history: &mut History, action: &str) -> Checked<bool> {
+fn apply(page: &mut Cache<Store>, spec: &Table, history: &mut History, action: &str) -> Checked<bool> {
     if action == "undo" || action == "redo" {
         history.replay(page, action == "undo")?.ok_or("empty history")?;
         return Ok(true);
@@ -49,7 +49,7 @@ fn check_or_insert(db: &Connection, key: &str, request: &str, base: usize, now: 
     Ok(None)
 }
 
-pub(super) fn dispatch(page: &mut Cache<Books>, spec: &Table, history: &mut History, input: &str, enabled: bool, now: Option<i64>)
+pub(super) fn dispatch(page: &mut Cache<Store>, spec: &Table, history: &mut History, input: &str, enabled: bool, now: Option<i64>)
     -> Checked<&'static str> {
     if let Some(tick) = now {
         if let Some(rule) = input.strip_prefix("sweep=") {
@@ -118,7 +118,7 @@ pub fn run() -> Checked<()> {
     db.execute("PRAGMA synchronous=FULL", None)?;
     if db.scalar("PRAGMA journal_size_limit=33554432", None)? != 33554432 ||
         db.scalar("PRAGMA synchronous", None)? != 2 { return Err("unexpected settings"); }
-    let books = Books::validate(db, &format, true)?;
+    let books = Store::validate(db, &format, true)?;
     let mut page = Cache::new(books, fixture.spec.visible)?;
     page.update("", 0)?;
     let mut history = History::new();
@@ -138,7 +138,7 @@ pub fn run() -> Checked<()> {
         };
         let first = &page.window()[0].data;
         println!("{}\t{}\t{}\t{}\t{}\t{}", status, history.cursor, history.entries.len(),
-                 first.title, first.pages, elapsed);
+                 first["title"], first["pages"], elapsed);
     }
     eprintln!("scheduler {} {}", unsafe { retry_scheduler() } - wait, unsafe { retry_clock() } - started);
     Ok(())
