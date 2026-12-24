@@ -186,6 +186,21 @@ test("nested list components keep independent styles and actions", async () => {
   assert.match(last, /@one.rows List .*#1 \[ \] "Left".*@two.rows List .*#2 \[x\] "Right"/s);
 });
 
+test("the styled inbox shares row identity, filters and counts with the Rust runtime", async () => {
+  const bytes = bundle((await translate("examples/inbox.tsx", "tsrs")).source);
+  const actions = ["@draft=First", "@add", "@draft=Next", "@add", "@queue:toggle:2", "@queue:up:2"];
+  const state = (...steps) => inspect(bytes, ...actions, ...steps).split("state 0").at(-1);
+  assert.match(state(), /#2 \[x\] "Next"[^]*#1 \[ \] "First"/);
+  const filtered = state("@query=Next");
+  assert.match(filtered, /1 open   •   1 completed/);
+  assert.match(filtered, /Checkbox\("Next"\)/);
+  assert.doesNotMatch(filtered, /Checkbox\("First"\)/);
+  const back = state("@query=Next", "@queue:remove:2", "@stats", "@back", "@reset");
+  assert.match(back, /1 open   •   0 completed/);
+  assert.match(back, /Checkbox\("First"\)/);
+  assert.doesNotMatch(back, /Checkbox\("Next"\)/);
+});
+
 test("list templates reject invalid bindings and recover on the next edit", async () => {
   const file = join(temp, "rows.tsx");
   const translator = await createTranslator(file);
