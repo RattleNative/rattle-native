@@ -1,72 +1,12 @@
-//! A single-line editing session belongs to a mounted field, not its signal.
-//! Positions are UTF-8 byte offsets. The presenter supplies shaped hit positions
-//! and grapheme boundaries. Only committed edits can change bound values.
 use crate::{Checked, form, layout::{Control, Item}, state::Runtime};
-use std::collections::BTreeMap;
-
-const TEXT_ERROR: &str = "Use one line of up to 512 UTF-8 bytes.";
-
-// A history follows the binding across focus changes. Mirrored fields must
-// never replay independent, stale versions of the same string.
-struct Snapshot {
-    text: String,
-    anchor: usize,
-    cursor: usize,
-}
-
-#[derive(Default)]
-struct History {
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
-}
-
-impl History {
-    fn remember(&mut self, before: Snapshot) {
-        if self.undo.len() == 100 { self.undo.remove(0); }
-        self.undo.push(before);
-        self.redo.clear();
-    }
-
-    fn step(&mut self, redo: bool, current: Snapshot) -> Option<Snapshot> {
-        let (from, to) = if redo { (&mut self.redo, &mut self.undo) }
-            else { (&mut self.undo, &mut self.redo) };
-        let previous = from.pop()?;
-        to.push(current);
-        Some(previous)
-    }
-}
-
-#[derive(Default)]
-pub struct Editor {
-    pub slot: Option<usize>,
-    pub dirty: bool,
-    pub error: Option<&'static str>,
-    anchor: usize,
-    cursor: usize,
-    pending: String,
-    caret: usize,
-    histories: BTreeMap<String, History>,
-}
-
-fn offset(raw: &str, value: &str) -> Checked<usize> {
-    let n = raw.parse::<usize>().map_err(|_| "invalid: caret")?;
-    if !value.is_char_boundary(n) { return Err("invalid: caret boundary"); }
-    Ok(n)
-}
+use crate::text::Editor;
 
 impl Editor {
     pub fn sync(&mut self, ui: &Runtime) {
         let slot = ui.focused_slot().filter(|&i| ui.pool[ui.mounted[i].id].kind == b'I');
         if self.slot == slot { return; }
-        self.error = None;
-        self.pending.clear();
-        self.caret = 0;
-        self.slot = slot;
-        if let Some(i) = slot {
-            let key = &ui.form.fields[&ui.mounted[i].id];
-            self.cursor = ui.form.strings[key].len();
-            self.anchor = self.cursor;
-        }
+        let value = slot.map(|i| ui.form.strings[&ui.form.fields[&ui.mounted[i].id]].as_str()).unwrap_or("");
+        self.focus(slot, value, false);
     }
 
     // Only one visible, enabled push may consume this draft. Search fields and
@@ -98,12 +38,11 @@ impl Editor {
         let focus = ui.focus;
         match ui.click(slot) {
             Ok(()) => {
-                self.histories.remove(&name);
+                self.forget(&name);
                 self.error = None;
                 if enter {
                     ui.focus = focus;
-                    self.anchor = 0;
-                    self.cursor = 0;
+                    self.focus(self.slot, "", false);
                     self.dirty = true;
                 }
             }
@@ -125,99 +64,20 @@ impl Editor {
         Ok(())
     }
 
-    fn snapshot(&self, value: &str) -> Snapshot {
-        Snapshot { text: value.to_string(), anchor: self.anchor, cursor: self.cursor }
-    }
-
     pub fn emit(&self, out: &mut String, ui: &Runtime) {
         if let Some(slot) = self.slot {
             let row = ui.mounted[slot];
             let value = &ui.form.strings[&ui.form.fields[&row.id]];
-            out.push_str(&format!("editing {} {} {} {} {} {}{}\n", row.key, self.anchor,
-                self.cursor, self.caret, self.pending.len(), self.pending, value));
+            self.emit_text(out, row.key, value);
         }
-    }
-
-    fn cancel(&mut self) {
-        self.pending.clear();
-        self.caret = 0;
-        self.dirty = true;
     }
 
     pub fn edit(&mut self, ui: &mut Runtime, command: &str, items: &[Item]) -> Checked<()> {
         let Some(slot) = self.slot else { return Ok(()); };
         let key = ui.form.fields[&ui.mounted[slot].id].clone();
-        let value = &ui.form.strings[&key];
-        let (op, arg) = command.split_once(' ').unwrap_or((command, ""));
-        if op == "preedit" {
-            let (pos, text) = arg.split_once(' ').ok_or("invalid: preedit")?;
-            self.cancel();
-            if form::valid(text) {
-                self.caret = offset(pos, text)?;
-                self.pending = text.to_string();
-            }
-            return Ok(());
-        }
-        if op == "reject" {
-            self.cancel();
-            self.error = Some(TEXT_ERROR);
-            return Ok(());
-        }
-        if op == "cancel" { self.cancel(); return Ok(()); }
-        if op != "commit" && op != "place" && !self.pending.is_empty() { return Ok(()); }
-        if op == "submit" { return self.submit(ui, &key, items); }
-        if op == "undo" || op == "redo" {
-            let current = self.snapshot(value);
-            if let Some(history) = self.histories.get_mut(&key) {
-                if let Some(previous) = history.step(op == "redo", current) {
-                    ui.form.set(&key, &previous.text)?;
-                    self.error = None;
-                    self.anchor = previous.anchor;
-                    self.cursor = previous.cursor;
-                    self.dirty = true;
-                }
-            }
-            return Ok(());
-        }
-        let mut lo = self.anchor.min(self.cursor);
-        let mut hi = self.anchor.max(self.cursor);
-        self.dirty = true;
-        match op {
-            "place" => {
-                let (a, b) = arg.split_once(' ').ok_or("invalid: selection")?;
-                self.cancel();
-                self.anchor = offset(a, value)?;
-                self.cursor = offset(b, value)?;
-            }
-            "select" => { self.anchor = 0; self.cursor = value.len(); }
-            "move" | "extend" => {
-                self.cursor = offset(arg, value)?;
-                if op == "move" { self.anchor = self.cursor; }
-            }
-            "erase" | "cut" | "commit" => {
-                if op == "erase" && lo == hi {
-                    let edge = offset(arg, value)?;
-                    lo = lo.min(edge);
-                    hi = hi.max(edge);
-                }
-                self.cancel();
-                let insert = if op == "commit" { arg } else { "" };
-                if op == "commit" && insert.is_empty() { return Ok(()); }
-                let next = format!("{}{}{}", &value[..lo], insert, &value[hi..]);
-                if !form::valid(&next) {
-                    self.error = Some(TEXT_ERROR);
-                    return Ok(());
-                }
-                self.error = None;
-                if next != *value {
-                    let before = self.snapshot(value);
-                    ui.form.set(&key, &next)?;
-                    self.histories.entry(key).or_default().remember(before);
-                }
-                self.cursor = lo + insert.len();
-                self.anchor = self.cursor;
-            }
-            _ => return Err("invalid: edit command"),
+        if command == "submit" && !self.composing() { return self.submit(ui, &key, items); }
+        if let Some(next) = self.edit_text(&key, &ui.form.strings[&key], command)? {
+            ui.form.set(&key, &next)?;
         }
         Ok(())
     }

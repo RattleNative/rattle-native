@@ -5,6 +5,7 @@
 mod bundle;
 mod form;
 mod input;
+mod text;
 mod layout;
 mod list;
 mod state;
@@ -100,7 +101,7 @@ fn text_ink<'a>(ui: &'a Runtime, item: Item, fallback: &'a str) -> &'a str {
     fallback
 }
 
-fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &input::Editor, theme: Theme, damage: &[Bounds], scroll: i32, maximum: i32) -> Checked<()> {
+fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &text::Editor, theme: Theme, damage: &[Bounds], scroll: i32, maximum: i32) -> Checked<()> {
     let palette = &theme.palette();
     // Leave light frames byte-for-byte compatible with existing captures.
     let mode = if theme == Theme::Dark { " dark" } else { "" };
@@ -295,7 +296,7 @@ struct Scene {
     scroll: i32,
     maximum: i32,
     reveal: bool,
-    editor: input::Editor,
+    editor: text::Editor,
     painted_error: Option<&'static str>,
 }
 
@@ -669,7 +670,7 @@ fn draw() -> Checked<()> {
     } else { None };
     let theme = theme.unwrap_or(Theme::Light);
     let mut scene = Scene { metrics, ui, theme, alternate, disabled_key, scroll_key, ports: layout::ScrollState::default(), painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
-        cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default(), painted_error: None };
+        cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: text::Editor::default(), painted_error: None };
     let mut out = String::new();
     scene.paint(&mut out, None)?;
     if live {
