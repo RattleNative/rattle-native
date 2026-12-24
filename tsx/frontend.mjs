@@ -471,6 +471,8 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
         minHeight: "min-h",
         maxHeight: "max-h",
         textAlign: "text-align",
+        gridColumns: "grid-cols",
+        columnSpan: "col-span",
         flexWrap: "flex-wrap",
         lineClamp: "line-clamp",
       }),
@@ -915,7 +917,12 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
       if (parts) for (const [k, v] of parts.props) props.set(k, v);
       if (props.get("height") === "auto" && tag !== "Text") fail(open, "h-auto requires Text");
       if (props.has("line-clamp") && tag !== "Text") fail(open, "line-clamp requires Text");
-      if (props.has("flex-wrap") && tag !== "Row") fail(open, "flex-wrap requires a Row");
+      for (const name of props.keys()) {
+        const prop = name.replace(/^(sm|md):/, "");
+        if (prop === "flex-wrap" && tag !== "Row") fail(open, "flex-wrap requires a Row");
+        if ((prop === "display" || prop === "grid-cols" || (name !== prop && prop === "padding"))
+            && !["Row", "Column"].includes(tag)) fail(open, "grid and responsive padding require a Row or Column");
+      }
       if (props.get("width") === "fit-content") {
         if (!["Button", "Text"].includes(tag) || children.some(c =>
           c.kind !== K.JsxText && c.expression?.kind !== K.StringLiteral))

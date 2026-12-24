@@ -84,6 +84,16 @@ function convert(property, value, hover, dark) {
     ["end", "end"],
     ["center", "center"],
   ]);
+  if (property === "display" && value === "grid") return ["display", "grid"];
+  if (property === "grid-template-columns") {
+    const columns = /^repeat\(([1-9]|1[0-2]), minmax\(0, 1fr\)\)$/.exec(value);
+    if (columns) return ["grid-cols", columns[1]];
+  }
+  if (property === "grid-column") {
+    if (value === "1 / -1") return ["col-span", "full"];
+    const span = /^span ([1-9]|1[0-2]) \/ span \1$/.exec(value);
+    if (span) return ["col-span", span[1]];
+  }
   if (property === "flex" && value === "1") return ["flex", "1"];
   if (property === "flex-grow" && value === "1") return ["grow", "1"];
   if (property === "flex-shrink" && value === "0") return ["shrink", "0"];
@@ -106,6 +116,12 @@ export function utilities(className, dark = false) {
     const hover = name.startsWith("hover:");
     let rules = ast[i].filter((n) => n.name !== "@property");
     if (hover && rules.length === 1 && rules[0].name === "@media" && rules[0].params === "(hover: hover)") {
+      rules = rules[0].nodes;
+    }
+    const prefix = name.startsWith("sm:") ? "sm:" : name.startsWith("md:") ? "md:" : "";
+    if (prefix) {
+      const query = prefix === "sm:" ? "(width >= 40rem)" : "(width >= 48rem)";
+      if (rules.length !== 1 || rules[0].name !== "@media" || rules[0].params !== query) error();
       rules = rules[0].nodes;
     }
     const rule = rules[0];
@@ -145,8 +161,13 @@ export function utilities(className, dark = false) {
         continue;
       const [key, value] = convert(d.property, d.value, hover, dark) ?? [];
       if (!value) error();
-      if (result.has(key)) throw new Error(`conflicting Tailwind utilities for ${key} at "${name}"`);
-      result.set(key, value);
+      if (prefix && (value === "fit-content" || ![
+        "display", "grid-cols", "col-span", "gap", "padding", "align", "justify", "flex-wrap",
+        "width", "min-w", "max-w",
+      ].includes(key))) error();
+      const prop = prefix + key;
+      if (result.has(prop)) throw new Error(`conflicting Tailwind utilities for ${prop} at "${name}"`);
+      result.set(prop, value);
       count++;
     }
     if (!count) error();

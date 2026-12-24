@@ -137,6 +137,8 @@ declare module "rsh" {
     flex?: 1;
     grow?: 1;
     shrink?: 0;
+    gridColumns?: number;
+    columnSpan?: number | "full";
     flexWrap?: "wrap" | "nowrap";
     lineClamp?: 1 | 2 | 3 | 4 | 5 | 6;
   }

@@ -247,6 +247,10 @@ test("Tailwind resolves tokens, absolute lengths, hover and alignment", async ()
   ]) assert.deepEqual([...utilities(name)], [[key, value]]);
   assert.equal(utilities("flex-wrap").get("flex-wrap"), "wrap");
   assert.equal(utilities("flex-nowrap").get("flex-wrap"), "nowrap");
+  assert.deepEqual(Object.fromEntries(utilities("grid md:grid-cols-3 grid-cols-1 sm:grid-cols-2 md:p-4 sm:gap-2")), {
+    display: "grid", "md:grid-cols": "3", "grid-cols": "1", "sm:grid-cols": "2", "md:padding": "16", "sm:gap": "8",
+  });
+  assert.deepEqual([...utilities("col-span-full sm:col-span-2")], [["col-span", "full"], ["sm:col-span", "2"]]);
   for (const css of [
     "line-clamp-0",
     "line-clamp-7",
@@ -258,12 +262,17 @@ test("Tailwind resolves tokens, absolute lengths, hover and alignment", async ()
     "flex-wrap-reverse",
     "flex-wrap flex-nowrap",
     "not-a-class",
-    "md:p-4",
+    "lg:p-4",
+    "md:grid-cols-13",
+    "sm:col-span-0",
+    "md:grid-cols-2 md:grid-cols-3",
+    "sm:md:grid-cols-2",
+    "md:w-fit",
     "opacity-50",
     "hover:text-red-500",
     "text-xl text-2xl",
     "bg-black/50",
-    "grid",
+    "grid-flow-col",
     "w-full",
     "p-[1.5px]",
   ]) {
@@ -275,6 +284,8 @@ test("reject dynamic expressions and executable statements instead of evaluating
   const file = join(temp, "unsupported.tsx");
   for (const [expr, why] of [
     ['<Text className={"p-" + 2}>Hi</Text>', /single-line string/],
+    ['<Text className="grid">Hi</Text>', /require a Row or Column/],
+    ['<Text className="md:p-4">Hi</Text>', /require a Row or Column/],
     ['<Text className="md:text-lg">Hi</Text>', /unsupported Tailwind/],
     ['<Button className="h-auto" onClick={() => n.add(1)}>Hi</Button>', /h-auto requires Text/],
     ['<Button className="truncate" onClick={() => n.add(1)}>Hi</Button>', /line-clamp requires Text/],
