@@ -178,6 +178,7 @@ pub struct Frames<R> {
     reader: R,
     pub canvas: Canvas,
     pub editing: Option<Editing>,
+    pub paste_target: bool,
     pub fields: Vec<Field>,
     initial: bool,
     theme: Theme,
@@ -193,6 +194,7 @@ impl<R: BufRead> Frames<R> {
             initial: true,
             theme: Theme::Light,
             editing: None,
+            paste_target: false,
             fields: Vec::new(),
         })
     }
@@ -234,14 +236,24 @@ impl<R: BufRead> Frames<R> {
         let row_budget = |h: u32| 12 * (h.div_ceil(tokens::CONTROL_HEIGHT as u32) as usize + 1);
         let mut limit = 64 * 3 + 8 + row_budget(vp.pixels.1);
         self.editing = None;
+        self.paste_target = false;
         self.fields.clear();
         loop {
             let line = line(&mut self.reader)?.ok_or("incomplete frame")?;
             if line == "end" {
                 break;
             }
+            if line == "paste-target" {
+                if slot != 0 || self.paste_target || self.editing.is_some() {
+                    return Err("unexpected paste target".into());
+                }
+                self.paste_target = true;
+                // At most one selection fill for each visible table row.
+                limit += 32;
+                continue;
+            }
             if let Some(body) = line.strip_prefix("editing ") {
-                if slot != 0 || self.editing.is_some() {
+                if slot != 0 || self.editing.is_some() || self.paste_target {
                     return Err("unexpected editor".into());
                 }
                 self.editing = Some(Editing::parse(body)?);

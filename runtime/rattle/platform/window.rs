@@ -92,6 +92,30 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
     }
 }
 
+fn paste_shortcut(enabled: bool, key: Key, mods: Mod, repeat: bool) -> bool {
+    enabled
+        && key == Key::V
+        && !repeat
+        && mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD)
+        && !mods.intersects(
+            Mod::LSHIFTMOD
+                | Mod::RSHIFTMOD
+                | Mod::LALTMOD
+                | Mod::RALTMOD
+                | Mod::LGUIMOD
+                | Mod::RGUIMOD,
+        )
+}
+
+fn table_paste(text: &str) -> String {
+    // Maximum 32 x 16 single-line fields, with tabs and CRLF.
+    if text.len() > 32 * (16 * 513 + 1) {
+        "paste-limit".into()
+    } else {
+        format!("paste {}\n{text}", text.len())
+    }
+}
+
 fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
     let mut input = child.stdin.take().ok_or("missing producer input")?;
     input.write_all(bundle)?;
@@ -225,6 +249,9 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             } => {
                 let request = match editor {
                     Some(e) if key != Key::F6 => editing::key(e, key, keymod, repeat, &clipboard),
+                    None if paste_shortcut(frames.paste_target, key, keymod, repeat) => {
+                        clipboard.clipboard_text().ok().map(|s| table_paste(&s))
+                    }
                     _ => key_event(key, keymod, repeat).map(str::to_owned),
                 };
                 match request {
@@ -397,6 +424,21 @@ mod tests {
             );
             assert_eq!(key_event(key, Mod::LCTRLMOD, false), None);
         }
+    }
+
+    #[test]
+    fn clipboard_requires_a_focused_table_and_a_single_plain_shortcut() {
+        let ctrl = Mod::LCTRLMOD;
+        assert!(paste_shortcut(true, Key::V, ctrl, false));
+        assert!(!paste_shortcut(false, Key::V, ctrl, false));
+        assert!(!paste_shortcut(true, Key::V, ctrl, true));
+        assert!(!paste_shortcut(true, Key::V, ctrl | Mod::LALTMOD, false));
+        assert!(!paste_shortcut(true, Key::V, Mod::empty(), false));
+        assert_eq!(table_paste("書\t7\r\nend"), "paste 10\n書\t7\r\nend");
+        assert_eq!(
+            table_paste(&"x".repeat(32 * (16 * 513 + 1) + 1)),
+            "paste-limit"
+        );
     }
 
     #[test]

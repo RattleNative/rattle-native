@@ -176,12 +176,14 @@ impl View {
         status.label(Rect(LEFT, self.h - 52, 230, 52), "#354F65", "14 bold",
             &format!("{}–{} of {}{}", start, end, self.page.total(), if self.page.indexed() { " · FTS5" } else { "" }));
         let summary;
-        let message = if let Some(area) = range {
-            summary = format!("{} × {} selected", area.bottom - area.top + 1, area.right - area.left + 1);
+        let message = if let Some(e) = &self.rejected {
+            e.reason
+        } else if let Some(area) = range {
+            summary = format!("{} × {} selected  ·  Ctrl+V to paste", area.bottom - area.top + 1, area.right - area.left + 1);
             summary.as_str()
         } else { self.editor.error.unwrap_or(self.notice) };
         status.label(Rect(260, self.h - 52, self.w - 284, 52),
-            if self.editor.error.is_some() { "#B62736" } else { "#354F65" }, "14 normal", message);
+            if self.editor.error.is_some() || self.rejected.is_some() { "#B62736" } else { "#354F65" }, "14 normal", message);
         bands.push(status);
 
         let body = self.body();
@@ -211,7 +213,10 @@ impl View {
                 for (j, col) in self.model.spec.columns.iter().enumerate() {
                     let value = &row.data[&col.key];
                     let r = self.column(area, j);
-                    if self.cell == Some((row.id, j)) {
+                    if self.rejected.as_ref().and_then(|e| e.cell) == Some((row.id, j)) {
+                        band.fill(Rect(r.0 - 6, r.1 + 4, r.2 + 12, r.3 - 8), "#B62736", 5);
+                        band.label(r, "#FFFFFF", "14 normal", value);
+                    } else if self.cell == Some((row.id, j)) {
                         band.field(self, Rect(r.0, r.1 + (r.3 - 32) / 2, r.2, 32), 2, &self.draft, "Enter a value");
                     } else if self.selected == row.id && self.column == Some(j) {
                         band.fill(Rect(r.0 - 6, r.1 + 4, r.2 + 12, r.3 - 8), "#155C61", 5);
@@ -241,6 +246,7 @@ impl View {
                 }
             }
         }
+        if self.accepts_paste() { out.push_str("paste-target\n"); }
         for band in &next { out.push_str(&band.editing); }
         for band in &next { out.push_str(&band.commands); }
         out.push_str("end\n");

@@ -50,8 +50,57 @@ impl View {
             "right" if col + 1 < self.model.spec.columns.len() => self.column = Some(col + 1),
             _ => return Ok(()),
         }
+        self.rejected = None;
         self.anchor = Some(anchor);
         self.notice = READY;
+        Ok(())
+    }
+}
+
+impl View {
+    pub fn accepts_paste(&self) -> bool {
+        self.column.is_some() && self.editor.slot.is_none()
+    }
+
+    pub fn paste(&mut self, text: &str) -> Checked<()> {
+        self.held = None;
+        if !self.accepts_paste() { return Ok(()); }
+        let rows = self.page.window();
+        let col = self.column.ok_or("missing column")?;
+        let first = rows.iter().position(|r| r.id == self.selected).ok_or("invalid: paste focus")?;
+        let mut spec = self.model.spec.clone();
+        let block = self.range();
+        let area = block.unwrap_or(Range {
+            top: first, bottom: rows.len() - 1, left: col, right: spec.columns.len() - 1,
+        });
+        // The existing batch editor skips read-only columns. Restrict its
+        // input to the selected rectangle and resolve IDs before any writes.
+        spec.columns = spec.columns[area.left..=area.right].to_vec();
+        let ids: Vec<_> = rows[area.top..=area.bottom].iter().map(|row| row.id).collect();
+        let width = spec.columns.iter().filter(|c| c.editable).count();
+        if width == 0 {
+            self.rejected = Some("No editable columns in selection".into());
+            return Ok(());
+        }
+        if block.is_some() && (text.lines().count() != ids.len()
+            || text.lines().any(|line| line.split('\t').count() != width)) {
+            self.rejected = Some("Paste must match selected rows and editable columns".into());
+            return Ok(());
+        }
+        match self.history.paste_ids(&mut self.page, &spec, &ids, text) {
+            Ok(changed) => {
+                self.finish(if changed { "Pasted" } else { "No changes" });
+                self.selected = ids[0];
+                let offset = spec.columns.iter().position(|c| c.editable).ok_or("missing editable column")?;
+                self.column = self.page.window().iter().any(|r| r.id == self.selected)
+                    .then_some(area.left + offset);
+            }
+            Err(e) if e.reason == "rollback failed" => return Err(e.reason),
+            Err(mut e) => {
+                e.cell = e.cell.map(|(id, j)| (id, j + area.left));
+                self.rejected = Some(e);
+            }
+        }
         Ok(())
     }
 }

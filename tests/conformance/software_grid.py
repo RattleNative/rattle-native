@@ -1,6 +1,8 @@
 """Exercise table gestures on private Book and Session snapshots."""
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -105,3 +107,64 @@ assert all("selected" not in frames[i] for i in [6, 10, 15])
 assert "2 × 1 selected" in frames[5] and "2 × 1 selected" in frames[7]
 assert all("editing " not in f for f in frames)
 assert frames[2].count("#AFE3DC") == 2 and "dirty " not in frames[3]
+
+
+def paste(text):
+    return f"paste {len(text.encode())}\n{text}"
+
+
+block = ["press 500,260", "release 150,180"]
+values = paste("星圖\t12\r\nOcean\t11\r\n")
+frames, pages = replay("sorted-paste", [
+    *click(500), *click(500), *block, "blur", paste("one\t2"), paste("A\t2\nB\t0"), values,
+    "history undo", "history redo", "history undo", *block, paste("A\t2\nB"), "history redo",
+])
+assert all("Paste must match" in frames[i] for i in [8, 16])
+assert "minimum" in frames[9] and "#B62736 5" in frames[9]
+assert rows(frames[9]) == rows(frames[4]) and pages[9][0] == 0
+assert pages[10][0] == 66 and rows(frames[10])[-1] == ["星圖", "12", "397"]
+assert rows(frames[11]) == rows(frames[4]) == rows(frames[13])
+assert rows(frames[12]) == rows(frames[10]) == rows(frames[17])
+assert rust(out / "sorted-paste", ["search", "Day 73 星圖"]) == [["星圖", "12", "397"]]
+assert rust(out / "sorted-paste", ["search", "Day 72 Ocean"]) == [["Ocean", "11", "404"]]
+
+frames, pages = replay("filtered-paste", [
+    "tab", "edit commit Systems", "tab", "extend right", "extend down", values,
+    "history undo", "history redo", "history undo", "nav down", paste("New\t42"), "history redo",
+])
+assert [p[1] for p in pages[5:10]] == [13, 11, 13, 11, 13]
+assert rows(frames[7]) == rows(frames[5]) and "Nothing to redo" in frames[-1]
+assert rust(out / "filtered-paste", ["search", "Day 07 New"]) == [["New", "42", "859"]]
+
+frames, _ = replay("book-paste", [
+    "press 170,180", "release 730,230", values, "history undo", "history redo",
+], book, books)
+assert [r[1:] for r in rows(frames[3], 4)[:2]] == [["星圖", "Ada", "12"], ["Ocean", "Ada", "11"]]
+assert rows(frames[4], 4) == rows(frames[0], 4) and rows(frames[5], 4) == rows(frames[3], 4)
+
+# Fail the fourth write, after both text postings have changed.
+fault = out / "fault.sqlite3"
+with closing(sqlite3.connect(sessions.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(fault)) as db:
+    src.backup(db)
+    db.execute("""CREATE TRIGGER inject BEFORE UPDATE OF f1_minutes ON records
+                  WHEN NEW.id=894 BEGIN SELECT RAISE(ABORT,'stop'); END""")
+frames, _ = replay("rollback", [*block, values, "history undo"], db=fault)
+assert "invalid: SQLite store" in frames[3] and rows(frames[3]) == rows(frames[0])
+assert "Nothing to undo" in frames[4] and rust(out / "rollback") == rows(frames[0])
+assert not rust(out / "rollback", ["search", "Ocean"])
+assert rust(out / "rollback", ["search", "Day 01 Systems"]) == [["Systems 01", "25", "901"]]
+with closing(sqlite3.connect(out / "rollback/table/sessions.sqlite3")) as db:
+    assert db.execute("SELECT format FROM rsh_fts_ready WHERE source='records'").fetchone() == (version,)
+
+frames, _ = replay("limits", [
+    "nav down", "nav right", "nav right", paste("0"), "nav left", paste("1\t2"),
+    "end", paste("99\n98"), "paste-limit", "nav left", paste("Title\nhistory undo"),
+    "home", "activate", paste("a\t52"), "clear", "clear", paste("Orphan"),
+])
+for i, text in [(4, "No editable"), (6, "exceeds editable"), (8, "exceeds the loaded"),
+                (9, "exceeds table limit"), (11, "exceeds the loaded")]:
+    assert text in frames[i], (i, text)
+assert "paste-target" not in frames[14] and "paste-target" not in frames[-1]
+assert rust(out / "limits") == rows(frames[0])
+assert [sha256(path.read_bytes()).digest() for path in (books, sessions)] == original
+print("PASS atomic TSV, validation, failed fourth write, redo preservation, FTS5 and unchanged sources")
