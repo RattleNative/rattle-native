@@ -127,8 +127,7 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
         panel(out, Bounds { x: area.w / 2 - 18, y: 60, w: 36, h: 4 },
               ui.styles.get("marker", None).get("bg").unwrap_or(palette.primary), 2);
     }
-    let port = layout::scroll_area(items);
-    if maximum > 0 && port.is_none() {
+    if maximum > 0 {
         out.push_str(&format!("clip 0 72 {} {}\n", area.w, area.h - 72));
         let track = area.h - 88;
         let thumb = (track * track / (track + maximum)).max(24);
@@ -138,18 +137,17 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
     // Generated cells share the list's key, but are not named list nodes
     // or standalone buttons. Keep their fixed geometry and control palette.
     let cell = style::Style::default();
-    for (index, item) in items.iter().enumerate() {
-        // All static nodes precede virtual cells. Emit the existing single
-        // content clip at that boundary so the shell stays outside it.
-        if index == ui.mounted.len() {
-            if let Some(c) = port {
-                out.push_str(&format!("clip {} {} {} {}\n", c.x, c.y, c.w, c.h));
-                if maximum > 0 {
-                    let thumb = (c.h * c.h / (c.h + maximum)).max(24);
-                    let y = c.y + ((c.h - thumb) as i64 * scroll as i64 / maximum as i64) as i32;
-                    panel(out, Bounds { x: c.x + c.w - 5, y, w: 5, h: thumb }, palette.scrollbar, 2);
-                }
+    for item in items {
+        if item.kind == b'Z' {
+            let c = item.bounds;
+            let (scroll, maximum) = items[item.slot].scroll().unwrap();
+            out.push_str(&format!("clip {} {} {} {}\n", c.x, c.y, c.w, c.h));
+            if maximum > 0 {
+                let thumb = (c.h * c.h / (c.h + maximum)).max(24);
+                let y = c.y + ((c.h - thumb) as i64 * scroll as i64 / maximum as i64) as i32;
+                panel(out, Bounds { x: c.x + c.w - 5, y, w: 5, h: thumb }, palette.scrollbar, 2);
             }
+            continue;
         }
         let area = item.clip.unwrap_or(area);
         if matches!(item.kind, b'R' | b'U') || !visible(item.bounds, area) { continue; }
@@ -285,6 +283,7 @@ struct Scene {
     alternate: Option<style::Sheet>,
     disabled_key: Option<usize>,
     scroll_key: Option<usize>,
+    ports: layout::ScrollState,
     area: Bounds,
     items: Vec<Item>,
     keyboard: bool,
@@ -338,7 +337,7 @@ impl Scene {
         }
         let anchor = if previous == Some(self.area) { None } else { Some(self.items.as_slice()) };
         layout::arrange(&self.ui, self.area, self.keyboard, self.cell,
-            &mut self.scroll, &mut self.maximum, self.reveal, false, anchor, tree)
+            &mut self.scroll, &mut self.maximum, self.reveal, false, anchor, tree, &mut self.ports)
     }
 
     fn clear(&mut self) {
@@ -400,12 +399,12 @@ impl Scene {
             let (point, delta) = request.split_once(' ').ok_or("invalid: wheel")?;
             let (x, y) = coordinates(self.area, point)?;
             let dy = scroll_delta(delta)?;
-            if let Some(c) = layout::scroll_area(&self.items) {
-                if x < c.x || x >= c.x + c.w || y < c.y || y >= c.y + c.h { return Ok(()); }
+            if !self.ports.route(&self.items, self.ui.focus, Some((x, y)), "wheel", dy) {
+                if self.items.iter().any(|item| item.scroll().is_some()) { return Ok(()); }
+                self.scroll += dy;
             }
             self.hot = None;
             self.held = None;
-            self.scroll += dy;
             return Ok(());
         }
         let held = self.held.take();
@@ -458,16 +457,24 @@ impl Scene {
                 self.editor.edit(&mut self.ui, &format!("place {}", range), &self.items)?;
                 self.reveal = true;
             }
-            "home" => self.scroll = 0,
-            "end" => self.scroll = self.maximum,
-            "pageup" | "pagedown" => {
-                let page = layout::scroll_area(&self.items).map(|r| r.h - 24).unwrap_or(self.area.h - 96);
-                self.scroll += if line == "pageup" { -page } else { page };
+            "home" | "end" | "pageup" | "pagedown" => {
+                if !self.ports.route(&self.items, self.ui.focus, None, line, 0) {
+                    let page = self.area.h - 96;
+                    self.scroll = match line {
+                        "home" => 0,
+                        "end" => self.maximum,
+                        "pageup" => self.scroll - page,
+                        _ => self.scroll + page,
+                    };
+                }
             }
             _ => {
                 let (first, second) = line.split_once(' ').ok_or("invalid: gesture")?;
                 if first == "scroll" {
-                    self.scroll += scroll_delta(second)?;
+                    let dy = scroll_delta(second)?;
+                    if !self.ports.route(&self.items, self.ui.focus, None, first, dy) {
+                        self.scroll += dy;
+                    }
                 } else if first == "resize" {
                     self.reveal = self.keyboard;
                     let (w, h) = second.split_once(' ').ok_or("invalid: size")?;
@@ -524,22 +531,16 @@ impl Scene {
             }
         }
         let body = Bounds { y: 72, h: self.area.h - 72, ..self.area };
-        let port = layout::scroll_area(&next);
         let scrolled = previous != Some((self.area, self.scroll, self.maximum));
         let mut damage = if previous.map(|v| v.0) != Some(self.area) {
             out.push_str(&format!("viewport {} {}\n", self.area.w, self.area.h));
             vec![self.area]
         } else if self.theme != self.painted_theme {
             vec![self.area]
-        } else if port != layout::scroll_area(&self.items) || (scrolled && port.is_none()) {
+        } else if scrolled {
             vec![body]
         } else {
             let mut dirty = layout::damage(&self.items, &next, self.area.h);
-            if let Some(c) = port.filter(|_| scrolled) {
-                // The thumb moves too. Preserve unrelated edits outside the list.
-                dirty.retain(|r| r.x < c.x || r.y < c.y || r.x + r.w > c.x + c.w || r.y + r.h > c.y + c.h);
-                dirty.push(c);
-            }
             if self.editor.dirty {
                 if let Some(i) = self.editor.slot {
                     let r = next[i].bounds;
@@ -667,7 +668,7 @@ fn draw() -> Checked<()> {
         Some(row.key)
     } else { None };
     let theme = theme.unwrap_or(Theme::Light);
-    let mut scene = Scene { metrics, ui, theme, alternate, disabled_key, scroll_key, painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
+    let mut scene = Scene { metrics, ui, theme, alternate, disabled_key, scroll_key, ports: layout::ScrollState::default(), painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
         cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default(), painted_error: None };
     let mut out = String::new();
     scene.paint(&mut out, None)?;

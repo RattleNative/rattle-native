@@ -47,18 +47,67 @@ struct Rows {
     gap: i32,
     height: i32,
     extent: Option<i32>,
+    offset: i32,
 }
 
-// Reserve the remaining vertical space for one list. Each ancestor
+// Reserve the remaining vertical space for fill-height lists. Each ancestor
 // contributes its bottom padding before laying out its children.
 #[derive(Clone, Copy)]
 struct ScrollArea {
-    key: usize,
+    key: Option<usize>,
     bottom: i32,
 }
 
-pub fn scroll_area(items: &[Item]) -> Option<Bounds> {
-    items.iter().find(|i| i.kind == b'U' && i.rows.extent.is_some()).map(|i| i.bounds)
+impl Item {
+    pub fn scroll(&self) -> Option<(i32, i32)> {
+        if self.kind != b'U' { return None; }
+        self.rows.extent.map(|h| (self.rows.offset, (h - self.bounds.h).max(0)))
+    }
+}
+
+// Save only the last geometry of each static list, never its generated cells.
+// A screen can unmount a list while the viewport changes size.
+#[derive(Default)]
+pub struct ScrollState {
+    saved: std::collections::BTreeMap<usize, Item>,
+    active: Option<usize>,
+}
+
+impl ScrollState {
+    pub fn route(&mut self, items: &[Item], focus: Option<usize>, point: Option<(i32, i32)>,
+                 command: &str, delta: i32) -> bool {
+        let mut selected = None;
+        for item in items {
+            if item.scroll().is_none() { continue; }
+            let r = item.bounds;
+            if let Some((x, y)) = point {
+                if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h {
+                    selected = Some(item);
+                    break;
+                }
+            } else if focus == Some(item.key) {
+                selected = Some(item);
+                break;
+            } else if selected.is_none() || self.active == Some(item.key) {
+                selected = Some(item);
+            }
+        }
+        let Some(item) = selected else { return false; };
+        let (offset, limit) = item.scroll().unwrap();
+        let page = item.bounds.h - 24;
+        let next = match command {
+            "home" => 0,
+            "end" => limit,
+            "pageup" => offset - page,
+            "pagedown" => offset + page,
+            _ => offset + delta,
+        };
+        let mut moved = *item;
+        moved.rows.offset = next.clamp(0, limit);
+        self.saved.insert(item.key, moved);
+        self.active = Some(item.key);
+        true
+    }
 }
 
 impl Rows {
@@ -188,7 +237,7 @@ fn row_widths(limits: &[Limits], available: i32) -> Checked<(Vec<i32>, i32)> {
 }
 
 fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
-         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item], port: Option<ScrollArea>) -> Checked<i32> {
+         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item], port: ScrollArea) -> Checked<i32> {
     let columns = group.columns();
     let across = across && columns == 0;
     let mut slots = Vec::new();
@@ -262,7 +311,7 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
 }
 
 fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Limits], tracks: &[i32], depth: usize,
-              left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item], port: Option<ScrollArea>) -> Checked<i32> {
+              left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item], port: ScrollArea) -> Checked<i32> {
     let count = slots.len() as i32;
     let grid = !tracks.is_empty();
     let across = grid || !limits.is_empty();
@@ -305,7 +354,7 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
                 let min_h = (length(style, "min-h", 0) - 2 * pad).max(0);
                 2 * pad + place(ui, items, row.key, depth + 1, kind == b'R',
                     x + pad, y + pad, w - 2 * pad, style, min_h, viewport, measured,
-                    port.map(|p| ScrollArea { bottom: p.bottom - pad, ..p }))?
+                    ScrollArea { bottom: port.bottom - pad, ..port })?
             }
             b'U' => {
                 let template = &ui.form.templates[&row.id];
@@ -313,19 +362,19 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
                 let buttons = (template.cells.len() - template.column.max(1)) as i32;
                 // Leave at least 80 units per action, including the focus ring.
                 let inset = length(ui.styles.get("item", None), "padding", 0);
-                let local = port.filter(|p| p.key == row.key);
-                let inner = w - 2 * inset - if local.is_some() { GAP } else { 0 };
+                let local = port.key == Some(row.key) || style.get("overflow-y") == Some("auto");
+                let inner = w - 2 * inset - if local { GAP } else { 0 };
                 let stacked = viewport > 0 && buttons > 0 && inner / 6 < MIN_ACTION_WIDTH;
                 if inner < 60 || (stacked && inner < buttons * MIN_ACTION_WIDTH + (buttons - 1) * GAP) {
                     return Err("unsupported: narrow list");
                 }
                 let height = row_height(template.column, stacked) + 2 * inset;
                 if height > WINDOW.h - 94 { return Err("unsupported: oversized list item"); }
-                let mut rows = Rows { stacked, inset, gap: length(style, "gap", GAP), height, extent: None };
+                let mut rows = Rows { stacked, inset, gap: length(style, "gap", GAP), height, extent: None, offset: 0 };
                 let content = (n * rows.pitch() - rows.gap).max(0);
-                let h = if let Some(p) = local {
+                let h = if local {
                     rows.extent = Some(content);
-                    p.bottom - y
+                    length(style, "height", port.bottom - y)
                 } else { content };
                 items[slot].rows = rows;
                 h
@@ -404,7 +453,7 @@ fn row_height(column: usize, stacked: bool) -> i32 {
 
 // The list origin is already in viewport coordinates. Treat both intervals
 // as half-open and exclude the configured gap between rows.
-fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, offset: i32, bottom: i32, eager: bool) -> Checked<()> {
+fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, bottom: i32, eager: bool) -> Checked<()> {
     let template = &ui.form.templates[&base.id];
     let tasks = &ui.form.lists[&template.source];
     let leading = template.column.max(1);
@@ -412,8 +461,10 @@ fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, offset: i32, bottom
     let rows = base.rows;
     let (base, top_edge, bottom) = if rows.extent.is_some() {
         let r = base.bounds;
+        // Start a clipped group even when the viewport falls entirely in a gap.
+        items.push(Item { kind: b'Z', ..base });
         // Keep the scrollbar gutter stable when filtering removes the thumb.
-        let bounds = Bounds { y: r.y - offset, w: r.w - GAP, ..r };
+        let bounds = Bounds { y: r.y - rows.offset, w: r.w - GAP, ..r };
         (Item { bounds, clip: Some(r), ..base }, r.y, r.y + r.h)
     } else { (base, 72, bottom) };
     let card = !ui.styles.get("item", None).values.is_empty();
@@ -530,7 +581,7 @@ pub fn tab(ui: &mut Runtime, items: &[Item], cell: &mut (usize, usize), back: bo
 pub fn layout(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usize), scroll: &mut i32,
               maximum: &mut i32, reveal: bool, eager: bool) -> Checked<Vec<Item>> {
     let tree = geometry(ui, viewport, false, &[], None)?;
-    arrange(ui, viewport, keyboard, cell, scroll, maximum, reveal, eager, None, tree)
+    arrange(ui, viewport, keyboard, cell, scroll, maximum, reveal, eager, None, tree, &mut ScrollState::default())
 }
 
 // Horizontal constraints are independent of label heights. The software
@@ -540,7 +591,7 @@ pub fn geometry(ui: &Runtime, viewport: Bounds, responsive: bool, measured: &[It
     let margin = (viewport.w * 44 / 600).clamp(16, 44);
     let width = (viewport.w - 2 * margin).min(760);
     let left = (viewport.w - width) / 2;
-    let port = scroll_key.map(|key| ScrollArea { key, bottom: viewport.h - 24 });
+    let port = ScrollArea { key: scroll_key, bottom: viewport.h - 24 };
     let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0,
         if responsive { viewport.w as u32 } else { 0 }, measured, port)?;
     skip_to(ui, &mut items, ui.mounted.len());
@@ -557,31 +608,36 @@ fn anchored_offset(old: Rows, new: Rows, offset: i32) -> i32 {
 
 pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usize), scroll: &mut i32,
                maximum: &mut i32, reveal: bool, eager: bool, previous: Option<&[Item]>,
-               tree: (Vec<Item>, i32)) -> Checked<Vec<Item>> {
+               tree: (Vec<Item>, i32), ports: &mut ScrollState) -> Checked<Vec<Item>> {
     let (mut items, height) = tree;
-    if let Some(base) = items.iter().find(|item| item.rows.extent.is_some()) {
-        let r = base.bounds;
-        if items.iter().filter(|i| i.kind == b'U').count() != 1 {
-            return Err("unsupported: multiple scroll lists");
-        }
-        if height + 106 > viewport.h || r.h < base.rows.height {
-            return Err("unsupported: scroll area does not fit");
-        }
-        let limit = (base.rows.extent.unwrap() - r.h).max(0);
-        if let Some(before) = previous.and_then(|old| old.get(base.slot)) {
-            if before.key == base.key && before.rows.extent.is_some() && *maximum > 0 {
-                *scroll = if *scroll == *maximum { limit }
-                    else { anchored_offset(before.rows, base.rows, *scroll) };
+    if items.iter().any(|item| item.scroll().is_some()) {
+        let target = if reveal { focused(ui, &items, cell) } else { None };
+        for base in &mut items {
+            if base.kind != b'U' { continue; }
+            let Some((_, limit)) = base.scroll() else { return Err("unsupported: mixed scroll lists"); };
+            let r = base.bounds;
+            if height + 106 > viewport.h || r.h < base.rows.height {
+                return Err("unsupported: scroll area does not fit");
             }
-        }
-        *maximum = limit;
-        if reveal && ui.focus == Some(base.key) {
-            if let Some(target) = focused(ui, &items, cell) {
-                let y = target.bounds.y - r.y;
-                *scroll = (*scroll).clamp(y + target.bounds.h - r.h, y);
+            let mut offset = 0;
+            if let Some(before) = ports.saved.get(&base.key) {
+                let (old, maximum) = before.scroll().unwrap();
+                let resized = before.bounds.h != r.h || before.rows.pitch() != base.rows.pitch();
+                offset = if resized && maximum > 0 && old == maximum { limit }
+                    else { anchored_offset(before.rows, base.rows, old) };
             }
+            if let Some(item) = target {
+                if item.key == base.key {
+                    let y = item.bounds.y - r.y;
+                    offset = offset.clamp(y + item.bounds.h - r.h, y);
+                    ports.active = Some(base.key);
+                }
+            }
+            base.rows.offset = offset.clamp(0, limit);
+            ports.saved.insert(base.key, *base);
         }
-        *scroll = (*scroll).clamp(0, limit);
+        *scroll = 0;
+        *maximum = 0;
     } else {
         let limit = (height + 106 - viewport.h).max(0);
         if !reveal {
@@ -616,7 +672,7 @@ pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usi
     }
     for slot in 0..ui.mounted.len() {
         let base = items[slot];
-        if base.kind == b'U' { add_rows(ui, &mut items, base, *scroll, viewport.h, eager)?; }
+        if base.kind == b'U' { add_rows(ui, &mut items, base, viewport.h, eager)?; }
     }
     for item in &mut items {
         item.focused = (keyboard || item.kind == b'I') && ui.focus == Some(item.key)
@@ -642,6 +698,8 @@ pub fn damage(old: &[Item], new: &[Item], height: i32) -> Vec<Bounds> {
     for item in old.iter().chain(new.iter()) {
         if item.kind == 0 || item.bounds.y >= height || item.bounds.y + item.bounds.h <= 72 { continue; }
         if matches!(item.kind, b'R' | b'U') { continue; }
+        // A group marker changes when its offset, extent or viewport changes.
+        // Its rectangle covers the cells and the scrollbar together.
         let mut r = item.bounds;
         if let Some(c) = item.clip {
             let end = (r.y + r.h).min(c.y + c.h);

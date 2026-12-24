@@ -26,7 +26,8 @@ pub fn check(role: &str, rule: &Style, software: bool) -> Checked<()> {
             "row" | "column" if software && matches!(key.as_str(), "padding" | "align" | "justify" | "min-h") => true,
             "button" | "input" | "text" | "value" | "row" | "column"
                 if software && matches!(key.as_str(), "width" | "min-w" | "max-w" | "flex" | "grow" | "shrink") => true,
-            "list" if software => key == "gap",
+            "list" if software => matches!(key.as_str(), "gap" | "overflow-y")
+                || (key == "height" && rule.get("overflow-y") == Some("auto")),
             "item" if software => matches!(key.as_str(), "bg" | "padding" | "radius"),
             "panel" if software => key == "bg",
             "input" if software => matches!(key.as_str(), "bg" | "color" | "border" | "size" | "padding" | "radius"),

@@ -229,7 +229,10 @@ impl<R: BufRead> Frames<R> {
         canvas.clear_content();
         let mut damage = Vec::new();
         let mut slot = 0;
-        let mut clip = None;
+        let mut clips: Vec<Pixels> = Vec::new();
+        // Bound drawing work by the visible rows in each independent area.
+        let row_budget = |h: u32| 12 * (h.div_ceil(tokens::CONTROL_HEIGHT as u32) as usize + 1);
+        let mut limit = 64 * 3 + 8 + row_budget(vp.pixels.1);
         self.editing = None;
         self.fields.clear();
         loop {
@@ -251,26 +254,30 @@ impl<R: BufRead> Frames<R> {
                 damage.push(rect(coords, vp)?);
                 continue;
             }
-            if words[0] == "clip" && words.len() == 5 && slot > 0 && clip.is_none() {
-                clip = Some(rect(coords, vp)?);
+            if words[0] == "clip" && words.len() == 5 && slot > 0 {
+                // A new group replaces the previous clip. The producer emits
+                // disjoint list viewports after all static content.
+                let next = rect(coords, vp)?;
+                if clips.len() >= 64
+                    || clips.iter().any(|r| {
+                        r.x < next.x + next.w
+                            && next.x < r.x + r.w
+                            && r.y < next.y + next.h
+                            && next.y < r.y + r.h
+                    })
+                {
+                    return Err("invalid drawing command: overlapping or excess clips".into());
+                }
+                if !clips.is_empty() {
+                    limit += row_budget(next.h);
+                }
+                clips.push(next);
                 continue;
             }
-            // Bound the command count by viewport capacity, never list length.
-            // Allow 64 static nodes with border, fill and label, plus
-            // the fixed header, scrollbar and two focus bands.
-            if slot
-                >= 64 * 3
-                    + 8
-                    + 12 * (vp
-                        .pixels
-                        .1
-                        .div_ceil((tokens::CONTROL_HEIGHT + tokens::GAP) as u32)
-                        as usize
-                        + 1)
-            {
+            if slot >= limit {
                 return Err("too many drawing commands".into());
             }
-            let (b, coverage) = if let Some(clip) = clip {
+            let (b, coverage) = if let Some(&clip) = clips.last() {
                 clipped_rect(coords, clip)?
             } else {
                 let r = rect(coords, vp)?;
