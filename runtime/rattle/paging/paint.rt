@@ -50,6 +50,9 @@ impl View {
         // Leave room for the divider, label and direction indicator.
         (self.edges.len() > 2 && r.2 >= 80).then_some(Rect(r.0 + r.2 - 20, r.1 + 7, 22, 24))
     }
+    fn pin_button(&self) -> Option<Rect> {
+        self.accepts_paste().then_some(Rect(self.w - if self.restore().is_some() { 456 } else { 320 }, 12, 96, 36))
+    }
     fn restore(&self) -> Option<Rect> {
         (self.model.spec.columns.len() < self.declared.len()).then_some(Rect(self.w - 348, 12, 124, 36))
     }
@@ -123,6 +126,7 @@ impl View {
 
     pub fn hit(&self, point: &str) -> Checked<Hit> {
         let (x, y) = self.coordinates(point)?;
+        if self.pin_button().is_some_and(|r| r.contains(x, y)) { return Ok(Hit::Pin); }
         if self.restore().is_some_and(|rect| rect.contains(x, y)) { return Ok(Hit::ShowAll); }
         if self.search().contains(x, y) { return Ok(Hit::Search); }
         for undo in [true, false] {
@@ -165,6 +169,12 @@ impl View {
             title.fill(rect, "#D6F2EE", 7);
             title.commands.push_str(&format!("text {} #155C61 14 bold Show all ({})\n", rect.coords(), hidden));
         }
+        if let Some(rect) = self.pin_button() {
+            available -= 108;
+            let label = if self.column.is_some_and(|j| j < self.frozen) { "Unpin" } else { "Pin" };
+            title.fill(rect, "#D6F2EE", 7);
+            title.commands.push_str(&format!("text {} #155C61 14 bold {}\n", rect.coords(), label));
+        }
         title.label(Rect(LEFT, 4, available, 52), "#15263A", "22 bold", &self.model.title);
         title.label(Rect(self.w - 208, 4, 184, 52), "#11675D", "15 bold", &format!("{}{}", self.model.summary, self.page.total()));
         bands.push(title);
@@ -182,6 +192,9 @@ impl View {
         let mut head = Band::new(header);
         head.fill(header, "#213C53", 0);
         for (j, col) in self.model.spec.columns.iter().enumerate() {
+            if j < self.frozen {
+                head.fill(Rect(LEFT + self.edges[j], header.1, self.edges[j + 1] - self.edges[j], header.3), "#11675D", 0);
+            }
             if j > 0 {
                 head.fill(Rect(LEFT + self.edges[j] - 1, header.1 + 8, 2, header.3 - 16), "#89A3B9", 1);
             }
@@ -198,6 +211,10 @@ impl View {
                 }
             }
             head.label(r, "#FFFFFF", "14 bold", &col.header);
+        }
+        if let Some(Hit::Reorder(from, Some(to))) = self.held {
+            let edge = if from < to { self.edges[to + 1] - 4 } else { self.edges[to] };
+            head.fill(Rect(LEFT + edge, header.1, 4, header.3), "#89E8DB", 0);
         }
         bands.push(head);
         let range = self.range();

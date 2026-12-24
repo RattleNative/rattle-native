@@ -10,13 +10,14 @@ mod model;
 mod text;
 mod paint;
 mod actions;
+mod columns;
 
 use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
-    Header(usize), Hide(usize), ShowAll, Divider(usize, isize), Search, History(bool),
+    Header(usize), Reorder(usize, Option<usize>), Pin, Hide(usize), ShowAll, Divider(usize, isize), Search, History(bool),
     Cell(u64, usize), Dragging(u64, usize), Row(u64), Body, Outside,
 }
 
@@ -38,6 +39,7 @@ struct View {
     draft: String,
     notice: &'static str,
     held: Option<Hit>,
+    frozen: usize,
     edges: Vec<usize>,
     proportions: Vec<usize>,
     w: usize,
@@ -61,6 +63,7 @@ impl View {
         // An unfinished draft stays mounted until explicitly saved or cancelled.
         if self.cell.is_some() { return Ok(()); }
         match hit {
+            Hit::Pin => return self.pin(),
             Hit::Hide(j) => return self.columns(Some(j)),
             Hit::ShowAll => return self.columns(None),
             _ => {}
@@ -175,6 +178,11 @@ impl View {
         if let Some(point) = line.strip_prefix("move ") {
             let hit = self.hit(point)?;
             match self.held {
+                Some(Hit::Header(j)) | Some(Hit::Reorder(j, _)) if self.editor.slot.is_none() => {
+                    if hit != Hit::Header(j) || self.held != Some(Hit::Header(j)) {
+                        self.held = Some(Hit::Reorder(j, self.drop_target(j, hit)));
+                    }
+                }
                 Some(Hit::Divider(i, offset)) => self.drag_column(i, offset, point)?,
                 Some(down @ Hit::Cell(id, j)) | Some(down @ Hit::Dragging(id, j)) => {
                     if self.drag_cells(down, hit) { self.held = Some(Hit::Dragging(id, j)); }
@@ -192,6 +200,12 @@ impl View {
                 let hit = self.hit(arg)?;
                 if let Some(Hit::Divider(i, offset)) = held {
                     self.drag_column(i, offset, arg)?;
+                } else if let Some(Hit::Reorder(j, _)) = held {
+                    if let Some(to) = self.drop_target(j, hit) { self.move_column(j, to)?; }
+                } else if let Some(Hit::Header(j)) = held {
+                    // SDL may coalesce all drag samples into the release.
+                    if hit == Hit::Header(j) { self.click(hit)?; }
+                    else if let Some(to) = self.drop_target(j, hit) { self.move_column(j, to)?; }
                 } else if let Some(down) = held {
                     if !self.drag_cells(down, hit) && down == hit { self.click(hit)?; }
                 }
@@ -211,6 +225,13 @@ impl View {
             "blur" if self.cell.is_some() => self.edit("cancel")?,
             "blur" if self.editor.slot.is_some() => self.finish(READY),
             "blur" => {}
+            "pin-column" => self.pin()?,
+            "column-left" | "column-right" => {
+                if let Some(j) = self.column {
+                    let to = if op == "column-left" { j.saturating_sub(1) } else { j + 1 };
+                    if let Some(target) = self.drop_target(j, Hit::Header(to)) { self.move_column(j, target)?; }
+                }
+            }
             "hide-column" => {
                 if let Some(j) = self.column { self.columns(Some(j))?; }
             }
@@ -308,7 +329,7 @@ fn draw() -> Checked<()> {
     page.update("", 0)?;
     let mut view = View { declared: model.spec.columns.clone(), model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), selected: 0, column: None, anchor: None, rejected: None, cell: None,
-        draft: String::new(), notice: READY, held: None, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
+        draft: String::new(), notice: READY, held: None, frozen: 0, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
     loop {
         view.paint();

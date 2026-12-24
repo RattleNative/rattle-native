@@ -263,6 +263,35 @@ assert "▲" in frames[5] and "▲" not in frames[6] and pages[6][0] == 67
 assert all("value 97" in frame and len(headers(frame)) == 2 for frame in frames[8:13])
 assert "7 × 1 selected" in frames[-1] and pages[-1][1] == 13
 
+# Header drags reorder fields, while a click still sorts by the field key.
+# The same minutes cell remains focused after two independent moves.
+frames, pages = replay("move", [
+    "nav down", "nav right", "extend down", "press 500,135", "move 130,135",
+    "release 130,135", "copy", "nav up", "extend right", "copy", paste("63\tAtlas"),
+    "history undo", "history redo", *click(120), "press 120,135", "release 700,135",
+    *click(700), "nav right", "nav right", "column-left", "copy",
+], copies=["26\n", "25\tSystems 01\n", "63\n"])
+assert "#89E8DB" in frames[5] and "▲" not in frames[6] and "selected" not in frames[6]
+assert rows(frames[6])[0] == ["25", "Systems 01", "901"]
+assert rows(frames[11])[0] == ["63", "Atlas", "901"] and rows(frames[12]) == rows(frames[6])
+assert rows(frames[13]) == rows(frames[11]) and "▲" in frames[15] and "▲" in frames[17]
+assert "▼" in frames[19] and pages[17] == pages[15]
+assert rust(out / "move", ["search", "Day 01 Atlas"]) == [["Atlas", "63", "901"]]
+
+frames, _ = replay("pin", [
+    "nav down", "nav right", "pin-column", "copy", "column-right",
+    "press 120,135", "move 450,135", "release 450,135", "nav right", "pin-column",
+    "column-left", "copy", "hide-column", "show-columns", "copy", *click(550, 30),
+    "press 120,135", "move 450,135", "move 120,135", "release 120,135",
+    "press 120,135", "move 450,135", "blur", "release 450,135",
+    "activate", "pin-column", "column-right", "press 120,135", "release 450,135", "clear",
+], copies=["25\n", "Systems 01\n", "25\n"])
+assert rows(frames[3])[0] == ["25", "Systems 01", "901"] and "bold Unpin" in frames[3]
+assert rows(frames[8]) == rows(frames[3]) and "dirty " not in frames[5]
+assert rows(frames[11]) == rows(frames[0]) and rows(frames[14]) == rows(frames[3])
+assert "bold Pin" in frames[17] and all("▲" not in frame for frame in frames)
+assert all("value 25" in frame for frame in frames[26:31]) and rows(frames[-1]) == rows(frames[17])
+
 # Incremental SDL size notifications must not round away the chosen ratios.
 frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",
                                         *[f"resize {w} 600" for w in (841, 842, 843, 844, 840)]])

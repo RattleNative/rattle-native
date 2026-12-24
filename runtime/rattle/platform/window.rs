@@ -102,6 +102,9 @@ fn table_key(enabled: bool, key: Key, mods: Mod, repeat: bool) -> Option<&'stati
             Key::C if !shift && !repeat => Some("copy"),
             Key::V if !shift && !repeat => Some("paste"),
             Key::A if !shift && !repeat => Some("select-all"),
+            Key::P if !shift && !repeat => Some("pin-column"),
+            Key::Left if !shift => Some("column-left"),
+            Key::Right if !shift => Some("column-right"),
             Key::H if !repeat && shift => Some("show-columns"),
             Key::H if !repeat => Some("hide-column"),
             _ => None,
@@ -493,6 +496,14 @@ mod tests {
             assert_eq!(table_key(true, key, Mod::LSHIFTMOD, true), Some(command));
             assert_eq!(table_key(false, key, Mod::LSHIFTMOD, false), None);
         }
+        assert_eq!(table_key(true, Key::P, ctrl, false), Some("pin-column"));
+        assert_eq!(table_key(true, Key::P, ctrl, true), None);
+        assert_eq!(table_key(false, Key::P, ctrl, false), None);
+        assert_eq!(
+            table_key(true, Key::Right, ctrl, true),
+            Some("column-right")
+        );
+        assert_eq!(table_key(true, Key::Left, ctrl, true), Some("column-left"));
         assert_eq!(table_key(true, Key::H, ctrl, false), Some("hide-column"));
         assert_eq!(
             table_key(true, Key::H, ctrl | Mod::LSHIFTMOD, false),

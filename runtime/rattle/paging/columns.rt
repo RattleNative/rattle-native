@@ -1,0 +1,89 @@
+// Column order belongs to the window. IDs, sort keys and history entries
+// are independent of the order in which their fields appear.
+use crate::{Checked, Hit, View, READY};
+
+impl View {
+    pub fn drop_target(&self, from: usize, hit: Hit) -> Option<usize> {
+        let Hit::Header(to) = hit else { return None; };
+        (to != from && to < self.model.spec.columns.len()
+            && (from < self.frozen) == (to < self.frozen)).then_some(to)
+    }
+
+    pub fn pin(&mut self) -> Checked<()> {
+        if self.editor.slot.is_some() { return Ok(()); }
+        let Some(from) = self.column else { return Ok(()); };
+        let to = if from < self.frozen {
+            self.frozen -= 1;
+            self.frozen
+        } else {
+            if self.frozen == 3 {
+                self.rejected = Some("Up to three columns can be pinned".into());
+                return Ok(());
+            }
+            self.frozen += 1;
+            self.frozen - 1
+        };
+        self.move_column(from, to)
+    }
+
+    pub fn move_column(&mut self, from: usize, to: usize) -> Checked<()> {
+        if self.editor.slot.is_some() { return Ok(()); }
+        let cols = &mut self.model.spec.columns;
+        let focus = self.column.map(|i| cols[i].key.clone());
+        let field = cols.remove(from);
+        cols.insert(to, field);
+        self.column = focus.and_then(|key| cols.iter().position(|c| c.key == key));
+        // Leave holes for hidden fields so showing them keeps the user's order.
+        let mut visible = cols.iter();
+        for original in &mut self.declared {
+            if cols.iter().any(|c| c.key == original.key) {
+                *original = visible.next().ok_or("missing column")?.clone();
+            }
+        }
+        if !self.proportions.is_empty() {
+            let mut widths: Vec<_> = self.proportions.windows(2).map(|s| s[1] - s[0]).collect();
+            let width = widths.remove(from);
+            widths.insert(to, width);
+            for (i, width) in widths.iter().enumerate() {
+                self.proportions[i + 1] = self.proportions[i] + width;
+            }
+        }
+        self.finish(READY);
+        self.resize(self.w, self.h)
+    }
+
+    // Project the validated columns for all painting, hit testing and TSV
+    // operations. The query schema and the underlying records stay intact.
+    pub fn columns(&mut self, hide: Option<usize>) -> Checked<()> {
+        if self.editor.slot.is_some() { return Ok(()); }
+        let spec = &mut self.model.spec;
+        let focus = self.column.map(|i| spec.columns[i].key.clone());
+        if let Some(j) = hide {
+            if spec.columns.len() == 1 {
+                self.rejected = Some("Keep at least one column visible".into());
+                return Ok(());
+            }
+            if spec.sort.as_ref().is_some_and(|(key, _)| *key == spec.columns[j].key) {
+                if let Err(reason) = crate::sqlite::reorder(&mut self.page, None, self.selected) {
+                    self.rejected = Some(reason.into());
+                    return Ok(());
+                }
+                spec.sort = None;
+            }
+            spec.columns.remove(j);
+            if j < self.frozen { self.frozen -= 1; }
+        } else {
+            if spec.columns.len() == self.declared.len() { return Ok(()); }
+            let pins = &spec.columns[..self.frozen];
+            let mut restored = pins.to_vec();
+            restored.extend(self.declared.iter().filter(|c| !pins.iter().any(|p| p.key == c.key)).cloned());
+            spec.columns = restored;
+        }
+        self.column = focus.map(|key| spec.columns.iter().position(|c| c.key == key)
+            .unwrap_or_else(|| hide.unwrap_or(0).min(spec.columns.len() - 1)));
+        self.finish(READY);
+        self.proportions.clear();
+        self.resize(self.w, self.h)
+    }
+
+}

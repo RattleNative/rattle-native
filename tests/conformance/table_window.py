@@ -183,6 +183,18 @@ def sessions():
     compare("undone", "history undo")
     key("y", True)
     compare("redone", "history redo")
+    key("Down")
+    key("Right")
+    key("p", True)
+    compare("pinned", "nav down", "nav right", "pin-column")
+    copy("47\n")
+    send(run / "click", "250", "95", "510", "95")
+    compare("moved", "press 350,135", "move 714,135", "release 714,135")
+    send(run / "click", "392", "21")
+    compare("unpinned", "press 548,30", "release 548,30")
+    key("Right", True)
+    compare("reordered", "column-right")
+    copy("47\n")
 
 
 # Keep input devices connected across individual key and pointer injections.
