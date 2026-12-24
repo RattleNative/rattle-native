@@ -1,0 +1,199 @@
+//! Optional software drawing producer for the editable Book fixture.
+//! The input is read-only. Every process edits its own new SQLite backup.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+mod cache;
+mod sqlite;
+mod table;
+mod fixture;
+mod text;
+mod paint;
+
+use std::io::{self, BufRead, Read};
+type Checked<T> = Result<T, &'static str>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Hit { Search, History(bool), Cell(u64, usize), Row(u64), Body, Outside }
+
+const READY: &str = "Click a title or page count to edit";
+const EDIT: &str = "Enter to save  ·  Esc to cancel";
+
+struct View {
+    fixture: fixture::Fixture,
+    page: cache::Cache<sqlite::Books>,
+    history: sqlite::write::History,
+    editor: text::Editor,
+    query: String,
+    selected: u64,
+    cell: Option<(u64, usize)>,
+    draft: String,
+    notice: &'static str,
+    held: Option<Hit>,
+    w: usize,
+    h: usize,
+    previous: (usize, usize),
+    painted: Vec<paint::Band>,
+}
+
+impl View {
+    fn finish(&mut self, notice: &'static str) {
+        self.cell = None;
+        self.editor.forget("cell");
+        self.editor.focus(None, "", false);
+        self.draft.clear();
+        self.notice = notice;
+    }
+
+    fn click(&mut self, hit: Hit) -> Checked<()> {
+        // An unfinished draft stays mounted until explicitly saved or cancelled.
+        if self.cell.is_some() { return Ok(()); }
+        self.finish(READY);
+        match hit {
+            Hit::Search => self.editor.focus(Some(1), &self.query, false),
+            Hit::History(undo) => {
+                match self.history.replay(&mut self.page, undo) {
+                    Ok(Some(id)) => {
+                        self.selected = id;
+                        self.notice = if undo { "Undone" } else { "Redone" };
+                    }
+                    Ok(None) => self.notice = if undo { "Nothing to undo" } else { "Nothing to redo" },
+                    Err("rollback failed") => return Err("rollback failed"),
+                    Err(reason) => self.notice = reason,
+                }
+            }
+            Hit::Row(id) => self.selected = id,
+            Hit::Cell(id, j) => {
+                let row = self.page.window().iter().find(|r| r.id == id).ok_or("invalid: row")?;
+                self.draft = if j == 1 { row.data.title.clone() } else { row.data.pages.to_string() };
+                self.selected = id;
+                self.cell = Some((id, j));
+                self.editor.focus(Some(2), &self.draft, true);
+                self.notice = EDIT;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn edit(&mut self, op: &str) -> Checked<()> {
+        if self.editor.slot.is_none() { return Ok(()); }
+        if op == "submit" {
+            if self.editor.composing() { return Ok(()); }
+            if let Some((id, j)) = self.cell {
+                let spec = &self.fixture.spec;
+                let key = spec.columns[j].key.as_str();
+                match self.history.edit(&mut self.page, spec, &[(id, key, &self.draft)]) {
+                    Ok(changed) => self.finish(if changed { "Saved" } else { READY }),
+                    Err(e) if e.reason == "rollback failed" => return Err(e.reason),
+                    Err(e) => self.editor.error = Some(e.reason),
+                }
+            } else { self.finish(READY); }
+        } else if self.cell.is_some() {
+            if let Some(value) = self.editor.edit_text("cell", &self.draft, op)? { self.draft = value; }
+        } else if let Some(value) = self.editor.edit_text("query", &self.query, op)? {
+            self.page.update(&value, 0)?;
+            self.query = value;
+            self.selected = 0;
+        }
+        Ok(())
+    }
+
+    fn event(&mut self, line: &str) -> Checked<()> {
+        if let Some(point) = line.strip_prefix("move ") {
+            self.hit(point)?;
+            return Ok(());
+        }
+        let held = self.held.take();
+        let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
+        let visible = self.fixture.spec.visible as isize;
+        match op {
+            "press" => self.held = Some(self.hit(arg)?),
+            "release" => {
+                let hit = self.hit(arg)?;
+                if held == Some(hit) { self.click(hit)?; }
+            }
+            "place" => {
+                let (point, range) = arg.split_once(' ').ok_or("invalid: placement")?;
+                match self.hit(point)? {
+                    Hit::Search if self.cell.is_none() => self.click(Hit::Search)?,
+                    Hit::Cell(id, j) if self.cell == Some((id, j)) => {}
+                    _ => return Ok(()),
+                }
+                self.edit(&format!("place {}", range))?;
+            }
+            "edit" => self.edit(arg)?,
+            "clear" => self.finish(READY),
+            "blur" if self.cell.is_some() => self.edit("cancel")?,
+            "blur" => self.finish(READY),
+            "history" if arg == "undo" || arg == "redo" => {
+                if self.editor.slot.is_none() { self.click(Hit::History(arg == "undo"))?; }
+            }
+            "tab" | "backtab" if self.editor.slot == Some(1) => self.finish(READY),
+            "tab" | "backtab" => self.click(Hit::Search)?,
+            "resize" => {
+                let (w, h) = arg.split_once(' ').ok_or("invalid: resize")?;
+                self.resize(w.parse().map_err(|_| "invalid: width")?, h.parse().map_err(|_| "invalid: height")?)?;
+            }
+            "wheel" | "home" | "end" | "pageup" | "pagedown" => {
+                if self.cell.is_some() { return Ok(()); }
+                let delta = match op {
+                    "home" => isize::MIN,
+                    "end" => isize::MAX,
+                    "pageup" => -visible,
+                    "pagedown" => visible,
+                    _ => {
+                        let (point, raw) = arg.split_once(' ').ok_or("invalid: wheel")?;
+                        if !matches!(self.hit(point)?, Hit::Cell(_, _) | Hit::Row(_) | Hit::Body) { return Ok(()); }
+                        let n = raw.parse::<isize>().map_err(|_| "invalid: delta")?;
+                        if !(-4096..=4096).contains(&n) { return Err("invalid: delta"); }
+                        n.signum() * ((n.abs() + 47) / 48)
+                    }
+                };
+                self.page.update(&self.query, delta)?;
+            }
+            "activate" | "theme" | "leave" => {}
+            _ => return Err("invalid: table event"),
+        }
+        Ok(())
+    }
+}
+
+fn draw() -> Checked<()> {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().ok_or("missing fixture")?;
+    let format = args.next().ok_or("missing index format")?;
+    let dest = args.next().ok_or("missing edit directory")?;
+    if args.next().as_deref() != Some("--live") { return Err("expected --live"); }
+    let len = args.next().and_then(|s| s.parse::<usize>().ok()).ok_or("invalid: length")?;
+    if len > 4096 || args.next().is_some_and(|s| s != "--metrics") || args.next().is_some() {
+        return Err("invalid: table options");
+    }
+    let mut bundle = String::new();
+    io::stdin().take(len as u64).read_to_string(&mut bundle).map_err(|_| "invalid: UTF-8")?;
+    if bundle.len() != len || bundle.chars().any(|c| c != '\n' && c.is_control()) {
+        return Err("invalid: table bundle");
+    }
+    let fixture = fixture::parse(&bundle, true)?;
+    if fixture.placeholder.len() > 512 { return Err("invalid: placeholder"); }
+    let db = sqlite::write::copy(&path, &format, &dest)?.0;
+    let mut page = cache::Cache::new(db, fixture.spec.visible)?;
+    page.update("", 0)?;
+    let mut view = View { fixture, page, history: sqlite::write::History::new(),
+        editor: text::Editor::default(), query: String::new(), selected: 0, cell: None,
+        draft: String::new(), notice: READY, held: None, w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
+    view.resize(840, 600)?;
+    loop {
+        view.paint();
+        let mut line = String::new();
+        if io::stdin().lock().take(560).read_line(&mut line).map_err(|_| "invalid: event")? == 0 { return Ok(()); }
+        view.event(line.strip_suffix('\n').ok_or("invalid: event")?)?;
+    }
+}
+
+fn main() -> u8 {
+    match draw() {
+        Ok(()) => 0,
+        Err(reason) => { eprintln!("{}", reason); 2 }
+    }
+}

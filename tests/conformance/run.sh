@@ -83,6 +83,6 @@ if [[ ${1:-} == --window ]]; then
 elif [[ ${1:-} == --software-window ]]; then
     tests/conformance/software-window.sh "$run"
 elif [[ ${1:-} == --regression ]]; then
-    tests/conformance/paged.sh --regression-check 2>&1 | tee -a "$run/results.txt"
+    RATTLE_FRAME="$run/rattle-frame" tests/conformance/paged.sh --regression-check 2>&1 | tee -a "$run/results.txt"
     echo "PASS headless regression" | tee -a "$run/results.txt"
 fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-modes=(--window --edit --bench --bench-journals --bench-io --bench-wal --bench-passive
+modes=(--window --software --edit --bench --bench-journals --bench-io --bench-wal --bench-passive
        --bench-hybrid --bench-async-hybrid --bench-backpressure --bench-adaptive --bench-soak
        --bench-reclaim --bench-limits --recover-limit --retry-check --retention-check --schedule-check --segment-check
        --adaptive-retention-check --wal-check --regression-check)
@@ -30,7 +30,7 @@ python3 -I tests/conformance/build_reference.py "$run" tests/conformance/page_re
 # build has replaced build/rattle. Honor an explicit toolchain root.
 mode=${1:-}
 editable=false
-if [[ $mode == --edit || $mode == --bench* || $mode == --recover-limit || $mode == --*-check ]]; then editable=true; fi
+if [[ $mode == --edit || $mode == --software || $mode == --bench* || $mode == --recover-limit || $mode == --*-check ]]; then editable=true; fi
 if [[ $editable == true && -z ${RATTLE_ROOT:-} && -x ../rattle/rattle/build/stage5/rattle ]]; then
     stage=$(realpath ../rattle/rattle/build/stage5)
     export RATTLE_ROOT="$run/toolchain"
@@ -57,6 +57,24 @@ if [[ $editable == true ]]; then
     set -- --window
 fi
 python3 -I tests/conformance/paged.py "$run" "$@" | tee -a "$run/results.txt"
+if [[ $mode == --software || $mode == --regression-check ]]; then
+    node tsx/cli.mjs examples/book-grid.tsx "$run/rtnc" >"$run/book-grid.rshb"
+    cmp "$run/book-grid.rshb" "$run/editable.rshb"
+    runtime/rattle/paging/build.sh "$run/soft" --software
+    cp "$run/soft/desktop" "$run/book-software"
+    cp tests/conformance/book-demo.sh "$run/book-demo"
+    if [[ -n ${RATTLE_FRAME:-} ]]; then
+        cp "$RATTLE_FRAME" "$run/rattle-frame"
+    else
+        cargo build --locked --offline --no-default-features --features software-drawing \
+            --example rattle-frame -j 2 --target-dir "$run/target"
+        cp "$run/target/debug/examples/rattle-frame" "$run/"
+    fi
+    (cd "$run" && sha256sum soft/src/*.rt book-software book-demo book-grid.rshb rattle-frame &&
+        readelf -d book-software rattle-frame) >>"$run/versions.txt"
+    python3 -I tests/conformance/software_table.py "$run" | tee -a "$run/results.txt"
+    if [[ $mode == --software ]]; then exit 0; fi
+fi
 if [[ $mode == --edit || $mode == --regression-check ]]; then
     python3 -I tests/conformance/editable.py "$run" | tee -a "$run/results.txt"
 fi

@@ -11,6 +11,10 @@ pub fn load(file: &str, editing: bool) -> Checked<Fixture> {
     let mut bundle = String::new();
     std::fs::File::open(file).map_err(|_| "invalid: bundle file")?
         .take(4097).read_to_string(&mut bundle).map_err(|_| "invalid: UTF-8")?;
+    parse(&bundle, editing)
+}
+
+pub fn parse(bundle: &str, editing: bool) -> Checked<Fixture> {
     const OTHER: &str = "unsupported: expected read-only Book table";
     if bundle.len() > 4096 || bundle.contains('\0') { return Err("invalid: bundle"); }
     let lines: Vec<_> = bundle.lines().collect();
@@ -23,7 +27,7 @@ pub fn load(file: &str, editing: bool) -> Checked<Fixture> {
         || lines[11] != "N L Matches · {matches}" || lines[12] != "S 1:0:0 2:0:1 3:0:2" {
         return Err(OTHER);
     }
-    table::check_paging(&bundle)?;
+    table::check_paging(bundle)?;
     let mut spec = table::Table::parse(lines[10].strip_prefix("N G ").ok_or(OTHER)?)?;
     if spec.source != "books filter" || spec.signal != "selected" || spec.columns.len() != if editing { 4 } else { 3 }
         || spec.columns[0].key != "id" || spec.columns[1].key != "title" || spec.columns[2].key != "author"

@@ -1,0 +1,190 @@
+// The table has one clipped body. Compare the actual commands for each
+// disjoint band, including the selection and IME state of its active field.
+use crate::{View, Hit, Checked};
+
+const LEFT: usize = 24;
+const TOP: usize = 156;
+
+#[derive(Clone, Copy)]
+struct Rect(usize, usize, usize, usize);
+
+impl Rect {
+    fn contains(self, x: usize, y: usize) -> bool {
+        x >= self.0 && x < self.0 + self.2 && y >= self.1 && y < self.1 + self.3
+    }
+    fn coords(self) -> String { format!("{} {} {} {}", self.0, self.1, self.2, self.3) }
+}
+
+pub struct Band {
+    area: Rect,
+    commands: String,
+    editing: String,
+}
+
+impl Band {
+    fn new(area: Rect) -> Self { Self { area, commands: String::new(), editing: String::new() } }
+    fn fill(&mut self, r: Rect, color: &str, radius: usize) {
+        self.commands.push_str(&format!("fill {} {} {}\n", r.coords(), color, radius));
+    }
+    fn label(&mut self, r: Rect, color: &str, style: &str, text: &str) {
+        if !text.is_empty() {
+            self.commands.push_str(&format!("text-start {} {} {} {}\n", r.coords(), color, style, text));
+        }
+    }
+    fn field(&mut self, view: &View, r: Rect, key: usize, value: &str, placeholder: &str) {
+        let active = view.editor.slot == Some(key);
+        if active { view.editor.emit_text(&mut self.editing, key, value); }
+        let prefix = if active && view.editor.error.is_some() { "invalid-" } else { "" };
+        let (kind, text) = if value.is_empty() { ("hint", placeholder) } else { ("value", value) };
+        self.commands.push_str(&format!("{}field {} {} metrics 14 {} 6 colors #FFFFFF #15263A #C6D3DF {} {}\n",
+            prefix, r.coords(), key, (r.3 - 20) / 2, kind, text));
+    }
+}
+
+impl View {
+    fn width(&self) -> usize { self.w - LEFT * 2 - 12 }
+    fn body(&self) -> Rect { Rect(LEFT, TOP, self.width(), self.h - TOP - 52) }
+    fn search(&self) -> Rect { Rect(LEFT, 62, self.w - 244, 40) }
+    fn button(&self, undo: bool) -> Rect { Rect(self.w - if undo { 208 } else { 112 }, 62, 88, 40) }
+
+    fn row(&self, i: usize) -> Rect {
+        let body = self.body();
+        let edge = |n| TOP + n * body.3 / self.fixture.spec.visible;
+        Rect(LEFT, edge(i), body.2, edge(i + 1) - edge(i))
+    }
+
+    fn column(&self, row: Rect, i: usize) -> Rect {
+        let cols = &self.fixture.spec.columns;
+        let total: usize = cols.iter().map(|c| c.weight as usize).sum();
+        let start: usize = cols[..i].iter().map(|c| c.weight as usize).sum();
+        let x = row.2 * start / total;
+        let end = row.2 * (start + cols[i].weight as usize) / total;
+        Rect(LEFT + x + 10, row.1, end - x - 20, row.3)
+    }
+
+    pub fn resize(&mut self, w: usize, h: usize) -> Checked<()> {
+        // Reserve the field minimum and both insets even at the smallest
+        // negotiated window size. The presenter scales the logical surface.
+        let cols = &self.fixture.spec.columns;
+        let total: usize = cols.iter().map(|c| c.weight as usize).sum();
+        let lightest = cols.iter().map(|c| c.weight as usize).min().ok_or("missing column")?;
+        let minimum = (LEFT * 2 + 12 + (60 * total + lightest - 1) / lightest).max(640);
+        if minimum > 4096 { return Err("unsupported: narrow Book column"); }
+        self.w = w.clamp(minimum, 4096);
+        self.h = h.clamp(TOP + 52 + self.fixture.spec.visible * 38, 4096);
+        Ok(())
+    }
+
+    pub fn hit(&self, point: &str) -> Checked<Hit> {
+        let (x, y) = point.split_once(',').ok_or("invalid: point")?;
+        let x = x.parse::<usize>().map_err(|_| "invalid: x")?;
+        let y = y.parse::<usize>().map_err(|_| "invalid: y")?;
+        if x >= self.w || y >= self.h { return Err("invalid: point"); }
+        if self.search().contains(x, y) { return Ok(Hit::Search); }
+        for undo in [true, false] {
+            if self.button(undo).contains(x, y) { return Ok(Hit::History(undo)); }
+        }
+        if self.body().contains(x, y) {
+            for (i, row) in self.page.window().iter().enumerate() {
+                let r = self.row(i);
+                if !r.contains(x, y) { continue; }
+                for (j, col) in self.fixture.spec.columns.iter().enumerate() {
+                    if col.editable && self.column(r, j).contains(x, y) { return Ok(Hit::Cell(row.id, j)); }
+                }
+                return Ok(Hit::Row(row.id));
+            }
+            return Ok(Hit::Body);
+        }
+        Ok(Hit::Outside)
+    }
+
+    fn bands(&self) -> Vec<Band> {
+        let mut bands = Vec::new();
+        let mut title = Band::new(Rect(0, 0, self.w, 56));
+        title.label(Rect(LEFT, 4, self.w - 260, 52), "#15263A", "22 bold", &self.fixture.title);
+        title.label(Rect(self.w - 208, 4, 184, 52), "#11675D", "15 bold", &format!("Matches · {}", self.page.total()));
+        bands.push(title);
+        let mut search = Band::new(self.search());
+        search.field(self, self.search(), 1, &self.query, &self.fixture.placeholder);
+        bands.push(search);
+        for undo in [true, false] {
+            let rect = self.button(undo);
+            let mut button = Band::new(rect);
+            button.fill(rect, if self.cell.is_some() { "#637589" } else { "#165C59" }, 7);
+            button.commands.push_str(&format!("text {} #FFFFFF 14 bold {}\n", rect.coords(), if undo { "Undo" } else { "Redo" }));
+            bands.push(button);
+        }
+        let header = Rect(LEFT, 118, self.width(), TOP - 118);
+        let mut head = Band::new(header);
+        head.fill(header, "#213C53", 0);
+        for (j, col) in self.fixture.spec.columns.iter().enumerate() {
+            head.label(self.column(header, j), "#FFFFFF", "14 bold", &col.header);
+        }
+        bands.push(head);
+        let mut status = Band::new(Rect(0, self.h - 52, self.w, 52));
+        let end = self.page.first() + self.page.window().len();
+        let start = if end > 0 { self.page.first() + 1 } else { 0 };
+        status.label(Rect(LEFT, self.h - 52, 230, 52), "#354F65", "14 bold",
+            &format!("{}–{} of {}{}", start, end, self.page.total(), if self.page.indexed() { " · FTS5" } else { "" }));
+        let message = self.editor.error.unwrap_or(self.notice);
+        status.label(Rect(260, self.h - 52, self.w - 284, 52),
+            if self.editor.error.is_some() { "#B62736" } else { "#354F65" }, "14 normal", message);
+        bands.push(status);
+
+        let body = self.body();
+        let mut rail = Band::new(Rect(self.w - 28, TOP, 6, body.3));
+        rail.commands.push_str(&format!("clip {} {} {} {}\n", LEFT, TOP, body.2 + 16, body.3));
+        let visible = self.fixture.spec.visible;
+        let total = self.page.total();
+        if total > visible {
+            let h = (body.3 * visible / total).max(24);
+            let offset = (body.3 - h) * self.page.first() / (total - visible);
+            rail.fill(Rect(self.w - 28, TOP + offset, 6, h), "#638299", 3);
+        }
+        bands.push(rail);
+        for i in 0..visible {
+            let area = self.row(i);
+            let mut band = Band::new(area);
+            if let Some(row) = self.page.window().get(i) {
+                let bg = if self.selected == row.id { "#D6F2EE" } else if i % 2 == 0 { "#FFFFFF" } else { "#E7EEF4" };
+                band.fill(area, bg, 0);
+                let data = &row.data;
+                let values = [row.id.to_string(), data.title.clone(), data.author.clone(), data.pages.to_string()];
+                for (j, value) in values.iter().enumerate() {
+                    let r = self.column(area, j);
+                    if self.cell == Some((row.id, j)) {
+                        band.field(self, Rect(r.0, r.1 + (r.3 - 32) / 2, r.2, 32), 2, &self.draft, "Enter a value");
+                    } else {
+                        band.label(r, if j == 1 || j == 3 { "#105C60" } else { "#354F65" }, "14 normal", value);
+                    }
+                }
+            }
+            bands.push(band);
+        }
+        bands
+    }
+
+    pub fn paint(&mut self) {
+        let mut out = String::new();
+        let next = self.bands();
+        let full = self.previous != (self.w, self.h);
+        if full { out.push_str(&format!("viewport {} {}\n", self.w, self.h)); }
+        out.push_str("frame 0 #F3F7FA\n");
+        if full {
+            out.push_str(&format!("dirty 0 0 {} {}\n", self.w, self.h));
+        } else {
+            for (old, band) in self.painted.iter().zip(next.iter()) {
+                if old.commands != band.commands || old.editing != band.editing {
+                    out.push_str(&format!("dirty {}\n", band.area.coords()));
+                }
+            }
+        }
+        for band in &next { out.push_str(&band.editing); }
+        for band in &next { out.push_str(&band.commands); }
+        out.push_str("end\n");
+        self.previous = (self.w, self.h);
+        self.painted = next;
+        eprintln!("page {} {} {} {}", self.page.first(), self.page.total(), self.page.resident(), self.page.indexed() as u8);
+        print!("{}", out);
+    }
+}
