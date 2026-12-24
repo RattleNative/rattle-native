@@ -65,7 +65,11 @@ impl View {
     pub fn drag_column(&mut self, i: usize, offset: isize, point: &str) -> Checked<()> {
         let (x, _) = self.coordinates(point)?;
         let edge = (x as isize - offset - LEFT as isize).max(0) as usize;
-        self.edges[i] = edge.clamp(self.edges[i - 1] + 60, self.edges[i + 1] - 60);
+        let next = edge.clamp(self.edges[i - 1] + 60, self.edges[i + 1] - 60);
+        if next != self.edges[i] {
+            self.edges[i] = next;
+            self.proportions.clone_from(&self.edges);
+        }
         Ok(())
     }
 
@@ -79,7 +83,10 @@ impl View {
         if minimum > 4096 { return Err("unsupported: narrow table column"); }
         self.w = w.clamp(minimum, 4096);
         let width = self.width();
-        if self.edges.is_empty() {
+        // Recompute from the last explicit drag or declared weights. Never
+        // feed rounding or a temporary minimum width into the next resize.
+        if self.proportions.is_empty() {
+            self.edges.clear();
             let mut sum = 0;
             self.edges.push(0);
             for col in cols {
@@ -87,9 +94,9 @@ impl View {
                 self.edges.push(width * sum / total);
             }
         } else {
-            let old = self.edges[cols.len()];
+            let old = self.proportions[cols.len()];
             for i in 1..cols.len() {
-                let edge = (self.edges[i] * width + old / 2) / old;
+                let edge = (self.proportions[i] * width + old / 2) / old;
                 self.edges[i] = edge.clamp(self.edges[i - 1] + 60, width - (cols.len() - i) * 60);
             }
             self.edges[cols.len()] = width;

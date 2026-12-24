@@ -168,3 +168,8 @@ assert "paste-target" not in frames[14] and "paste-target" not in frames[-1]
 assert rust(out / "limits") == rows(frames[0])
 assert [sha256(path.read_bytes()).digest() for path in (books, sessions)] == original
 print("PASS atomic TSV, validation, failed fourth write, redo preservation, FTS5 and unchanged sources")
+
+# Incremental SDL size notifications must not round away the chosen ratios.
+frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",
+                                        *[f"resize {w} 600" for w in (841, 842, 843, 844, 840)]])
+assert headers(frames[2]) == headers(frames[-1])

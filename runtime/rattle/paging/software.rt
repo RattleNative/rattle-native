@@ -38,6 +38,7 @@ struct View {
     notice: &'static str,
     held: Option<Hit>,
     edges: Vec<usize>,
+    proportions: Vec<usize>,
     w: usize,
     h: usize,
     previous: (usize, usize),
@@ -278,7 +279,7 @@ fn draw() -> Checked<()> {
     page.update("", 0)?;
     let mut view = View { model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), selected: 0, column: None, anchor: None, rejected: None, cell: None,
-        draft: String::new(), notice: READY, held: None, edges: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
+        draft: String::new(), notice: READY, held: None, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
     loop {
         view.paint();
