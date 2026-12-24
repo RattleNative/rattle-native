@@ -29,6 +29,24 @@ def key(symbol, ctrl=False):
     send("wtype", "-s", "70", *args, "-s", "60")
 
 
+def paste(label, text):
+    # Both the clipboard owner and SDL run on the private compositor.
+    owner = subprocess.Popen(["wl-copy", "--foreground", "--type", "text/plain;charset=utf-8", text])
+    try:
+        for _ in range(50):
+            value = subprocess.run(["wl-paste", "--no-newline"], capture_output=True, timeout=3)
+            if value.returncode == 0 and value.stdout == text.encode():
+                break
+            time.sleep(.03)
+        else:
+            raise AssertionError("private clipboard mismatch")
+        key("v", True)
+        compare(label, f"paste {len(text.encode())}\n{text}")
+    finally:
+        owner.terminate()
+        owner.wait(timeout=5)
+
+
 def compare(label, *requests):
     events.extend(requests)
     # Generate the reference from a separate copy of the same fixture.
@@ -122,6 +140,23 @@ def sessions():
     key("Tab")
     key("Tab")
     compare("return", "tab", "tab")
+    key("Escape")
+    send(run / "click", "500", "95")
+    compare("sort", "clear", "press 700,135", "release 700,135")
+    send(run / "click", "295", "95", "325", "95")
+    compare("width", "press 413,135", "move 455,135", "release 455,135")
+    send(run / "click", "100", "126", "380", "172")
+    compare("range", "press 140,180", "move 532,245", "release 532,245")
+    send("wtype", "-s", "70", "-M", "Shift", "-k", "Up", "-m", "Shift", "-s", "60")
+    compare("shrink", "extend up")
+    send("wtype", "-s", "70", "-M", "Shift", "-k", "Down", "-m", "Shift", "-s", "60")
+    compare("extend", "extend down")
+    paste("rejected", "Map reading\t52\nCircuit lab\t0")
+    paste("pasted", "Map reading\t52\nCircuit lab\t47")
+    key("z", True)
+    compare("undone", "history undo")
+    key("y", True)
+    compare("redone", "history redo")
 
 
 # Keep input devices connected across individual key and pointer injections.

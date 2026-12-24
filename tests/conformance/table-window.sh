@@ -3,6 +3,9 @@
 set -euo pipefail
 fixtures=$(realpath "${1:?expected the paged software evidence directory}")
 cd "$(dirname "$0")/../.."
+for tool in wl-copy wl-paste wtype; do
+    command -v "$tool" >/dev/null || { echo "Missing Wayland test tool: $tool" >&2; exit 1; }
+done
 run=$(mktemp -d "$PWD/out/table-window.XXXXXX")
 echo "Window evidence: $run"
 flags=(--locked --offline --no-default-features --features software-window
