@@ -82,6 +82,29 @@ def check(run):
         assert f"frame {state} " in result[-1]
     print("PASS reflowed controls reject stale positions and honor half-open bounds")
 
+    # The same two labels switch tracks as the grid changes. A new row
+    # starts below the taller measured label, including the vertical gap.
+    grid = b"""RSH6 1 Grid
+Y row md:grid-cols=3 grid-cols=1 sm:grid-cols=2 gap=10
+Y text height=auto size=14
+Y @long md:col-span=2
+K 2 long
+N R
+N T A long line of text that wraps when the width of the first track is too narrow.
+N T Short
+N T Next
+S 1:0:0 2:1:1 3:1:2 4:1:3
+"""
+    frames, requests = verify(grid, ["resize 640 420", "resize 768 420", "resize 600 420"])
+    for frame, batch, widths in zip(frames, requests, [(512, 512, 512), (271, 271, 271),
+                                                      (450, 220, 220), (512, 512, 512)], strict=True):
+        assert batch.startswith(b"measure 3\n")
+        assert tuple(int(line.split()[0]) for line in batch.splitlines()[1:]) == widths
+        if widths[0] != 512:
+            height = int(re.search(r"text:wrap 44 82 \d+ (\d+) ", frame)[1])
+            assert f"text:wrap 44 {92 + height} {widths[2]} " in frame
+    print("PASS grid remeasurement at both breakpoints and row height after spanning")
+
     batch = b"""RSH6 1 Auto
 Y text height=auto padding=6 size=14
 Y @short line-clamp=3 weight=bold

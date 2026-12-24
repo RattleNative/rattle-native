@@ -55,7 +55,21 @@ def inputs(name, history, compare, resize):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "flex":
+        if name == "grid":
+            key("Tab")
+            check("focus", "tab")
+            compose("c你好", "edit commit 你好", "typed")
+            key("Tab")
+            check("active", "tab")
+            for width in (639, 640, 767, 768):
+                resize(width, 420)
+            key("F6")
+            check("dark", "theme toggle")
+            # The virtual mouse uses a 600 x 420 coordinate space.
+            subprocess.run([run / "click", "450", "230"], check=True, timeout=5)
+            check("clear", "press 576,230", "release 576,230")
+            resize(600, 420)
+        elif name == "flex":
             key("Tab")
             check("focus", "tab")
             note = ("東京 • A long day on the mountain trail. The rain stopped just before sunset. "
@@ -274,7 +288,7 @@ def exercise(name, steps):
     if name == "theme":
         demo = ["--theme=dark", "--demo-rows=10000"]
     path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
-    if name in ("semantic", "controls", "layout", "wrap", "flex"):
+    if name in ("semantic", "controls", "layout", "wrap", "flex", "grid"):
         demo = ["--theme-pair"]
         if name == "controls":
             demo.append("--disabled=clear")
@@ -349,7 +363,7 @@ def exercise(name, steps):
                 history.append(f"resize {w} {h}")
                 compare(len(history))
 
-            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex"):
+            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid"):
                 inputs(name, history, compare, resize)
                 assert children.read_text().split() == [child]
 
@@ -452,6 +466,7 @@ for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=ligh
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("grid", [])
     exercise("flex", [])
     exercise("wrap", [])
     exercise("layout", [])

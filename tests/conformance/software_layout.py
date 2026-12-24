@@ -215,3 +215,35 @@ frames, restored = draw(many, "backtab", "resize 320 420", "tab", "backtab", "re
 assert "fill 25 366 144 40 " in frames[2] and "fill 25 84 144 40 " in frames[3]
 assert restored == draw(many, "backtab")[1]
 print("PASS offscreen wrapped focus reveal and wide frame restoration")
+
+# The viewport drives both the outer grid and the Row inside each card.
+# Keep a focused action across both thresholds and compare a round trip.
+grid = (run / "grid.pair").read_bytes()
+typed = ["tab", "edit commit 你好"]
+widths = [320, 639, 640, 767, 768, 900, 768, 767, 640, 639, 320, 600]
+frames, restored = draw(grid, *typed, "tab", *(f"resize {w} 420" for w in widths), options=pair)
+# Input origin and width, followed by the focused button's origin and width.
+positions = {
+    320: (35, 286, 250, 35, 334, 250),
+    639: (56, 286, 527, 56, 334, 527),
+    640: (60, 234, 254, 326, 234, 254),
+    767: (60, 234, 317, 389, 234, 318),
+    768: (64, 210, 421, 501, 210, 203),
+    900: (90, 210, 474, 580, 210, 230),
+    600: (56, 286, 488, 56, 334, 488),
+}
+for width, frame in zip(widths, frames[4:], strict=True):
+    x, y, w, bx, by, bw = positions[width]
+    assert f"field {x} {y} {w} 40 " in frame and "value 你好" in frame, width
+    assert f"fill {bx} {by} {bw} 40 #101C33 " in frame, width
+assert "fill 60 166 520 56 " in frames[6]  # Full-width Completed at sm.
+assert restored == draw(grid, *typed, "tab", options=pair)[1]
+for point in ("500,220", "501,209", "704,220", "501,250", "330,240", "300,350", "501,210", "703,249"):
+    result = draw(grid, *typed, "resize 768 420", f"{point} {point}", options=pair)[0][-1]
+    cleared = point in ("501,210", "703,249")
+    assert ("hint Add a sprint note" in result) == cleared, point
+    assert ("value 你好" in result) != cleared, point
+cancelled, _ = draw(grid, *typed, "press 300,350", "resize 768 420", "release 550,230",
+                    "theme toggle", "backtab", "activate", options=pair)
+assert "value 你好" in cancelled[-3] and "hint Add a sprint note" in cancelled[-1]
+print("PASS nested grid breakpoints, span changes, focus, theme, click edges and resize cancellation")
