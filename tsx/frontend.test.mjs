@@ -186,6 +186,23 @@ test("nested list components keep independent styles and actions", async () => {
   assert.match(last, /@one.rows List .*#1 \[ \] "Left".*@two.rows List .*#2 \[x\] "Right"/s);
 });
 
+test("ScrollArea uses the existing paged table viewport and keeps its action key", async () => {
+  const expected = bundle((await translate("tests/conformance/editable.tsx", "tsrs")).source);
+  const file = join(temp, "book-grid.tsx");
+  const app = readFileSync("examples/book-grid.tsx", "utf8");
+  for (const engine of ["tsgo", "tsrs"]) {
+    assert.deepEqual(bundle((await translate("examples/book-grid.tsx", engine)).source), expected);
+    for (const [before, after, why] of [
+      [' paging="sqlite"', "", /SQLite paged DataTable/],
+      ['"flex-1"', '"h-32"', /visibleRows/],
+      ["<DataTable ", '<DataTable key="nested" ', /either ScrollArea or DataTable/],
+    ]) {
+      writeFileSync(file, app.replace(before, after));
+      await assert.rejects(translate(file, engine), why);
+    }
+  }
+});
+
 test("ScrollArea keeps one list key, rejects ambiguous wrappers and supports fixed heights", async () => {
   const file = join(temp, "ports.tsx");
   const initial = readFileSync("examples/streams.tsx", "utf8");

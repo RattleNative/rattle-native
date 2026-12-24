@@ -880,14 +880,18 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
     };
     if (tag === "ScrollArea") {
       const content = children.filter(isContent);
-      if (rootNode || item || part || content.length !== 1 || partTag(content[0]) !== "List")
-        fail(open, "ScrollArea requires a single List child");
+      const child = partTag(content[0]);
+      if (rootNode || item || part || content.length !== 1 || !["List", "DataTable"].includes(child))
+        fail(open, "ScrollArea requires a single List child or a paged DataTable");
       const key = take("key"), css = take("className");
       const size = css ? styleValues(css) : new Map();
       if (attrs.size || size.size > 1 || (size.size && size.get("flex") !== "1" &&
           !/^[1-9]\d*$/.test(size.get("height"))))
         fail(open, "ScrollArea accepts flex-1 or one fixed height");
-      // Keep the List slot, action key and screen condition intact.
+      // A paged table already has a viewport in RSH24. Preserve the table
+      // record and its key without adding a layout node or a style record.
+      if (child === "DataTable" && size.has("height"))
+        fail(open, "set visibleRows on a paged DataTable instead of a fixed height");
       element(content[0], lines, depth, false, undefined, undefined, { key, height: size.get("height") });
       return;
     }
@@ -914,7 +918,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
     const parts = (!picker && ["DropdownMenu", "Command", "Combobox"].includes(tag)) || (["Dialog", "Select"].includes(tag) && children.some(isContent))
       ? compoundParts(tag, children, open) : undefined;
     if (parts?.key && attrs.has("key")) fail(open, "give either " + tag + " or " + tag + "Trigger a key");
-    if (scroll?.key && attrs.has("key")) fail(open, "give either ScrollArea or List a key");
+    if (scroll?.key && attrs.has("key")) fail(open, "give either ScrollArea or " + tag + " a key");
     const keyNode = take("key") ?? parts?.key ?? scroll?.key,
       css = take("className");
     if (item) {
@@ -926,9 +930,11 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
     } else if (tag === "Checkbox" && !attrs.has("bind")) fail(open, "Checkbox is only available in a List template unless bound to a NumberSignal");
     let key = keyNode ? literal(keyNode) : "";
     if (keyNode && !/^[\w-]+$/.test(key)) fail(keyNode, "invalid Rattle Native key");
-    if (css || styled || parts?.props.size || scroll) {
+    if (scroll && tag === "DataTable" && !attrs.has("paging"))
+      fail(open, "ScrollArea requires a SQLite paged DataTable");
+    if (css || styled || parts?.props.size || (scroll && tag === "List")) {
       const props = resolveStyle(styled, take, css);
-      if (scroll) {
+      if (scroll && tag === "List") {
         if (props.has("height")) fail(open, "set height on ScrollArea");
         props.set("overflow-y", "auto");
         if (scroll.height) props.set("height", scroll.height);
