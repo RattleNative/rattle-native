@@ -55,18 +55,28 @@ def inputs(name, history, compare, resize):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "inbox":
+        if name in ("inbox", "scroll-area"):
+            if name == "scroll-area":
+                # A wheel over the pinned counts must not move the list.
+                subprocess.run([run / "click", "100", "250", "10"], check=True, timeout=5)
+                check("outside", "wheel 100,250 48")
+                subprocess.run([run / "click", "100", "300", "10"], check=True, timeout=5)
+                check("wheel", "wheel 100,300 48")
+                key("End")
+                check("last", "end")
             resize(900, 600)
             key("F6")
             check("dark", "theme toggle")
             resize(320, 420)
             resize(600, 420)
-            subprocess.run([run / "click", "100", "300"], check=True, timeout=5)
-            check("done", "press 100,300", "release 100,300")
-            key("End")
-            check("last", "end")
-            key("Home")
-            check("top", "home")
+            if name == "inbox":
+                subprocess.run([run / "click", "100", "300"], check=True, timeout=5)
+                check("done", "press 100,300", "release 100,300")
+                key("End")
+                check("last", "end")
+                key("Home")
+                check("top", "home")
+            # With a scroll area we can search directly at the bottom.
             subprocess.run([run / "click", "80", "150"], check=True, timeout=5)
             check("search", "place 80,150 0 0")
             compose("p10000", "edit preedit 5 10000", "pending")
@@ -328,7 +338,10 @@ def exercise(name, steps):
     if name == "theme":
         demo = ["--theme=dark", "--demo-rows=10000"]
     path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
-    if name in ("semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox"):
+    if name == "scroll-area":
+        demo = ["--theme-pair", "--demo-rows=10000", "--scroll-area=queue"]
+        path = fixtures / "inbox.pair"
+    elif name in ("semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox"):
         demo = ["--theme-pair"]
         if name == "inbox":
             demo.append("--demo-rows=10000")
@@ -405,7 +418,7 @@ def exercise(name, steps):
                 history.append(f"resize {w} {h}")
                 compare(len(history))
 
-            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox"):
+            if name in ("scroll-area", "draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox"):
                 inputs(name, history, compare, resize)
                 assert children.read_text().split() == [child]
 
@@ -498,16 +511,18 @@ bad = subprocess.run([host, producer], input=(fixtures / "form.rshb").read_bytes
                      capture_output=True, timeout=5)
 assert bad.returncode and b"unsupported: software bundle" in bad.stderr and b"ready" not in bad.stderr
 
-for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=light", "--theme=dark"]):
+for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=light", "--theme=dark"],
+              ["--scroll-area=queue", "--scroll-area=queue"]):
     bad = subprocess.run([host, producer, *flags], input=(fixtures / "counter.rshb").read_bytes(),
                          capture_output=True, timeout=5)
     assert bad.returncode and b"usage:" in bad.stderr and b"ready" not in bad.stderr
 
 # Keep one virtual keyboard connected between wtype calls. Disconnecting
 # the last keyboard would send a focus-loss event between every key.
-keyboard = subprocess.Popen(["wtype", "-s", "240000"])
+keyboard = subprocess.Popen(["wtype", "-s", "480000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("scroll-area", [])
     exercise("inbox", [])
     exercise("shell", [])
     exercise("grid", [])

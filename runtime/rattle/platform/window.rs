@@ -76,7 +76,7 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
     }
 }
 
-fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
+fn show(child: &mut Child, bundle: &[u8], scroll_area: bool) -> Result<()> {
     let mut input = child.stdin.take().ok_or("missing producer input")?;
     input.write_all(bundle)?;
     let mut frames = Frames::open(
@@ -217,14 +217,27 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                     None => continue,
                 }
             }
-            Event::MouseWheel { y, direction, .. } if y.is_finite() && y != 0.0 => {
+            Event::MouseWheel {
+                y,
+                direction,
+                mouse_x,
+                mouse_y,
+                ..
+            } if y.is_finite() && y != 0.0 => {
                 let lines = if direction == MouseWheelDirection::Flipped {
                     y
                 } else {
                     -y
                 };
                 let delta = (lines.abs() * 48.).round().clamp(1., 4096.) * lines.signum();
-                ("wheel", format!("scroll {}", delta as i32))
+                if scroll_area {
+                    let Some((x, y)) = point(mouse_x, mouse_y, logical, vp.size) else {
+                        continue;
+                    };
+                    ("wheel", format!("wheel {x},{y} {}", delta as i32))
+                } else {
+                    ("wheel", format!("scroll {}", delta as i32))
+                }
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
@@ -284,12 +297,13 @@ fn main() -> Result<()> {
         return Err("disable default features to select software drawing".into());
     }
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: rattle-window PATH_TO_SOFTWARE [--demo-rows=N] [--theme=light|dark] [--theme-pair] [--disabled=KEY] < input";
+    let usage = "usage: rattle-window PATH_TO_SOFTWARE [--demo-rows=N] [--theme=light|dark] [--theme-pair] [--disabled=KEY] [--scroll-area=KEY] < input";
     let producer = args.next().ok_or(usage)?;
     let mut demo = None;
     let mut theme = None;
     let mut pair = None;
     let mut disabled = None;
+    let mut scroll_area = None;
     for arg in args {
         let option = arg.to_str().ok_or(usage)?;
         if option.starts_with("--demo-rows=") && demo.is_none() {
@@ -298,6 +312,8 @@ fn main() -> Result<()> {
             pair = Some(arg);
         } else if option.starts_with("--disabled=") && disabled.is_none() {
             disabled = Some(arg);
+        } else if option.starts_with("--scroll-area=") && scroll_area.is_none() {
+            scroll_area = Some(arg);
         } else if theme.is_none()
             && option
                 .strip_prefix("--theme=")
@@ -323,11 +339,12 @@ fn main() -> Result<()> {
         .args(theme)
         .args(pair)
         .args(disabled)
+        .args(&scroll_area)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
     // Closing the request pipe ends the Rattle loop, including on SDL errors.
-    let result = show(&mut child, &bundle);
+    let result = show(&mut child, &bundle, scroll_area.is_some());
     let status = child.wait()?;
     result?;
     if !status.success() {
