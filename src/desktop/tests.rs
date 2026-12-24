@@ -804,6 +804,26 @@ fn scroll_view() -> View {
 }
 
 #[test]
+fn hidden_virtual_list_does_not_allocate_rows_or_leave_scroll_extent() {
+    let data = SCROLL_LIST
+        .replace("K 3 tasks", "Y column sm:display=none\nK 3 tasks")
+        .replace("N U tasks query", "N C\nN U tasks query")
+        .replace("3:0:2 4:0:3", "5:0:2 3:5:3 4:0:4");
+    let mut v = View::new(Runtime::load(&data).unwrap());
+    for i in 1..=120 {
+        v.ui.edit(0, &format!("Task {i}")).unwrap();
+        v.ui.submit(0).unwrap();
+    }
+    draw(&mut v, 639, 520);
+    assert!(v.max_scroll > 0.);
+    v.scroll = v.max_scroll;
+    draw(&mut v, 640, 520);
+    assert_eq!((v.scroll, v.max_scroll, v.hits.len()), (0., 0., 2));
+    draw(&mut v, 639, 520);
+    assert!(v.hits.len() > 2 && v.max_scroll > 0.);
+}
+
+#[test]
 fn virtual_rows_match_full_layout_at_edges_and_after_resize() {
     let mut view = scroll_view();
     let mut reference = scroll_view();
@@ -1358,6 +1378,31 @@ S 1:0:0 2:1:1 3:2:2 4:2:3 5:2:4 6:2:5 7:2:6 8:0:7 9:0:8
 A 0 4 clear name
 A 0 6 add n 1
 A 0 8 add n 10"#;
+
+#[test]
+fn responsive_visibility_releases_hidden_menu_and_dialog_content() {
+    let menu = POPUPS.replace("K 1 reset", "Y @menu sm:display=none\nK 1 reset");
+    let mut v = View::new(Runtime::load(&menu).unwrap());
+    draw(&mut v, 639, 610);
+    v.navigate(false, 610.);
+    v.navigate(false, 610.);
+    v.activate();
+    draw(&mut v, 639, 610);
+    assert!(v.ui.popup().is_some());
+    draw(&mut v, 640, 610);
+    assert!(v.ui.popup().is_none() && v.focus.is_none());
+
+    let dialog = COMPOUND.replace("K 1 edit", "Y column sm:display=none\nK 1 edit");
+    let mut v = View::new(Runtime::load(&dialog).unwrap());
+    draw(&mut v, 639, 500);
+    v.navigate(false, 500.);
+    v.activate();
+    draw(&mut v, 639, 500);
+    assert!(v.ui.dialog().is_some() && v.ime.is_some());
+    draw(&mut v, 640, 500);
+    assert!(v.ui.dialog().is_none() && v.ime.is_none());
+    assert_eq!(v.focused().unwrap().slot, 0);
+}
 
 #[test]
 fn compound_dialog_edits_in_place_and_restores_focus_at_fractional_scale() {
