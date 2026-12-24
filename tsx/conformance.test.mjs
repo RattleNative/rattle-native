@@ -4,6 +4,8 @@ import { createTranslator, translate } from "./frontend.mjs";
 
 // Check the inputs to rtnc even on hosts without a bootstrapped compiler.
 for (const [file, fragments] of [
+  ["examples/flex.tsx", ["height=auto line-clamp=4", "flex=1", "width=80 shrink=0",
+    "width=64 grow=1", "key note input note Where did you go?"]],
   ["examples/wrap.tsx", ["style @actions flex-wrap=wrap gap=8 align=center justify=end",
     "line-clamp=1", "line-clamp=2", "line-clamp=3", "key note input note Add a note"]],
   ["examples/controls.tsx", ["style @note bg=#FFFFFF color=#0F172A border=#DBE3ED",

@@ -5,6 +5,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).parent))
+from software_metrics import replay
+
 fixtures, run = map(Path, sys.argv[1:])
 assert Path(os.environ["XDG_RUNTIME_DIR"]) == run
 assert Path(os.environ["SWAYSOCK"]).parent == run
@@ -52,7 +55,32 @@ def inputs(name, history, compare, resize):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "wrap":
+        if name == "flex":
+            key("Tab")
+            check("focus", "tab")
+            note = ("東京 • A long day on the mountain trail. The rain stopped just before sunset. "
+                    "We followed the river and crossed the old bridge on our way back to the station.")
+            paste(note, "wide", f"edit commit {note}")
+            resize(320, 420)
+            key("z", "ctrl")
+            check("short", "edit undo")
+            key("y", "ctrl")
+            check("restored", "edit redo")
+            key("F6")
+            check("dark", "theme toggle")
+            key("Tab")
+            check("preview-focus", "tab")
+            key("Return")
+            check("full", "activate")
+            key("Tab")
+            check("edit", "tab")
+            key("Return")
+            check("back", "activate")
+            # The four-line excerpt puts Clear on the second vertical band.
+            subprocess.run([run / "click", "420", "304"], check=True, timeout=5)
+            check("clear", "press 224,304", "release 224,304")
+            resize(600, 420)
+        elif name == "wrap":
             key("Tab")
             check("focus", "tab")
             note = "山の旅 • A long afternoon in the mountains with wildflowers all along the trail to the river."
@@ -246,7 +274,7 @@ def exercise(name, steps):
     if name == "theme":
         demo = ["--theme=dark", "--demo-rows=10000"]
     path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
-    if name in ("semantic", "controls", "layout", "wrap"):
+    if name in ("semantic", "controls", "layout", "wrap", "flex"):
         demo = ["--theme-pair"]
         if name == "controls":
             demo.append("--disabled=clear")
@@ -272,8 +300,11 @@ def exercise(name, steps):
                 # Require the mapped surface before sending the next gesture.
                 path = run / f"{name}-{index}.png"
                 events = "".join(command + "\n" for command in history).encode()
-                commands = subprocess.check_output([producer, "--live", str(len(bundle)), *demo],
-                                                   input=bundle + events, timeout=5)
+                if name == "flex":
+                    commands = b"".join(replay(fixtures, bundle, history, *demo)[0])
+                else:
+                    commands = subprocess.check_output([producer, "--live", str(len(bundle)), *demo],
+                                                       input=bundle + events, timeout=5)
                 expected = subprocess.check_output([fixtures / "rattle-frame", "--check"],
                                                    input=commands, stderr=subprocess.PIPE, timeout=10)
                 expected = expected.split(b"\n", 3)[3]
@@ -318,7 +349,7 @@ def exercise(name, steps):
                 history.append(f"resize {w} {h}")
                 compare(len(history))
 
-            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap"):
+            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex"):
                 inputs(name, history, compare, resize)
                 assert children.read_text().split() == [child]
 
@@ -421,6 +452,7 @@ for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=ligh
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("flex", [])
     exercise("wrap", [])
     exercise("layout", [])
     exercise("controls", [])
