@@ -52,20 +52,37 @@ fn offset(mode: &str, spare: i32, index: i32, count: i32) -> i32 {
 // Fixed widths have identical lower and upper bounds. Share the remaining
 // space equally, redistributing space released by capped siblings. Searching
 // for the largest feasible share also handles mixed lower and upper bounds.
-fn row_widths(ui: &Runtime, parent: usize, available: i32) -> Checked<(Vec<i32>, i32)> {
-    let mut limits = Vec::new();
-    let mut constrained = false;
+struct Limits {
+    lo: i32,
+    hi: i32,
+    constrained: bool,
+}
+
+fn limits(ui: &Runtime, slot: usize, wrap: bool) -> Limits {
+    let row = &ui.mounted[slot];
+    let kind = ui.pool[row.id].kind;
+    let rule = ui.style(row.key, kind);
+    let fixed = length(rule, "width", 0);
+    if fixed > 0 { return Limits { lo: fixed, hi: fixed, constrained: true }; }
+    let hi = length(rule, "max-w", 4096);
+    let mut lo = length(rule, "min-w", 48.min(hi));
+    // A wrapped control must have room for its own padding on the chosen line.
+    if wrap {
+        let pad = length(rule, "padding", if kind == b'I' { tokens::FIELD_PADDING } else { 0 });
+        if matches!(kind, b'I' | b'B' | b'T') && pad > 0 { lo = lo.max(2 * pad + 8); }
+        if kind == b'I' { lo = lo.max(36); }
+        if kind == b'B' { lo = lo.max(16); }
+    }
+    Limits { lo, hi, constrained: rule.get("min-w").is_some() || rule.get("max-w").is_some() || lo > 48 }
+}
+
+fn row_widths(limits: &[Limits], available: i32) -> Checked<(Vec<i32>, i32)> {
     let mut minimum = 0;
-    for row in &ui.mounted {
-        if row.parent != parent { continue; }
-        let rule = ui.style(row.key, ui.pool[row.id].kind);
-        let fixed = length(rule, "width", 0);
-        let high = length(rule, "max-w", 4096);
-        let (lo, hi) = if fixed > 0 { (fixed, fixed) }
-            else { (length(rule, "min-w", 48.min(high)), high) };
-        constrained |= fixed > 0 || rule.get("min-w").is_some() || rule.get("max-w").is_some();
-        limits.push((lo, hi));
-        minimum += lo;
+    let mut constrained = false;
+    for limit in limits {
+        if limit.lo > limit.hi { return Err("unsupported: narrow layout"); }
+        minimum += limit.lo;
+        constrained |= limit.constrained;
     }
     if minimum > available { return Err("unsupported: narrow layout"); }
     let mut widths = Vec::new();
@@ -76,21 +93,21 @@ fn row_widths(ui: &Runtime, parent: usize, available: i32) -> Checked<(Vec<i32>,
         while low < high {
             let candidate = (low + high + 1) / 2;
             let mut used = 0;
-            for &(lo, hi) in &limits { used += candidate.clamp(lo, hi); }
+            for bound in limits { used += candidate.clamp(bound.lo, bound.hi); }
             if used <= available { low = candidate; } else { high = candidate - 1; }
         }
         share = low;
     }
     let mut spare = available;
-    for &(lo, hi) in &limits {
-        let w = share.clamp(lo, hi);
+    for bound in limits {
+        let w = share.clamp(bound.lo, bound.hi);
         widths.push(w);
         spare -= w;
     }
     // Unconstrained rows historically leave rounding pixels at the end.
     if constrained {
-        for (i, &(lo, hi)) in limits.iter().enumerate() {
-            if spare > 0 && lo <= share && share < hi {
+        for (i, bound) in limits.iter().enumerate() {
+            if spare > 0 && bound.lo <= share && share < bound.hi {
                 widths[i] += 1;
                 spare -= 1;
             }
@@ -101,20 +118,53 @@ fn row_widths(ui: &Runtime, parent: usize, available: i32) -> Checked<(Vec<i32>,
 
 fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
          across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool) -> Checked<i32> {
-    let count = ui.mounted.iter().filter(|row| row.parent == parent).count() as i32;
-    if count == 0 { return Ok(minimum); }
+    let mut slots = Vec::new();
+    let mut bounds = Vec::new();
+    let wrap = across && group.get("flex-wrap") == Some("wrap");
+    for (slot, row) in ui.mounted.iter().enumerate() {
+        if row.parent != parent { continue; }
+        slots.push(slot);
+        if across { bounds.push(limits(ui, slot, wrap)); }
+    }
+    if slots.is_empty() { return Ok(minimum); }
+    // Greedy line breaks use minimum widths. Each line independently shares
+    // spare pixels, aligns its subtrees and appends them in mounted order.
+    let gap = length(group, "gap", GAP);
+    let mut first = 0;
+    let mut height = 0;
+    let mut used = 0;
+    if wrap {
+        for (i, bound) in bounds.iter().enumerate() {
+            if i > first && used + bound.lo > width {
+                height += place_line(ui, items, &slots[first..i], &bounds[first..i], depth,
+                    left, top + height, width, group, 0, responsive)? + gap;
+                first = i;
+                used = 0;
+            }
+            used += bound.lo + gap;
+        }
+    }
+    let line_min = if first == 0 { minimum } else { 0 };
+    height += place_line(ui, items, &slots[first..], &bounds[first..], depth,
+        left, top + height, width, group, line_min, responsive)?;
+    Ok(height.max(minimum))
+}
+
+fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Limits], depth: usize,
+              left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool) -> Checked<i32> {
+    let count = slots.len() as i32;
+    let across = !limits.is_empty();
     let gap = length(group, "gap", GAP);
     let align = group.get("align").unwrap_or("start");
     let justify = group.get("justify").unwrap_or("start");
     let (widths, spare) = if across {
-        row_widths(ui, parent, width - gap * (count - 1))?
+        row_widths(limits, width - gap * (count - 1))?
     } else { (Vec::new(), 0) };
     let start = items.len();
     let mut height = 0;
     let mut advance = 0;
-    let mut index = 0;
-    for (slot, row) in ui.mounted.iter().enumerate() {
-        if row.parent != parent { continue; }
+    for (index, &slot) in slots.iter().enumerate() {
+        let row = &ui.mounted[slot];
         let kind = ui.pool[row.id].kind;
         let style = ui.style(row.key, kind);
         let pad = length(style, "padding", if kind == b'R' { 0 } else { PANEL_PADDING });
@@ -183,7 +233,6 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
         } else {
             height += bounds.h + gap;
         }
-        index += 1;
     }
     if !across { height -= gap; }
     let total = height.max(minimum);

@@ -200,6 +200,13 @@ impl Block {
                         _ => AlignItems::START,
                     }
                 }
+                "flex-wrap" => {
+                    s.flex_wrap = if v == "wrap" {
+                        FlexWrap::Wrap
+                    } else {
+                        FlexWrap::NoWrap
+                    }
+                }
                 "justify" => {
                     s.justify_content = match v.as_str() {
                         "center" => JustifyContent::CENTER,

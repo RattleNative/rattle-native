@@ -242,7 +242,11 @@ test("Tailwind resolves tokens, absolute lengths, hover and alignment", async ()
     justify: "between",
     width: "184",
   });
+  assert.equal(utilities("flex-wrap").get("flex-wrap"), "wrap");
+  assert.equal(utilities("flex-nowrap").get("flex-wrap"), "nowrap");
   for (const css of [
+    "flex-wrap-reverse",
+    "flex-wrap flex-nowrap",
     "not-a-class",
     "md:p-4",
     "opacity-50",
@@ -262,6 +266,7 @@ test("reject dynamic expressions and executable statements instead of evaluating
   for (const [expr, why] of [
     ['<Text className={"p-" + 2}>Hi</Text>', /single-line string/],
     ['<Text className="md:text-lg">Hi</Text>', /unsupported Tailwind/],
+    ['<Text className="flex-wrap">Hi</Text>', /flex-wrap requires a Row/],
     ['<Text className="w-fit">{n.value}</Text>', /w-fit requires a literal/],
     ["<Text>{n.value + 1}</Text>", /signal.value/],
     ["<Button onClick={() => { n.add(1); }}>Go</Button>", /zero-argument/],

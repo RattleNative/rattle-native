@@ -83,6 +83,7 @@ function convert(property, value, hover, dark) {
     ["end", "end"],
     ["center", "center"],
   ]);
+  if (property === "flex-wrap" && ["wrap", "nowrap"].includes(value)) return ["flex-wrap", value];
   if (property === "text-align")
     return ["text-align", value === "left" ? "start" : value === "right" ? "end" : align.get(value)];
   if (property === "align-items") return ["align", align.get(value)];

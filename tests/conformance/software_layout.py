@@ -50,6 +50,20 @@ assert boxes("justify=between gap=5", "width=71", "width=80", "width=90") == [
     (44, 82, 71, 32), (250, 82, 80, 32), (466, 82, 90, 32)]
 print("PASS fixed, minimum, maximum and shared widths, rounding and horizontal distribution")
 
+# The last pixel fits. One more forces the second child to the next line.
+assert boxes("flex-wrap=wrap", "width=252", "width=252") == [
+    (44, 82, 252, 32), (304, 82, 252, 32)]
+assert boxes("flex-wrap=wrap justify=end", "width=252", "width=253") == [
+    (304, 82, 252, 32), (303, 122, 253, 32)]
+assert boxes("flex-wrap=wrap gap=0", "min-w=180", "min-w=180", "min-w=180") == [
+    (44, 82, 256, 32), (300, 82, 256, 32), (44, 114, 512, 32)]
+assert boxes("flex-wrap=wrap gap=6 padding=8 justify=between",
+             "width=200", "width=80", "width=250", "width=100", "width=300") == [
+    (52, 90, 200, 32), (468, 90, 80, 32), (52, 128, 250, 32),
+    (448, 128, 100, 32), (52, 166, 300, 32)]
+assert boxes("flex-wrap=nowrap", "", "") == boxes("", "", "")
+print("PASS exact wrapping threshold, per-line shares, gap, padding and distribution")
+
 # Align an entire nested subtree, then position its child within the column.
 nested = b"""RSH6 1 Nested
 Y row align=end min-h=160 padding=8
@@ -76,7 +90,8 @@ narrow = row("gap=8", "width=200", "min-w=180")
 fallback, image = draw(narrow, "resize 320 420")
 assert "viewport " not in fallback[-1] and "dirty " not in fallback[-1]
 assert image == draw(narrow)[1]
-for invalid in [row("", "width=380", "min-w=180"), row("", "min-w=90 max-w=80"),
+for invalid in [row("flex-wrap=wrap", "width=513"), row("flex-wrap=reverse", ""),
+                row("", "flex-wrap=wrap"), row("", "width=380", "min-w=180"), row("", "min-w=90 max-w=80"),
                 row("", "width=80 min-w=90"), row("gap=256", "", "", ""),
                 row("", "width=1 border=#112233"), row("", "max-w=2 border=#112233")]:
     rejected = subprocess.run([producer], input=invalid, capture_output=True, timeout=5)

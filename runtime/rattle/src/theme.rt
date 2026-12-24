@@ -30,7 +30,7 @@ pub fn check(role: &str, rule: &Style, software: bool) -> Checked<()> {
             "canvas" | "marker" => key == "bg",
             "title" => matches!(key.as_str(), "color" | "weight" | "size"),
             "column" => matches!(key.as_str(), "padding" | "gap" | "bg" | "radius"),
-            "row" => key == "gap",
+            "row" => key == "gap" || (software && key == "flex-wrap"),
             "button" | "text" | "value" => matches!(key.as_str(), "bg" | "color" | "radius" | "size" | "weight"),
             _ => false,
         };

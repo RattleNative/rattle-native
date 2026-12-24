@@ -471,6 +471,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
         minHeight: "min-h",
         maxHeight: "max-h",
         textAlign: "text-align",
+        flexWrap: "flex-wrap",
       }),
     );
     for (const [selector, obj] of properties(n)) {
@@ -911,6 +912,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
     if (css || styled || parts?.props.size) {
       const props = resolveStyle(styled, take, css);
       if (parts) for (const [k, v] of parts.props) props.set(k, v);
+      if (props.has("flex-wrap") && tag !== "Row") fail(open, "flex-wrap requires a Row");
       if (props.get("width") === "fit-content") {
         if (!["Button", "Text"].includes(tag) || children.some(c =>
           c.kind !== K.JsxText && c.expression?.kind !== K.StringLiteral))

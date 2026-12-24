@@ -24,6 +24,36 @@ fn pointer_targets_share_layout_coordinates_at_different_scales() {
 }
 
 #[test]
+fn wrapped_buttons_keep_their_targets_after_resize() {
+    let data = "RSH6 1 Wrap
+G n 0
+Y row flex-wrap=wrap gap=8
+Y button width=160
+K 2 left
+K 3 right
+N R
+N B Left
+N B Right
+S 1:0:0 2:1:1 3:1:2
+A 0 1 add n 1
+A 0 2 add n 10";
+    let mut v = View::new(Runtime::load(data).unwrap());
+    for width in [600, 320, 600] {
+        draw(&mut v, width, 500);
+        let a = v.hits[0].bounds;
+        let b = v.hits[1].bounds;
+        assert_eq!(a.y == b.y, width == 600);
+        if width == 320 {
+            assert_eq!(a.x, b.x);
+            assert!(b.y >= a.y + a.h + 8.);
+        }
+        v.mouse = (b.x + 2., b.y + 2.);
+        assert_eq!(v.hit().unwrap().target, Target::Button("right".into()));
+    }
+    assert!(Runtime::load(&data.replace("row flex-wrap", "button flex-wrap")).is_err());
+}
+
+#[test]
 fn shared_controls_stay_in_place_when_a_screen_mounts_a_form() {
     let data = r#"RSH4 2 Navigation
 Q name "Initial"
