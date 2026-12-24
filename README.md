@@ -309,6 +309,26 @@ Use `grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3` on a Row or Column. Both th
 
 Rebuild the compiler and runtime together. The new layout properties use existing style records. Older readers reject them.
 
+#### Responsive app shell
+
+Run the [team workspace](examples/shell.tsx) in the [interactive software window](#interactive-software-window). Type an update, widen the window to 768 logical pixels, and choose **Preview** in the sidebar. Narrow the window and choose **Draft** in the toolbar to resume editing.
+
+```sh
+node tsx/cli.mjs examples/shell.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair
+```
+
+| Element | Classes | Result |
+| --- | --- | --- |
+| Toolbar | `md:hidden` | Two buttons share a row below 768. |
+| Sidebar | `hidden md:flex` | A Column stacks the same actions in the first grid track at 768 and above. |
+| Main card | `md:col-span-2` | A single editor fills the narrow view and spans two of three tracks in the wide view. |
+| Badge | `hidden sm:block` | The label appears at 640 without reserving space in the narrow header. |
+
+`hidden` removes a subtree from layout, text measurement, painting, pointer hits, and Tab order. To show it again, set an explicit display utility at a breakpoint. Use `flex` for the natural direction of a Row or Column, `grid` for a grid, and `block` to restore the native layout of a control. A child cannot override a hidden ancestor.
+
+Committed text and undo history survive a visibility change. A focused field that stays visible keeps focus. Hiding it ends composition and releases focus. Tab then starts at the first visible control, and Shift+Tab starts at the last. On the Rust desktop, Enter considers only visible submit actions. The software window still uses separate bundle versions for lists and styled screens.
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.

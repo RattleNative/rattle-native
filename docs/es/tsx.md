@@ -53,6 +53,8 @@ En el [diario de viaje](../../examples/flex.tsx), `flex-1` reparte el espacio a 
 
 En el [resumen del sprint](../../examples/grid.tsx), `grid-cols-1 sm:grid-cols-2 md:grid-cols-3` cambia la distribución a dos y tres columnas cuando la ventana alcanza los 640 y 768 píxeles lógicos de ancho, respectivamente. A los 640, `sm:col-span-full` reserva una fila para la última tarjeta. A los 768, `md:col-span-1` la coloca junto a las otras dos. Escribe una nota y cambia el ancho de la ventana para comprobar que se conservan el borrador y el foco.
 
+En el [espacio de trabajo del equipo](../../examples/shell.tsx), escribe una actualización y amplía la ventana hasta los 768 píxeles lógicos. La barra de herramientas (`md:hidden`) se oculta y aparece la barra lateral (`hidden md:flex`). Selecciona **Preview**, reduce el ancho y elige **Draft** para seguir editando el texto. La insignia usa `hidden sm:block` para aparecer a partir de los 640 píxeles. Los controles ocultos no ocupan espacio y la tecla Tab los omite.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

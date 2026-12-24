@@ -53,6 +53,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [スプリントの概要](../../examples/grid.tsx)では、`grid-cols-1 sm:grid-cols-2 md:grid-cols-3` を使い、ウィンドウ幅が 640 論理ピクセルに達すると 2 列に、768 で 3 列に切り替えます。640 では `sm:col-span-full` で最後のカードが 1 行を占め、768 では `md:col-span-1` で他の 2 枚と横に並びます。メモを入力してからウィンドウの幅を変え、入力内容とフォーカスが保たれることを確認してください。
 
+[チームのワークスペース](../../examples/shell.tsx)で近況を入力し、ウィンドウ幅を 768 論理ピクセルまで広げます。ツールバー（`md:hidden`）が隠れ、サイドバー（`hidden md:flex`）が表示されます。**Preview** を選び、幅を狭めて **Draft** に戻ると、入力した内容を引き続き編集できます。バッジは `hidden sm:block` で幅が 640 以上のときに表示されます。非表示の項目は場所を取らず、Tab キーの移動先からも外れます。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

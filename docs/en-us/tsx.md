@@ -53,6 +53,8 @@ In the [travel journal](../../examples/flex.tsx), use `flex-1` to share space fr
 
 In the [sprint overview](../../examples/grid.tsx), `grid-cols-1 sm:grid-cols-2 md:grid-cols-3` changes the layout at window widths of 640 and 768 logical pixels. At 640, `sm:col-span-full` gives the last card its own row. At 768, `md:col-span-1` puts it beside the other two. Type a note and resize the window to check that the draft and focus stay with the controls.
 
+In the [team workspace](../../examples/shell.tsx), type an update and widen the window to 768 logical pixels. The toolbar (`md:hidden`) gives way to the sidebar (`hidden md:flex`). Choose **Preview**, narrow the window, and choose **Draft**. The same editor keeps your text. The badge uses `hidden sm:block` to appear at 640. Hidden controls take no space and are skipped by Tab.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

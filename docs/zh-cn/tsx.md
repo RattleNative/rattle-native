@@ -53,6 +53,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [迭代概览](../../examples/grid.tsx)使用 `grid-cols-1 sm:grid-cols-2 md:grid-cols-3`，窗口宽度达到 640 和 768 逻辑像素时，依次切换为两列和三列。达到 640 时，`sm:col-span-full` 让最后一张卡片独占一行。达到 768 时，`md:col-span-1` 让它与前两张并排。试着输入笔记再调整窗口大小，确认草稿和焦点都会保留。
 
+在[团队工作区](../../examples/shell.tsx)输入近况，将窗口加宽到 768 逻辑像素。工具栏（`md:hidden`）会收起，侧边栏（`hidden md:flex`）会出现。点击 **Preview**，缩窄窗口后再点击 **Draft**，即可继续编辑。徽章使用 `hidden sm:block`，宽度达到 640 时才会显示。隐藏的控件不占空间，Tab 也会跳过它们。
+
 ## 用键盘操作组件
 
 在[多层菜单示例](../../examples/layers.tsx)中体验对话框内的菜单，或在[搜索示例](../../examples/search.tsx)中按 Ctrl+K 打开命令面板。这些带有预设样式的组件来自 `@rattlenative/ui`。
