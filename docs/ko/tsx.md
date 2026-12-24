@@ -67,6 +67,10 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 열 머리글을 클릭해 정렬하거나 경계선을 드래그해 양쪽 열의 너비를 조정하세요. [여러 셀에 붙여넣기](../../README.md#sorting-and-pasting-a-range)를 하려면 드래그하거나 Shift와 방향키로 범위를 선택한 뒤 Ctrl+V를 누르세요. 각 행에서 편집할 수 있는 열마다 값을 하나씩 입력하고 탭으로 구분합니다. Ctrl+Z로 한 번에 실행 취소할 수 있습니다.
 
+셀에 포커스가 있을 때 Shift를 누른 채 Page Up, Page Down, Home 또는 End를 누르면 여러 페이지에 걸쳐 선택할 수 있습니다. Ctrl+A로 조건에 맞는 모든 행을 선택합니다. Ctrl+C는 읽기 전용 열을 포함해 표시된 열의 값을 TSV 형식으로 복사합니다. 1,024행 또는 1 MiB를 초과하면 클립보드 내용이 그대로 유지됩니다. 한 번에 최대 32행까지 선택해 붙여넣을 수 있습니다.
+
+열 머리글의 **−** 버튼을 클릭하거나 Ctrl+H를 눌러 열을 숨깁니다. **Show all** 버튼을 클릭하거나 Ctrl+Shift+H를 누르면 모든 열이 다시 표시됩니다. 복사하거나 붙여넣을 때 숨긴 열은 건너뜁니다. 정렬 기준 열을 숨기면 원래 행 순서로 돌아갑니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

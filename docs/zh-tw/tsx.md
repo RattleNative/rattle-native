@@ -67,6 +67,10 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 點選表頭可排序，拖曳分隔線可調整相鄰欄寬。要[貼上多格資料](../../README.md#sorting-and-pasting-a-range)，可用滑鼠拖選或按 Shift 加方向鍵選取範圍，再按 Ctrl+V。每列以定位字元分隔各個值，依序對應選區內可編輯的欄位。按 Ctrl+Z 可整批復原。
 
+將焦點移到儲存格後，按住 Shift 搭配 Page Up、Page Down、Home 或 End 即可跨頁選取。Ctrl+A 選取所有符合篩選條件的列。Ctrl+C 會以 TSV 格式複製顯示中的欄位，包含唯讀欄位。超過 1,024 列或 1 MiB 時，剪貼簿內容會維持原樣。一次最多可貼上 32 列選取資料。
+
+點選表頭的 **−** 或按 Ctrl+H 可隱藏欄位。點選 **Show all** 或按 Ctrl+Shift+H 可還原所有欄位。複製和貼上都會略過隱藏欄位。隱藏排序欄位會還原資料來源的順序。
+
 ## 用鍵盤操作元件
 
 用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。

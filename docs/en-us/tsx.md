@@ -67,6 +67,10 @@ In [Study log](../../examples/session-grid.tsx), use the [arrow keys](../../READ
 
 Click a header to sort, or drag its divider to resize the neighboring columns. To [paste a range](../../README.md#sorting-and-pasting-a-range), drag between cells or use Shift+Arrow, then press Ctrl+V. Each row needs one tab-separated value per editable column in the selection. Ctrl+Z undoes the whole batch.
 
+With a cell focused, hold Shift and press Page Up, Page Down, Home or End to extend the selection across pages. Ctrl+A selects every matching row. Ctrl+C copies displayed values as TSV, including read-only cells. The clipboard stays unchanged above 1,024 rows or 1 MiB. Paste up to 32 selected rows at once.
+
+Click **−** on a header or press Ctrl+H to hide a column. **Show all** or Ctrl+Shift+H restores all columns. Hidden columns are skipped when copying and pasting. Hiding the sort column restores source order.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

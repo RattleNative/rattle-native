@@ -67,6 +67,10 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 点击表头可排序，拖动分隔线可调整相邻列宽。要[粘贴多格数据](../../README.md#sorting-and-pasting-a-range)，可用鼠标拖选或按 Shift 加方向键选择范围，再按 Ctrl+V。每行用制表符分隔各个值，依次对应选区内可编辑的列。按 Ctrl+Z 可整批撤销。
 
+将焦点移到单元格后，按住 Shift 并按 Page Up、Page Down、Home 或 End 即可跨页选择。Ctrl+A 选中所有符合筛选条件的行。Ctrl+C 以 TSV 格式复制显示的列，包括只读列。超过 1,024 行或 1 MiB 时，剪贴板内容保持不变。一次最多可粘贴 32 行选中数据。
+
+点击表头的 **−** 或按 Ctrl+H 可隐藏列。点击 **Show all** 或按 Ctrl+Shift+H 可恢复所有列。复制和粘贴都会跳过隐藏列。隐藏排序列会恢复数据源的顺序。
+
 ## 用键盘操作组件
 
 在[多层菜单示例](../../examples/layers.tsx)中体验对话框内的菜单，或在[搜索示例](../../examples/search.tsx)中按 Ctrl+K 打开命令面板。这些带有预设样式的组件来自 `@rattlenative/ui`。

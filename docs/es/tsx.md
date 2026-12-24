@@ -67,6 +67,10 @@ En el [registro de estudio](../../examples/session-grid.tsx), usa las [teclas de
 
 Haz clic en un encabezado para ordenar o arrastra la línea divisoria para ajustar el ancho de las columnas vecinas. Para [pegar un rango](../../README.md#sorting-and-pasting-a-range), selecciona las celdas con el ratón o con Mayús y las flechas y pulsa Ctrl+V. En cada fila, separa con tabuladores los valores de las columnas editables. Ctrl+Z deshace todo el lote.
 
+Con el foco en una celda, mantén pulsada Mayús y usa Re Pág, Av Pág, Inicio o Fin para ampliar la selección entre páginas. Ctrl+A selecciona todas las filas que coinciden con el filtro. Ctrl+C copia los valores de las columnas visibles en formato TSV, incluidas las de solo lectura. Si se superan las 1024 filas o 1 MiB, el portapapeles conserva su contenido. Puedes pegar hasta 32 filas seleccionadas a la vez.
+
+Haz clic en **−** en el encabezado o pulsa Ctrl+H para ocultar una columna. Para volver a mostrar todas las columnas, haz clic en **Show all** o pulsa Ctrl+Mayús+H. Las columnas ocultas se omiten al copiar y pegar. Al ocultar la columna de ordenación, se recupera el orden original.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

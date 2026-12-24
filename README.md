@@ -411,7 +411,13 @@ Both examples use the same Rattle executable. The `columns` array controls order
 
 #### Sorting and pasting a range
 
-In **Study log**, click **Session ID** to sort the full result set. Click again for descending order and a third time to restore source order. Drag the divider between **Subject** and **Minutes** to resize those columns. Widths last for the current window.
+In **Study log**, click **Session ID** to sort the full result set. Click again for descending order and a third time to restore source order. Drag the divider between **Subject** and **Minutes** to resize those columns. Widths last until the visible columns change or the window closes.
+
+Click **−** on a header or press Ctrl+H in a focused cell to hide the column. Narrow headers only support the shortcut. **Show all** or Ctrl+Shift+H restores the original columns and widths. At least one column stays visible. Hiding the sort column restores source order.
+
+To copy seven rows from a six-row viewport, focus the first subject and press Shift+Right, Shift+Page Down, then Ctrl+C. The clipboard contains two tab-separated fields per row in display order. Shift+Page Up, Shift+Home and Shift+End also extend the selection. Ctrl+A selects all matching rows and displayed columns.
+
+Copy includes read-only values and omits hidden columns. A selection larger than 1,024 rows or 1 MiB leaves the clipboard unchanged. To paste a copy back into the same range, select only editable columns before copying.
 
 Drag from the first subject to the second row's minutes, or focus the first subject and press Shift+Right and Shift+Down. Copy these two tab-separated rows and press Ctrl+V with the range selected.
 
@@ -420,7 +426,9 @@ Map reading	52
 Circuit lab	47
 ```
 
-Ctrl+Z restores all four cells together. Ctrl+Y reapplies them. Try replacing `47` with `0` and pasting again. The invalid cell is highlighted and no cells change. Each batch must fit the visible rows. Read-only columns are skipped. Inside a text field, Ctrl+V edits the draft.
+Ctrl+Z restores all four cells together. Ctrl+Y reapplies them. Try replacing `47` with `0` and pasting again. The status bar identifies the invalid row and column. No cells change.
+
+An explicit selection can span up to 32 rows for pasting. Supply one value per visible editable column in the selection on every line. From a single focused cell, a paste must fit the current page. In a text field, clipboard shortcuts apply to the text.
 
 #### Text input and live search
 
