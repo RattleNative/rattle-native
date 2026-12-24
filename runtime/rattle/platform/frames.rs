@@ -236,6 +236,10 @@ impl<R: BufRead> Frames<R> {
         let row_budget = |h: u32| 12 * (h.div_ceil(tokens::CONTROL_HEIGHT as u32) as usize + 1);
         let mut limit = 64 * 3 + 8 + row_budget(vp.pixels.1);
         self.editing = None;
+        // The same cell value can appear hundreds of times in a pasted
+        // rectangle. Shape identical single-line labels once per frame,
+        // including font fallback. Wrapped text also depends on geometry.
+        let mut labels = std::collections::HashMap::new();
         self.paste_target = false;
         self.fields.clear();
         loop {
@@ -330,8 +334,20 @@ impl<R: BufRead> Frames<R> {
                     let font = label_font(size, weight, label)?;
                     let run = if let Some(lines) = clamp {
                         paragraph(&context, label, font, b.w, lines, align)?
-                    } else {
+                    } else if clips.is_empty() {
                         context.layout(label, font)?
+                    } else {
+                        // label_font fixes the family and accepts integer sizes.
+                        let key = (font.size as u8, font.bold, (*label).to_owned());
+                        if let Some(run) = labels.get(&key) {
+                            TextRun::clone(run)
+                        } else {
+                            let run = context.layout(label, font)?;
+                            if labels.len() < 64 {
+                                labels.insert(key, run.clone());
+                            }
+                            run
+                        }
                     };
                     let (w, h) = run.size();
                     let x = match align {
