@@ -22,7 +22,7 @@ def click(x, y=136):
     return [f"press {x},{y}", f"release {x},{y}"]
 
 
-def replay(label, events, bundle=study, db=sessions):
+def replay(label, events, bundle=study, db=sessions, visible=6):
     payload = bundle + "".join(event + "\n" for event in events).encode()
     result = subprocess.run([run / "book-software", db, version, out / label, "--live", str(len(bundle))],
                             input=payload, capture_output=True, check=True, timeout=60)
@@ -34,7 +34,7 @@ def replay(label, events, bundle=study, db=sessions):
     assert frames.pop() == "" and len(frames) == len(events) + 1 == draw.stderr.count(b"frame ")
     pages = [tuple(map(int, line.split()[1:])) for line in result.stderr.decode().splitlines()]
     assert len(pages) == len(frames)
-    assert all(resident <= 3 * (8 if db == books else 6) for _, _, resident, _ in pages)
+    assert all(resident <= 3 * (8 if db == books else visible) for _, _, resident, _ in pages)
     print(f"PASS grid {label}  {len(frames)} incremental frames match full draws", flush=True)
     return frames, pages
 
@@ -173,3 +173,30 @@ print("PASS atomic TSV, validation, failed fourth write, redo preservation, FTS5
 frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",
                                         *[f"resize {w} 600" for w in (841, 842, 843, 844, 840)]])
 assert headers(frames[2]) == headers(frames[-1])
+
+# Exercise the largest viewport with every editable field at its byte limit.
+fields = [f"col{i:02}" for i in range(15)]
+wide = subprocess.check_output([run / "rtnc"], input=f"""title Wide table
+signal entries = collection Wide id:number,{','.join(k + ':string' for k in fields)}
+signal active = 0
+signal search = ""
+aggregate hits = count entries search - - all
+persist entries table
+input search Search
+pagedTable entries search|active 32|{'|'.join(k + '! 1 ' + k for k in fields)}|id 1 ID
+bind Rows {{hits}}
+""".encode(), timeout=10)
+root = out / "wide-source"
+subprocess.check_output([run / "reference", root, "--init"], input=wide, timeout=10)
+source = root / "table/entries.sqlite3"
+with closing(sqlite3.connect(source)) as db, db:
+    db.executemany("INSERT INTO records VALUES(" + ",".join(["?"] * 18) + ")",
+                   [(i + 1, i, 0, *(["x"] * 15)) for i in range(32)])
+    db.execute("UPDATE metadata SET last_id=32")
+value = "界" * 170 + "ab"
+matrix = ("\t".join([value] * 15) + "\r\n") * 32
+frames, _ = replay("wide", ["press 40,170", "release 960,1350", paste(matrix), "history undo", "history redo"],
+                   wide, source, visible=32)
+assert "32 × 16 selected" in frames[2]
+assert [f.count(value) for f in frames[3:]] == [480, 0, 480]
+assert rows(frames[0], 16) == rows(frames[4], 16)
