@@ -262,9 +262,11 @@ impl View {
                         n.signum() * ((n.abs() + 47) / 48)
                     }
                 };
+                let before = self.page.first();
                 self.page.update(&self.query, delta)?;
                 // Manual scroll cancels a selection whose anchor leaves the viewport.
-                if self.anchor.is_some_and(|a| !self.page.window().iter().any(|row| row.id == a.id)) {
+                if before != self.page.first()
+                    && self.anchor.is_some_and(|a| !self.page.window().iter().any(|row| row.id == a.id)) {
                     self.anchor = None;
                     self.column = None;
                 }

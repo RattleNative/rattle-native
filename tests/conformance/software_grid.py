@@ -229,6 +229,15 @@ assert "100000 × 4 selected" in frames[2] and pages[2][0] == 99992
 assert "Copy limit" in frames[3] and "Paste limit" in frames[4]
 assert "Copy limit" in frames[-1]
 
+# The error message must fit even if the header alone uses the label limit.
+long_header = study.replace(b"3 Minutes|", b"3 " + b"x" * 2048 + b"|")
+frames, _ = replay("long-header", [*across, paste(values7.replace("11", "0"))], long_header)
+assert "ID 901 · Column 2" in frames[-1] and "minimum" in frames[-1]
+
+# A wheel event at the edge cannot evict the anchor of an existing selection.
+frames, _ = replay("edge", ["nav down", "extend end", "wheel 140,180 48", "extend up"])
+assert "73 × 1 selected" in frames[3] and "72 × 1 selected" in frames[4]
+
 # Hide Minutes while ID is focused. Focus follows the same key as the
 # columns shift. A paste into a selection skips the read-only ID.
 frames, _ = replay("columns", [

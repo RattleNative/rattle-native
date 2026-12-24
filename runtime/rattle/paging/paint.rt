@@ -209,7 +209,13 @@ impl View {
         let summary;
         let message = if let Some(e) = &self.rejected {
             if let Some((id, j)) = e.cell {
-                summary = format!("ID {} · {} · {}", id, self.model.spec.columns[j].header, e.reason);
+                // A valid header can already fill the entire label budget.
+                let header = &self.model.spec.columns[j].header;
+                summary = if header.len() <= 24 {
+                    format!("ID {} · {} · {}", id, header, e.reason)
+                } else {
+                    format!("ID {} · Column {} · {}", id, j + 1, e.reason)
+                };
                 summary.as_str()
             } else { e.reason }
         } else if let Some(area) = range {
