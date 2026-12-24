@@ -4,6 +4,8 @@ import { createTranslator, translate } from "./frontend.mjs";
 
 // Check the inputs to rtnc even on hosts without a bootstrapped compiler.
 for (const [file, fragments] of [
+  ["examples/streams.tsx", ["style @all gap=8 overflow-y=auto", "style @results gap=8 overflow-y=auto",
+    "key all list tasks", "key results list tasks query", "checkbox {item.text}"]],
   ["examples/inbox.tsx", ["style item padding=4 radius=14", "style @queue gap=12", "md:col-span=3",
     "key queue list tasks query", "key add button push tasks draft", "checkbox {item.text}"]],
   ["examples/shell.tsx", ["md:display=none", "display=none md:display=flex", "display=none sm:display=block",

@@ -172,6 +172,8 @@ declare module "rsh" {
   export function App(props: { title: string; children: Children }): JSX.Element;
   /** A conditional group with no layout node. First appearance determines order. */
   export function Screen(props: { name: string; children: Children; key?: never; className?: never }): JSX.Element;
+  /** One virtual task list with an independent vertical viewport in the software window. */
+  export function ScrollArea(props: { children: JSX.Element }): JSX.Element;
   export function Row(props: { children: Children }): JSX.Element;
   export function Column(props: { children: Children }): JSX.Element;
   type Label = string | number | boolean;

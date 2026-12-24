@@ -861,7 +861,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
     return (parts.search ? "combo " : "choices ") + fields.join("|");
   }
 
-  function element(n, lines, depth, rootNode = false, item = undefined, part = undefined) {
+  function element(n, lines, depth, rootNode = false, item = undefined, part = undefined, scroll = undefined) {
     n = unwrap(n);
     if (depth > 18) fail(n, "JSX tree too deep");
     if (![K.JsxElement, K.JsxSelfClosingElement].includes(n.kind)) fail(n, "expected static JSX element");
@@ -878,6 +878,19 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
       attrs.delete(k);
       return expr;
     };
+    if (tag === "ScrollArea") {
+      const content = children.filter(isContent);
+      if (rootNode || item || part || content.length !== 1 || partTag(content[0]) !== "List")
+        fail(open, "ScrollArea requires a single List child");
+      const key = take("key"), css = take("className");
+      const size = css ? styleValues(css) : new Map();
+      if (attrs.size || size.size > 1 || (size.size && size.get("flex") !== "1" &&
+          !/^[1-9]\d*$/.test(size.get("height"))))
+        fail(open, "ScrollArea accepts flex-1 or one fixed height");
+      // Keep the List slot, action key and screen condition intact.
+      element(content[0], lines, depth, false, undefined, undefined, { key, height: size.get("height") });
+      return;
+    }
     if (tag === "Screen") {
       if (rootNode || scope || item || activeScreen)
         fail(open, "Screen must be in the App tree, outside other screens and list templates");
@@ -901,7 +914,8 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
     const parts = (!picker && ["DropdownMenu", "Command", "Combobox"].includes(tag)) || (["Dialog", "Select"].includes(tag) && children.some(isContent))
       ? compoundParts(tag, children, open) : undefined;
     if (parts?.key && attrs.has("key")) fail(open, "give either " + tag + " or " + tag + "Trigger a key");
-    const keyNode = take("key") ?? parts?.key,
+    if (scroll?.key && attrs.has("key")) fail(open, "give either ScrollArea or List a key");
+    const keyNode = take("key") ?? parts?.key ?? scroll?.key,
       css = take("className");
     if (item) {
       if (styled) fail(open, "styled components cannot be used inside list templates");
@@ -912,8 +926,13 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
     } else if (tag === "Checkbox" && !attrs.has("bind")) fail(open, "Checkbox is only available in a List template unless bound to a NumberSignal");
     let key = keyNode ? literal(keyNode) : "";
     if (keyNode && !/^[\w-]+$/.test(key)) fail(keyNode, "invalid Rattle Native key");
-    if (css || styled || parts?.props.size) {
+    if (css || styled || parts?.props.size || scroll) {
       const props = resolveStyle(styled, take, css);
+      if (scroll) {
+        if (props.has("height")) fail(open, "set height on ScrollArea");
+        props.set("overflow-y", "auto");
+        if (scroll.height) props.set("height", scroll.height);
+      }
       if (parts) for (const [k, v] of parts.props) props.set(k, v);
       if (props.get("height") === "auto" && tag !== "Text") fail(open, "h-auto requires Text");
       if (props.has("line-clamp") && tag !== "Text") fail(open, "line-clamp requires Text");
@@ -983,12 +1002,17 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
       if (!rootNode) lines.push([n.closingElement ?? open, "  ".repeat(depth) + "end"]);
     } else if (tag === "List") {
       const { items, grouped, columns, header } = dataSource(open, take, false);
+      if (scroll && (grouped || collections.has(items))) fail(open, "ScrollArea requires a task list");
       emit("list " + header);
       const row = rowTemplate(children, open);
-      element(row.body, lines, depth + 1, false, {
+      // The software virtualizer consumes row templates, even for one cell.
+      const single = scroll && ["Checkbox", "Text"].includes(partTag(unwrap(row.body)));
+      if (single) lines.push([open, "  ".repeat(depth + 1) + "row"]);
+      element(row.body, lines, depth + (single ? 2 : 1), false, {
         name: row.item, grouped, fields: grouped || [...columns, "done"],
         source: collections.has(items) ? items : undefined, commands: new Set(),
       });
+      if (single) lines.push([n.closingElement, "  ".repeat(depth + 1) + "end"]);
       lines.push([n.closingElement, "  ".repeat(depth) + "end"]);
     } else if (tag === "Checkbox" && !item) {
       emit("checkbox " + reference(take("bind", true)) + " " + text(children, n, tag));
@@ -1113,7 +1137,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
 
   function componentName(n) {
     const name = id(n);
-    if (["App", "Screen", "Row", "Column", "Text", "Checkbox", "List", "DataTable", "Button", "Input", "Value", "Progress", "BarChart", "LineChart", ...overlays, ...dialogParts, "DropdownMenu", "Command", "Combobox", ...menuParts].includes(name))
+    if (["App", "Screen", "ScrollArea", "Row", "Column", "Text", "Checkbox", "List", "DataTable", "Button", "Input", "Value", "Progress", "BarChart", "LineChart", ...overlays, ...dialogParts, "DropdownMenu", "Command", "Combobox", ...menuParts].includes(name))
       fail(n, "component name conflicts with a Rattle Native element");
     return name;
   }

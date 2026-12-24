@@ -186,6 +186,32 @@ test("nested list components keep independent styles and actions", async () => {
   assert.match(last, /@one.rows List .*#1 \[ \] "Left".*@two.rows List .*#2 \[x\] "Right"/s);
 });
 
+test("ScrollArea keeps one list key, rejects ambiguous wrappers and supports fixed heights", async () => {
+  const file = join(temp, "ports.tsx");
+  const initial = readFileSync("examples/streams.tsx", "utf8");
+  const translator = await createTranslator(file);
+  try {
+    for (const [before, after, why] of [
+      ['<List items=', '<List key="duplicate" items=', /either ScrollArea or List/],
+      ['key="all" className="flex-1"', 'key="all" className="gap-3"', /flex-1 or one fixed height/],
+      ['<List items=', '<CardTitle>Bad</CardTitle><List items=', /TS2746/],
+      ['<CardTitle>All tasks</CardTitle>', '<ScrollArea><CardTitle>Bad</CardTitle></ScrollArea>', /single List child/],
+      ['items={tasks} className="gap-2"', 'items={tasks} className="h-16"', /height on ScrollArea/],
+    ]) {
+      writeFileSync(file, initial.replace(before, after));
+      await assert.rejects(translator.build(), why);
+    }
+    writeFileSync(file, initial.replace('key="all" className="flex-1"', 'className="h-32"'));
+    const { source } = await translator.build();
+    assert.match(source, /style @__tw\d+ gap=8 overflow-y=auto height=128/);
+    const last = inspect(bundle(source), "@draft=First", "@add", "@results:toggle:1", "@summary", "@back")
+      .split("state 0").at(-1);
+    assert.equal(last.match(/#1 \[x\] "First"/g)?.length, 2);
+  } finally {
+    translator.close();
+  }
+});
+
 test("the styled inbox shares row identity, filters and counts with the Rust runtime", async () => {
   const bytes = bundle((await translate("examples/inbox.tsx", "tsrs")).source);
   const actions = ["@draft=First", "@add", "@draft=Next", "@add", "@queue:toggle:2", "@queue:up:2"];

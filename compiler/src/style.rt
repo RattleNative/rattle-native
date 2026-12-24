@@ -48,6 +48,7 @@ fn valid(name: &str, value: &str) -> bool {
         "bg" | "color" | "hover" | "border" | "accent" => color(value),
         "radius" | "padding" | "gap" => bounded(value, 0, 256),
         "size" => bounded(value, 8, 160),
+        "overflow-y" => value == "auto",
         "height" if value == "auto" => true,
         "width" | "height" | "min-w" | "max-w" | "min-h" | "max-h" => bounded(value, 1, 4096),
         "weight" => matches!(value, "normal" | "medium" | "semibold" | "bold"),
@@ -208,6 +209,9 @@ impl Style {
             }
             if prop == "height" && self.get("height") == Some("auto") && role != "text" {
                 return Err("automatic height requires text");
+            }
+            if prop == "overflow-y" && role != "list" {
+                return Err("overflow-y requires a list");
             }
             if prop == "line-clamp" && role != "text" {
                 return Err("line-clamp requires text");
