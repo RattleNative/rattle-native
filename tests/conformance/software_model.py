@@ -24,7 +24,7 @@ def command(dest, bundle=spec, source=database):
     return [run / "book-software", source, version, dest, "--live", str(len(bundle)), "--metrics"]
 
 
-def replay(name, events, bundle=spec, source=database):
+def replay(name, events, bundle=spec, source=database, *, title="Study log", summary="Sessions · ", size=6):
     data = bundle + "".join(e + "\n" for e in events).encode()
     result = subprocess.run(command(out / name, bundle, source), input=data,
                             capture_output=True, timeout=20, check=True)
@@ -37,9 +37,9 @@ def replay(name, events, bundle=spec, source=database):
     pages = [tuple(map(int, line.split()[1:])) for line in result.stderr.decode().splitlines()]
     assert len(pages) == len(frames)
     for frame, (offset, total, resident, _) in zip(frames, pages):
-        assert "Study log" in frame and f"Sessions · {total}\n" in frame
-        assert resident == min(18, total) and 0 <= offset <= max(total - 6, 0)
-    print(f"PASS Session {name}  {len(frames)} frames match full draws")
+        assert title in frame and f"{summary}{total}\n" in frame
+        assert resident == min(3 * size, total) and 0 <= offset <= max(total - size, 0)
+    print(f"PASS {title} {name}  {len(frames)} frames match full draws")
     return frames, pages
 
 
@@ -134,3 +134,31 @@ assert not any("editing " in frames[i] or focused(frames[i]) for i in (6, 7, 8, 
 assert focused(frames[16]) == ["Art"] and focused(frames[-1]) == ["25"]
 assert sha256(database.read_bytes()).digest() == original
 print("PASS keyboard boundaries, page reveal, stable edits, focus eviction and empty filters")
+
+# A third schema, unknown to the generated bindings. Use a different store,
+# no named keys, an out-of-order ID and more stored fields than visible cells.
+custom = subprocess.check_output([run / "rtnc"], input=b"""title Locations
+signal places = collection Location offset:number,id:number,display:string,zone:string,phone:string
+signal active = 0
+signal term = ""
+aggregate found = count places term - - all
+persist places lab
+input term Find a location
+pagedTable places term|active 3|display!required 5 City|offset!min=-720,max=840 3 UTC offset
+bind Locations {found}
+""", timeout=10)
+root = out / "custom-source"
+assert rust(root, "--init", bundle=custom) == [version]
+places = root / "lab/places.sqlite3"
+with closing(sqlite3.connect(places)) as db, db:
+    db.execute("INSERT INTO records VALUES(87,0,0,'Maple',60,'Code 101','Coastal')")
+    db.execute("UPDATE metadata SET last_id=87")
+assert rust(root, "--index", bundle=custom) == ["1"]
+frames, _ = replay("custom", ["nav down", "nav right", "activate", "edit commit -240", "edit submit",
+                              "nav left", "activate", "edit commit Birch", "edit submit",
+                              "history undo", "history redo"], custom, places,
+                   title="Locations", summary="Locations ", size=3)
+assert "normal Maple" in frames[10] and "normal Birch" in frames[11]
+assert rust(out / "custom", "--inspect", "term", "Birch Code 101 Coastal", bundle=custom) == [
+    "1\t1", "Birch\t-240"]
+print("PASS custom model, signed integer, alternate storage path and hidden fields")
