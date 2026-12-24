@@ -55,7 +55,32 @@ def inputs(name, history, compare, resize):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "shell":
+        if name == "inbox":
+            resize(900, 600)
+            key("F6")
+            check("dark", "theme toggle")
+            resize(320, 420)
+            resize(600, 420)
+            subprocess.run([run / "click", "100", "300"], check=True, timeout=5)
+            check("done", "press 100,300", "release 100,300")
+            key("End")
+            check("last", "end")
+            key("Home")
+            check("top", "home")
+            subprocess.run([run / "click", "80", "150"], check=True, timeout=5)
+            check("search", "place 80,150 0 0")
+            compose("p10000", "edit preedit 5 10000", "pending")
+            compose("c10000", "edit commit 10000", "filtered")
+            subprocess.run([run / "click", "500", "300"], check=True, timeout=5)
+            check("removed", "press 500,300", "release 500,300")
+            subprocess.run([run / "click", "80", "210"], check=True, timeout=5)
+            check("draft", "place 80,210 0 0")
+            compose("c站會 10000", "edit commit 站會 10000", "typed")
+            key("Return")
+            check("added", "edit submit")
+            subprocess.run([run / "click", "400", "100"], check=True, timeout=5)
+            check("summary", "press 400,100", "release 400,100")
+        elif name == "shell":
             for label in ("draft", "preview", "field"):
                 key("Tab")
                 check(label, "tab")
@@ -303,8 +328,10 @@ def exercise(name, steps):
     if name == "theme":
         demo = ["--theme=dark", "--demo-rows=10000"]
     path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
-    if name in ("semantic", "controls", "layout", "wrap", "flex", "grid", "shell"):
+    if name in ("semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox"):
         demo = ["--theme-pair"]
+        if name == "inbox":
+            demo.append("--demo-rows=10000")
         if name == "controls":
             demo.append("--disabled=clear")
         path = fixtures / f"{name}.pair"
@@ -378,7 +405,7 @@ def exercise(name, steps):
                 history.append(f"resize {w} {h}")
                 compare(len(history))
 
-            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid", "shell"):
+            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid", "shell", "inbox"):
                 inputs(name, history, compare, resize)
                 assert children.read_text().split() == [child]
 
@@ -481,6 +508,7 @@ for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=ligh
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("inbox", [])
     exercise("shell", [])
     exercise("grid", [])
     exercise("flex", [])
