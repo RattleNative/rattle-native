@@ -249,6 +249,25 @@ def portfolio():
     compare("clear-filters", "press 548,80", "release 548,80")
 
 
+def reopen():
+    # The reference starts fresh and reconstructs only the saved appearance.
+    # The real window must load it without any injected layout gestures.
+    events.clear()
+    with (fixtures / "portfolio-grid.rshb").open("rb") as src, log.open("ab") as output:
+        proc = subprocess.Popen([run / "rattle-window", fixtures / "portfolio-demo"], stdin=src, stderr=output)
+        try:
+            compare("reopened", "nav down", "pin-column", "clear")
+            send("wtype", "-M", "ctrl", "-M", "Shift", "-k", "r", "-m", "Shift", "-m", "ctrl")
+            compare("reset", "reset-layout")
+            send("swaymsg", "-q", f"[pid={proc.pid}] kill")
+            assert proc.wait(timeout=5) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+    print("PASS reopened column layout and Ctrl+Shift+R reset")
+
+
 # Keep input devices connected across individual key and pointer injections.
 keyboard = subprocess.Popen(["wtype", "-s", "120000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
@@ -261,6 +280,8 @@ try:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
+    if name == "portfolio":
+        reopen()
 finally:
     pointer.stdin.close()
     keyboard.terminate()

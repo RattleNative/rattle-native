@@ -287,7 +287,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 let request = match editor {
                     Some(e) if key != Key::F6 => editing::key(e, key, keymod, repeat, &clipboard),
                     None if frames.table
-                        && key == Key::F
+                        && matches!(key, Key::F | Key::R)
                         && !repeat
                         && keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD)
                         && keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)
@@ -295,7 +295,14 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                             Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD,
                         ) =>
                     {
-                        Some("clear-filters".into())
+                        Some(
+                            if key == Key::R {
+                                "reset-layout"
+                            } else {
+                                "clear-filters"
+                            }
+                            .into(),
+                        )
                     }
                     None => match table_key(frames.paste_target, key, keymod, repeat) {
                         Some("paste") => clipboard.clipboard_text().ok().map(|s| table_paste(&s)),

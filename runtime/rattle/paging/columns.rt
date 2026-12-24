@@ -59,7 +59,7 @@ impl View {
                 *original = visible.next().ok_or("missing column")?.clone();
             }
         }
-        if self.overflow() > 0 {
+        if self.overflow() > 0 || self.proportions.len() != self.edges.len() {
             // A projection can move a field beyond the last physical slot.
             self.proportions.clear();
         } else if !self.proportions.is_empty() {

@@ -1,0 +1,152 @@
+// Optional per-collection preferences. The bundle supplies every column
+// definition. Only keys, visibility, pin count and divider positions persist.
+use crate::{Checked, Hit, READY, View, table::Column};
+use std::fs::{self, File, logged::Logged};
+use std::io::{Read, Write};
+
+const INVALID: &str = "Layout ignored · Ctrl+Shift+R to reset";
+const FAILED: &str = "Could not save column layout";
+
+pub struct Layout {
+    path: Option<String>,
+    temp: String,
+    defaults: Vec<Column>,
+    signature: String,
+    invalid: bool,
+    last: String,
+}
+
+pub struct Saved {
+    pub declared: Vec<Column>,
+    pub visible: Vec<Column>,
+    pub frozen: usize,
+    pub widths: Vec<usize>,
+}
+
+fn keys(columns: &[Column]) -> String {
+    columns.iter().map(|c| c.key.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+impl Layout {
+    pub fn new(dir: Option<String>, source: &str, dest: &str, defaults: &[Column]) -> Self {
+        let mut signature = format!("RTN1 {}", source);
+        for col in defaults {
+            signature.push_str(&format!(" {}:{}", col.key, if col.numeric { "n" } else { "s" }));
+        }
+        Self {
+            path: dir.map(|folder| format!("{}/{}.rtn-layout", folder, source)),
+            temp: format!("{}/layout.tmp", dest), defaults: defaults.to_vec(),
+            signature, invalid: false, last: String::new(),
+        }
+    }
+
+    fn fields(&self, line: &str) -> Checked<Vec<Column>> {
+        let mut fields: Vec<Column> = Vec::new();
+        for key in line.split(' ') {
+            let col = self.defaults.iter().find(|c| c.key == key).ok_or(INVALID)?;
+            if fields.iter().any(|c| c.key == key) { return Err(INVALID); }
+            fields.push(col.clone());
+        }
+        Ok(fields)
+    }
+
+    fn read(&self, path: &str) -> Checked<Option<Saved>> {
+        if !fs::exists(path).map_err(|_| INVALID)? { return Ok(None); }
+        if !fs::symlink_metadata(path).map_err(|_| INVALID)?.is_file() { return Err(INVALID); }
+        let mut data = String::new();
+        File::open(path).map_err(|_| INVALID)?.take(4097).read_to_string(&mut data).map_err(|_| INVALID)?;
+        let mut lines = data.lines();
+        if data.len() > 4096 || !data.ends_with('\n') || lines.next() != Some(self.signature.as_str()) {
+            return Err(INVALID);
+        }
+        let declared = self.fields(lines.next().ok_or(INVALID)?)?;
+        let visible = self.fields(lines.next().ok_or(INVALID)?)?;
+        let frozen = lines.next().ok_or(INVALID)?.parse::<usize>().map_err(|_| INVALID)?;
+        if declared.len() != self.defaults.len() || visible.is_empty() || frozen > visible.len().min(3) {
+            return Err(INVALID);
+        }
+        let mut widths = Vec::new();
+        for raw in lines.next().ok_or(INVALID)?.split_whitespace() {
+            let n = raw.parse::<usize>().map_err(|_| INVALID)?;
+            if n > 4036 || widths.len() > visible.len() { return Err(INVALID); }
+            widths.push(n);
+        }
+        if let Some(&end) = widths.last() {
+            if end < 580 || widths[0] != 0 || widths.len() != (end / 140).min(visible.len()) + 1
+                || widths.windows(2).any(|w| w[0] + 60 > w[1]) { return Err(INVALID); }
+        }
+        if lines.next().is_some() { return Err(INVALID); }
+        Ok(Some(Saved { declared, visible, frozen, widths }))
+    }
+
+    pub fn load(&mut self) -> Saved {
+        if let Some(path) = &self.path {
+            match self.read(path) {
+                Ok(Some(saved)) => return saved,
+                Err(_) => self.invalid = true,
+                _ => {}
+            }
+        }
+        Saved { declared: self.defaults.clone(), visible: self.defaults.clone(), frozen: 0, widths: Vec::new() }
+    }
+
+    pub fn notice(&self) -> &'static str { if self.invalid { INVALID } else { READY } }
+
+    fn encode(&self, view: &View) -> String {
+        let widths = view.proportions.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
+        format!("{}\n{}\n{}\n{}\n{}\n", self.signature, keys(&view.declared),
+            keys(&view.model.spec.columns), view.frozen, widths)
+    }
+
+    pub fn remember(&mut self, view: &View) { self.last = self.encode(view); }
+
+    fn write(&self, path: &str, text: &str) -> Checked<()> {
+        // The session owns a fresh directory on the same filesystem. Never
+        // truncate a previous layout in place, even on a failed write.
+        let mut file = File::create_new(&self.temp).map_err(|_| FAILED)?;
+        let result = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+        drop(file);
+        if result.is_err() || fs::rename(&self.temp, path).is_err() {
+            let _ = fs::remove_file(&self.temp);
+            return Err(FAILED);
+        }
+        Ok(())
+    }
+
+    pub fn dispatch(&mut self, view: &mut View, event: &str) -> Checked<()> {
+        let op = event.split_once(' ').map_or(event, |(name, _)| name);
+        let reset = event == "reset-layout";
+        let change = matches!(op, "pin-column" | "column-left" | "column-right" | "hide-column" | "show-columns")
+            || (matches!(op, "release" | "release-shift" | "release-filter") &&
+                matches!(view.held, Some(Hit::Divider(_, _) | Hit::Header(_) | Hit::Reorder(_, _) |
+                    Hit::Pin | Hit::Hide(_) | Hit::ShowAll)));
+        if reset {
+            if view.editor.slot.is_some() { return Ok(()); }
+            let focus = view.column.map(|j| view.model.spec.columns[j].key.clone());
+            view.held = None;
+            view.finish("Column layout reset");
+            view.declared.clone_from(&self.defaults);
+            view.model.spec.columns.clone_from(&self.defaults);
+            view.column = focus.and_then(|key| self.defaults.iter().position(|c| c.key == key));
+            view.frozen = 0;
+            view.offset = 0;
+            view.proportions.clear();
+            view.reveal();
+        } else {
+            view.event(event)?;
+            if !change { return Ok(()); }
+        }
+        let Some(path) = &self.path else { return Ok(()); };
+        let text = self.encode(view);
+        if !reset && text == self.last { return Ok(()); }
+        if self.invalid && !reset {
+            view.notice = INVALID;
+        } else if let Err(reason) = self.write(path, &text) {
+            view.notice = reason;
+        } else {
+            self.invalid = false;
+            self.last = text;
+        }
+        Ok(())
+    }
+}

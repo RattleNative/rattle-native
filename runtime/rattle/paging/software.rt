@@ -12,6 +12,7 @@ mod paint;
 mod actions;
 mod columns;
 mod filters;
+mod layout;
 
 use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
@@ -338,7 +339,13 @@ fn draw() -> Checked<()> {
     let path = args.next().ok_or("missing fixture")?;
     let format = args.next().ok_or("missing index format")?;
     let dest = args.next().ok_or("missing edit directory")?;
-    if args.next().as_deref() != Some("--live") { return Err("expected --live"); }
+    let mut mode = args.next();
+    let dir = if mode.as_deref() == Some("--layout-dir") {
+        let path = args.next().ok_or("missing layout directory")?;
+        mode = args.next();
+        Some(path)
+    } else { None };
+    if mode.as_deref() != Some("--live") { return Err("expected --live"); }
     let len = args.next().and_then(|s| s.parse::<usize>().ok()).ok_or("invalid: length")?;
     if len > 4096 || args.next().is_some_and(|s| s != "--metrics") || args.next().is_some() {
         return Err("invalid: table options");
@@ -348,16 +355,21 @@ fn draw() -> Checked<()> {
     if bundle.len() != len || bundle.chars().any(|c| c != '\n' && c.is_control()) {
         return Err("invalid: table bundle");
     }
-    let (model, schema, source, folder) = model::parse(&bundle)?;
+    let (mut model, schema, source, folder) = model::parse(&bundle)?;
     let mut db = sqlite::write::copy_store(&path, &format, &dest, schema, &source, &folder)?.0;
-    let order: Vec<_> = model.spec.sort.iter().cloned().collect();
+    let mut layout = layout::Layout::new(dir, &source, &dest, &model.spec.columns);
+    let saved = layout.load();
+    model.spec.columns = saved.visible;
+    let order: Vec<_> = model.spec.sort.iter().filter(|(key, _)|
+        model.spec.columns.iter().any(|c| &c.key == key)).cloned().collect();
     db.order_by(&order)?;
     let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
-    let mut view = View { order, declared: model.spec.columns.clone(), model, page, history: sqlite::write::History::new(),
+    let mut view = View { order, declared: saved.declared, model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), filter: None, selected: 0, column: None, anchor: None, rejected: None, cell: None,
-        draft: String::new(), notice: READY, held: None, frozen: 0, offset: 0, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
+        draft: String::new(), notice: layout.notice(), held: None, frozen: saved.frozen, offset: 0, edges: Vec::new(), proportions: saved.widths, w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
+    layout.remember(&view);
     loop {
         view.paint();
         let mut line = String::new();
@@ -372,7 +384,7 @@ fn draw() -> Checked<()> {
             io::stdin().take((len + 1) as u64).read_to_string(&mut payload).map_err(|_| "invalid: paste")?;
             if payload.len() != len + 1 || payload.pop() != Some('\n') { return Err("invalid: paste"); }
             view.paste(&payload)?;
-        } else { view.event(event)?; }
+        } else { layout.dispatch(&mut view, event)?; }
     }
 }
 

@@ -10,4 +10,4 @@ case ${0##*/} in
 esac
 session=$(mktemp -d "$root/session.XXXXXX")
 exec "$root/book-software" "$root/$source" \
-    "$(cat "$root/index-format.txt")" "$session/edit" "$@"
+    "$(cat "$root/index-format.txt")" "$session/edit" --layout-dir "${RTN_TABLE_LAYOUT_DIR:-$root}" "$@"

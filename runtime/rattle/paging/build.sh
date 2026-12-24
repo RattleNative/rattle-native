@@ -8,7 +8,7 @@ cp paging/src/cache.rt paging/{sqlite,fixture}.rt ../../compiler/src/table.rt "$
 case ${2:-} in
     --software)
         cp paging/software.rt "$out/src/main.rt"
-        cp paging/{actions,columns,filters,model,paint}.rt src/text.rt "$out/src/"
+        cp paging/{actions,columns,filters,layout,model,paint}.rt src/text.rt "$out/src/"
         platform/linux/link.sh "$out" src/main.rt paging ;;
     --window)
         cp paging/window.rt "$out/src/main.rt"

@@ -181,8 +181,8 @@ impl View {
         let count = self.slots();
         let width = self.width();
         self.edges.resize(count + 1, 0);
-        if self.proportions.len() != count + 1 { self.proportions.clear(); }
-        if self.proportions.is_empty() {
+        // Restore saved divider positions only at their original slot count.
+        if self.proportions.len() != count + 1 {
             let split = if self.overflow() > 0 { self.frozen } else { 0 };
             if split > 0 { self.distribute(0, split, width * split / count); }
             self.distribute(split, count, width);

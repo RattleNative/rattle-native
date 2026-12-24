@@ -23,9 +23,10 @@ def click(x, y=136):
     return [f"press {x},{y}", f"release {x},{y}"]
 
 
-def replay(label, events, bundle=study, db=sessions, visible=6, copies=()):
+def replay(label, events, bundle=study, db=sessions, visible=6, copies=(), layout=None):
     payload = bundle + "".join(event + "\n" for event in events).encode()
-    result = subprocess.run([run / "book-software", db, version, out / label, "--live", str(len(bundle))],
+    prefs = [] if layout is None else ["--layout-dir", layout]
+    result = subprocess.run([run / "book-software", db, version, out / label, *prefs, "--live", str(len(bundle))],
                             input=payload, capture_output=True, check=True, timeout=60)
     # A clipboard payload may itself contain a line named "end".
     wire = BytesIO(result.stdout)
@@ -408,6 +409,53 @@ assert [pages[i][1] for i in (3, 7, 16, 17, 18, 19, 27, 31, 35, 43)] == [13, 9, 
 assert all(pages[i][3] == 1 for i in (7, 16, 17, 27, 31)) and pages[43][3] == 0
 assert rows(frames[27]) == [["東京", "49", "733"]]
 assert [sha256(path.read_bytes()).digest() for path in (books, sessions)] == original
+
+# Layout persistence is opt-in for the producer. Each run still owns a
+# separate SQLite backup. Only completed layout gestures write preferences.
+prefs = out / "preferences"
+prefs.mkdir()
+saved = prefs / "projects.rtn-layout"
+frames, _ = replay("layout-save", [
+    "nav down", "nav right", "pin-column", "nav right", "hide-column",
+    "press 180,132", "move 230,132", "release 230,132",
+    *click(410), *filter_on(120, "Mina"), "tab", "edit commit Indigo", "edit submit",
+], portfolio, projects, layout=prefs)
+defaults = headers(frames[0])
+dragged = headers(frames[8])
+original_layout = saved.read_bytes()
+assert b"Mina" not in original_layout and b"Indigo" not in original_layout
+frames, pages = replay("layout-load", [
+    "nav down", "copy", "resize 640 520", "resize 840 600", "press 230,136", "move 280,136",
+], portfolio, projects, layout=prefs, copies=["Mina\n"])
+assert "Show all (1)" in frames[0] and "bold Unpin" in frames[1]
+assert headers(frames[0]) == headers(frames[4]) == dragged and headers(frames[-1]) != dragged
+assert rows(frames[0], 5)[0] == ["Mina", "Design", "High", "S14", "Taipei"]
+assert pages[0][1] == 12 and "▲" not in frames[0] and "Clear (" not in frames[0]
+assert saved.read_bytes() == original_layout
+
+# Isolate collections, including an initially sorted field hidden on reopen.
+frames, _ = replay("layout-hide-sort", ["nav down", "nav right", "hide-column"], declared, layout=prefs)
+frames, _ = replay("layout-reopen-sort", [], declared, layout=prefs)
+assert not "▼" in frames[0] and rows(frames[0], 2)[0] == ["Systems 01", "901"]
+assert saved.read_bytes() == original_layout
+lines = original_layout.splitlines()
+for i, (index, bad) in enumerate([(0, b"RTN2 projects"), (1, b"unknown"), (2, b"team team"),
+                                  (3, b"4"), (4, b"0 1 2 3 4 780"), (4, b"0 18446744073709551615"),
+                                  (4, b"x" * 4097), (4, b"\xff")]):
+    corrupt = lines.copy()
+    corrupt[index] = bad
+    raw = b"\n".join(corrupt) + b"\n"
+    saved.write_bytes(raw)
+    frames, _ = replay(f"layout-invalid-{i}", ["nav down", "pin-column"], portfolio, projects, layout=prefs)
+    assert "Layout ignored" in frames[0] and headers(frames[0]) == defaults and saved.read_bytes() == raw
+frames, _ = replay("layout-reset", ["reset-layout"], portfolio, projects, layout=prefs)
+assert "Column layout reset" in frames[1]
+frames, _ = replay("layout-default", [], portfolio, projects, layout=prefs)
+assert "Layout ignored" not in frames[0] and headers(frames[0]) == defaults
+frames, _ = replay("layout-failure", ["nav down", "pin-column", "activate", "edit commit Cedar", "edit submit"],
+                   portfolio, projects, layout=out / "missing")
+assert "Could not save" in frames[2] and rows(frames[5], 5)[0][0] == "Cedar"
+assert not (out / "layout-failure/layout.tmp").exists() and sha256(projects.read_bytes()).digest() == digest
 
 # Incremental SDL size notifications must not round away the chosen ratios.
 frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",
