@@ -61,6 +61,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [任務瀏覽器](../../examples/streams.tsx)用 `@rattlenative/core` 的 [ScrollArea](../../README.md#independent-lists-with-scrollarea) 包住各自的任務清單。用 `flex-1` 填滿欄內剩餘空間，或用 `h-32` 設定固定高度。分別捲動兩個面板，開啟 **Summary** 再選 **Back to lists**，各面板會依照固定的 key 恢復位置。搜尋只影響右側，勾選結果則會同步到兩邊。
 
+[圖書瀏覽器](../../examples/book-grid.tsx)用 `ScrollArea` 包住一個設定了 `paging="sqlite"` 的 `DataTable`。範例用 `visibleRows` 在固定表頭下顯示八列。[軟體繪製視窗](../../README.md#paged-books-with-scrollarea)每次都會複製十萬筆測試書目。點選書名或頁數後，按 Enter 儲存或 Esc 取消。用 **Undo** 和 **Redo** 復原或重做已儲存的變更。
+
 ## 用鍵盤操作元件
 
 用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。

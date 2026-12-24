@@ -61,6 +61,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [タスク一覧](../../examples/streams.tsx)では各リストを `@rattlenative/core` の [ScrollArea](../../README.md#independent-lists-with-scrollarea) で囲みます。列の残りの高さを使うには `flex-1`、高さを固定するには `h-32` を指定します。左右を別々にスクロールし、**Summary** から **Back to lists** で戻ると、各ペインの位置がキーごとに復元されます。検索は右側だけに適用され、チェックの変更は両方に反映されます。
 
+[蔵書ブラウザー](../../examples/book-grid.tsx)では、`paging="sqlite"` を設定した 1 つの `DataTable` を `ScrollArea` で囲みます。`visibleRows` で固定ヘッダーの下に 8 行を表示します。[ソフトウェア描画のウィンドウ](../../README.md#paged-books-with-scrollarea)を開くたびに、テスト用の書誌データ 10 万件をコピーします。書名またはページ数をクリックし、Enter で保存、Esc でキャンセルします。保存した変更は **Undo** で取り消し、**Redo** でやり直せます。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

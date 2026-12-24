@@ -36,7 +36,7 @@ A patch contains one operation per destination slot. A dot keeps the original ro
 | Forms | Existing controls | Text, composition, checkboxes, labels and clear actions |
 | Plain lists | Existing task API | RSH5 push, filter, toggle, move, remove, counts, stable IDs and virtualized layout |
 | Styled lists | Existing task API | RSH6 in the software adapter only. Headless replay and the Cairo window still require RSH5 for lists. |
-| RSH24 Book table | SQLite paging and editing | Separate [headless test](#read-only-sqlite-paging-experiment), [native viewer](#optional-native-book-table), and [editing](#single-cell-edits-on-a-test-copy) with [batch history](#paste-undo-and-redo) |
+| RSH24 Book table | SQLite paging and editing | Separate [headless test](#read-only-sqlite-paging-experiment), [native viewer](#optional-native-book-table), [software viewer](#software-book-table), and [editing](#single-cell-edits-on-a-test-copy) with [batch history](#paste-undo-and-redo) |
 | Other versions, derived expressions, typed collections, host commands and storage | Existing application paths | Unsupported |
 
 The adapter exits with code 2 and emits no initial frame on load failure. The diagnostic starts with `invalid:` for malformed supported records or `unsupported:` for features outside the subset. An unsupported diagnostic makes no claim about the rest of the input. An invalid click stops replay before the next frame. There is no fallback to Rust.
@@ -97,6 +97,18 @@ Run `nice -n 15 ./tests/conformance/paged.sh` on x86-64 Linux with the tools bel
 The [Rattle cache](../runtime/rattle/paging/src/cache.rt) retains up to three viewports and stages one replacement block before swapping. Eight visible rows allow 24 committed rows. This limit excludes temporary rows, SQLite buffers and process memory. Changing the filter resets the offset in the headless test, which has no selected row. A failed refill or a changed database version stops replay before the next frame. The [SQLite reader](../runtime/rattle/paging/sqlite.rt) uses a read-only C connection. It seeks by position for unfiltered pages and binds a quoted phrase for eligible indexed queries. Short terms and missing, incompatible or invalidated indexes use a synchronous Unicode scan. The test supplies the writer's index format. It does not establish Unicode equivalence across toolchains.
 
 By default, the headless adapter accepts the fixture's read-only RSH24 Book table with 1–32 visible rows. The regular loader, window and defaults are unchanged. The pure cache test runs under Bazel. The standalone SQLite image uses `--unproved`.
+
+## Software Book table
+
+Follow [Paged books with ScrollArea](../README.md#paged-books-with-scrollarea) to build and launch this optional Linux experiment. The wrapper in [Library explorer](../examples/book-grid.tsx) accepts `flex-1` or no class. It passes the key through to the existing paged table. The test compares the entire RSH24 bundle with [the unwrapped fixture](../tests/conformance/editable.tsx). Fixed heights and duplicate keys are rejected.
+
+The [Rattle producer](../runtime/rattle/paging/software.rt) accepts the editable Book layout with ID, title, author and page count. It uses the existing SQLite FFI build with `--unproved`. Rattle owns queries, transactions, input and damage tracking. The Rust presenter draws the command stream and handles SDL input. The regular desktop and general software loader keep their existing defaults.
+
+- Each session edits a new SQLite backup. The existing cache holds up to three pages and emits only the visible rows. Search uses the existing trigram index for normalized queries of at least three characters.
+- Wheel events over the body scroll rows. Home, End, Page Up and Page Down navigate pages outside text fields. During an edit, Enter validates and saves synchronously and Esc cancels. Switching workspaces preserves the draft. Closing the window discards any unsaved draft.
+- The buttons undo and redo saved edits. Ctrl+Z and Ctrl+Y apply to text while editing and to transactions when no field has focus. The table uses the existing 32-entry transaction history.
+- The [offscreen checks](../tests/conformance/software_table.py) run under `paged.sh --software` and the headless regression suite. They compare incremental draws to full draws, inject a failed index update and inspect the stored rows and FTS5 postings.
+- With the [private Wayland dependencies](../poc/pure-rattle/README.md) and `wtype`, run `./tests/conformance/table-window.sh "$run"` to compare real window captures with an independent replay and check that the producer exits on close.
 
 ## Optional native Book table
 

@@ -61,6 +61,8 @@ Add `--scroll-area=queue` to the `rattle-window` command to keep the form visibl
 
 In [Task explorer](../../examples/streams.tsx), wrap each task list in [ScrollArea](../../README.md#independent-lists-with-scrollarea) from `@rattlenative/core`. Use `flex-1` to fill a column or `h-32` for a fixed height. Scroll each pane, open **Summary**, then choose **Back to lists**. Stable keys restore each position. The right filter affects only its pane. Both panes share checkbox changes.
 
+In [Library explorer](../../examples/book-grid.tsx), a `ScrollArea` wraps one `DataTable` with `paging="sqlite"`. Set `visibleRows` to keep eight rows below the fixed header. Try the [software window](../../README.md#paged-books-with-scrollarea) on a separate copy of 100,000 sample books. Click a title or page count, press Enter to save or Esc to cancel, then use **Undo** and **Redo** to revisit saved edits.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

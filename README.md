@@ -381,6 +381,22 @@ Import `ScrollArea` from `@rattlenative/core`. Wrap a single task `List` and put
 
 Independent scrolling runs in the optional Rattle software window. The default Rust desktop keeps its existing page scrolling. Omit `--demo-rows=10000` to start empty and add your own tasks.
 
+#### Paged books with ScrollArea
+
+[Library explorer](examples/book-grid.tsx) wraps one SQLite `DataTable` in a `ScrollArea`. Its optional Linux software window shows eight rows from a synthetic catalog of 100,000 books. The header and search box stay in place while you scroll. Use `visibleRows` to set the page size. Put the stable key on the wrapper or the table.
+
+After building the [interactive software window](#interactive-software-window), install SQLite with FTS5 and run the following commands from the repository root. Use the directory printed after `Evidence` for `run`.
+
+```sh
+npm ci --ignore-scripts
+cargo build --locked --lib --no-default-features --features sqlite,software-drawing
+./tests/conformance/paged.sh --software
+run=out/paged.XXXXXX
+target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
+```
+
+Press End to visit the last page, then search for `Book 000001`. Click its title, type a new name and press Enter. The row leaves the filtered view. Click **Undo** to bring it back. Esc cancels a draft. Each launch edits a fresh copy under `run`. See the [test procedure and limits](format/README.md#software-book-table).
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.

@@ -61,6 +61,8 @@ Añade `--scroll-area=queue` al comando `rattle-window` para mantener el formula
 
 En el [explorador de tareas](../../examples/streams.tsx), envuelve cada lista en un [ScrollArea](../../README.md#independent-lists-with-scrollarea) de `@rattlenative/core`. Usa `flex-1` para ocupar el espacio restante de la columna o `h-32` para fijar la altura. Desplázate por cada panel, abre **Summary** y selecciona **Back to lists**. Cada clave estable permite recuperar la posición de su panel. El filtro solo afecta al panel derecho. Las casillas se sincronizan en ambos.
 
+En el [explorador de libros](../../examples/book-grid.tsx), un `ScrollArea` contiene un único `DataTable` con `paging="sqlite"`. La propiedad `visibleRows` permite mostrar ocho filas bajo el encabezado fijo. La [ventana con renderizado por software](../../README.md#paged-books-with-scrollarea) abre una copia nueva de 100 000 libros de prueba. Haz clic en el título o el número de páginas y pulsa Enter para guardar o Esc para cancelar. Usa **Undo** y **Redo** para deshacer y rehacer los cambios guardados.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.
