@@ -1,0 +1,105 @@
+"""Compare the mapped Book window on a private output with offscreen replay."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+fixtures, run = map(Path, sys.argv[1:])
+assert Path(os.environ["XDG_RUNTIME_DIR"]) == run == Path(os.environ["SWAYSOCK"]).parent
+assert os.environ["WAYLAND_DISPLAY"] == "wayland-1" and "WAYLAND_SOCKET" not in os.environ
+assert (run / "wayland-1").is_socket()
+bundle = (fixtures / "book-grid.rshb").read_bytes()
+log = run / "table.log"
+events = []
+
+
+def send(*args):
+    subprocess.run(args, check=True, timeout=5)
+
+
+def key(symbol, ctrl=False):
+    args = ["-k", symbol]
+    if ctrl:
+        args = ["-M", "ctrl", *args, "-m", "ctrl"]
+    send("wtype", "-s", "70", *args, "-s", "60")
+
+
+def compare(label, *requests):
+    events.extend(requests)
+    # Generate the reference from a separate copy of the same fixture.
+    with tempfile.TemporaryDirectory(dir=run) as temp:
+        commands = subprocess.check_output(
+            [fixtures / "book-software", fixtures / "viewer/table/books.sqlite3",
+             (fixtures / "index-format.txt").read_text().strip(), Path(temp) / "edit", "--live", str(len(bundle))],
+            input=bundle + "".join(e + "\n" for e in events).encode(), stderr=subprocess.PIPE, timeout=15)
+    expected = subprocess.check_output([fixtures / "rattle-frame", "--check"], input=commands,
+                                       stderr=subprocess.PIPE, timeout=15).split(b"\n", 3)[3]
+    path = run / f"{label}.png"
+    for _ in range(25):
+        time.sleep(.06)
+        send("grim", path)
+        if subprocess.check_output(["magick", path, "-depth", "8", "RGB:-"], timeout=5) == expected:
+            return
+    raise AssertionError((label, log.read_text()))
+
+
+def exercise(proc):
+    compare("initial")
+    child, = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
+    exe = Path(f"/proc/{child}/exe")
+    assert exe.samefile(fixtures / "book-software")
+    # The virtual pointer uses a 600 x 420 coordinate space.
+    send(run / "click", "140", "126", "10")
+    compare("wheel", "wheel 196,180 48")
+    wheel, = (line for line in log.read_text().splitlines() if line.startswith("wheel state"))
+    assert 0 < int(wheel.split()[-1]) < 840 * (600 - 156)
+    key("End")
+    compare("last", "end")
+    key("Home")
+    send(run / "click", "510", "126")
+    key("4")
+    key("2")
+    compare("draft", "home", "press 714,180", "release 714,180", "edit commit 4", "edit commit 2")
+    send("swaymsg", "-q", "workspace 2")
+    for _ in range(80):
+        if "blur state" in log.read_text():
+            break
+        time.sleep(.04)
+    else:
+        raise AssertionError(log.read_text())
+    send("swaymsg", "-q", "workspace 1")
+    compare("restored", "blur")
+    key("Return")
+    compare("saved", "edit submit")
+    key("z", True)
+    compare("undo", "history undo")
+    send(run / "click", "546", "56")
+    compare("redo", "press 764,80", "release 764,80")
+    send(run / "click", "60", "56")
+    for letter in "ada":
+        key(letter)
+    compare("filtered", "place 84,80 0 0", "edit commit a", "edit commit d", "edit commit a")
+    send("swaymsg", "-q", f"[pid={proc.pid}] kill")
+    assert proc.wait(timeout=5) == 0 and not exe.exists(), log.read_text()
+    print(f"PASS Book table, {len(events)} events, matching pixels and clean child exit")
+
+
+# Keep input devices connected across individual key and pointer injections.
+keyboard = subprocess.Popen(["wtype", "-s", "120000"])
+pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
+try:
+    with (fixtures / "book-grid.rshb").open("rb") as src, log.open("wb") as output:
+        proc = subprocess.Popen([run / "rattle-window", fixtures / "book-demo"], stdin=src, stderr=output)
+        try:
+            exercise(proc)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+finally:
+    pointer.stdin.close()
+    keyboard.terminate()
+    keyboard.wait(timeout=5)
+    pointer.wait(timeout=5)
