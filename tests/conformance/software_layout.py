@@ -91,12 +91,29 @@ fallback, image = draw(narrow, "resize 320 420")
 assert "viewport " not in fallback[-1] and "dirty " not in fallback[-1]
 assert image == draw(narrow)[1]
 for invalid in [row("flex-wrap=wrap", "width=513"), row("flex-wrap=reverse", ""),
+                row("", "line-clamp=0"), row("", "line-clamp=7"), row("line-clamp=1", ""),
                 row("", "flex-wrap=wrap"), row("", "width=380", "min-w=180"), row("", "min-w=90 max-w=80"),
                 row("", "width=80 min-w=90"), row("gap=256", "", "", ""),
                 row("", "width=1 border=#112233"), row("", "max-w=2 border=#112233")]:
     rejected = subprocess.run([producer], input=invalid, capture_output=True, timeout=5)
     assert rejected.returncode and not rejected.stdout and rejected.stderr
 print("PASS nested cross-axis alignment, text origins, narrow fallback and impossible bounds")
+
+# Count painted lines independently from the command height and ensure
+# hidden suffixes cannot change the pixels of an ellipsized label.
+label = row("", "width=120 line-clamp=2 text-align=start").replace(
+    b"Label2", b"Long text " * 12 + b"End")
+frames, clipped = draw(label)
+assert "text-start:2 44 82 120 49 " in frames[0]
+assert draw(label.replace(b"End", b"Other"))[1] == clipped
+assert draw(label.replace(b"Long", b"Wide"))[1] != clipped
+for y in (82, 107):
+    assert any(clipped[(r * 600 + x) * 3] < 160 for r in range(y, y + 24) for x in range(44, 164))
+for invalid in ("text-start:7", "text-start:0", "text-start:-1", "text-start:2:3"):
+    stream = (frames[0].replace("text-start:2", invalid) + "\nend\n").encode()
+    result = subprocess.run([painter, "--check"], input=stream, capture_output=True, timeout=10)
+    assert result.returncode and not result.stdout
+print("PASS clamped label pixels, hidden suffixes and invalid drawing commands")
 
 # Compare host-shaped text to the actual portable widths, without assuming
 # that the fonts on CI match a developer's workstation.

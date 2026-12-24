@@ -103,6 +103,7 @@ pub(super) struct Paint {
     pub progress: Option<crate::Progress>,
     pub chart: Option<crate::Chart>,
     pub nowrap: bool,
+    pub line_clamp: Option<i32>,
 }
 
 #[derive(Default)]
@@ -174,6 +175,7 @@ impl Block {
                         _ => Weight::Normal,
                     }
                 }
+                "line-clamp" => p.line_clamp = Some(n() as i32),
                 "text-align" => {
                     p.font.align = match v.as_str() {
                         "center" => Alignment::Center,
@@ -751,7 +753,9 @@ impl Reconcile<'_> {
             });
             let cached = same_font
                 .filter(|o| {
-                    o.nowrap == p.nowrap && o.placeholder.is_some() == p.placeholder.is_some()
+                    o.nowrap == p.nowrap
+                        && o.line_clamp == p.line_clamp
+                        && o.placeholder.is_some() == p.placeholder.is_some()
                 })
                 .and_then(|o| o.text.as_ref())
                 .filter(|t| t.text().as_str() == label);
@@ -760,7 +764,10 @@ impl Reconcile<'_> {
             } else {
                 self.work.shaped += 1;
                 let text = p.font.layout(self.metrics, &label);
-                if p.nowrap {
+                if let Some(lines) = p.line_clamp {
+                    text.set_height(-lines);
+                    text.set_ellipsize(pango::EllipsizeMode::End);
+                } else if p.nowrap {
                     text.set_ellipsize(pango::EllipsizeMode::End);
                 }
                 text

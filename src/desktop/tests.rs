@@ -54,6 +54,35 @@ A 0 2 add n 10";
 }
 
 #[test]
+fn changing_a_line_limit_invalidates_the_shaped_label() {
+    let data = "RSH6 1 Preview
+Y text line-clamp=2 width=128
+K 1 label
+N T A long note about the mountains and rivers on the way to the station
+S 1:0:0";
+    let mut v = View::new(Runtime::load(data).unwrap());
+    for count in [2, 1, 3] {
+        v.ui.reload(&data.replace("clamp=2", &format!("clamp={count}")))
+            .unwrap();
+        let r = compare(&mut v, (480, 600), (720, 900));
+        let id = r.scene.keys["node:label"];
+        let text = r
+            .scene
+            .tree
+            .get_node_context(id)
+            .unwrap()
+            .text
+            .as_ref()
+            .unwrap();
+        assert_eq!(text.line_count(), count);
+        assert!(text.is_ellipsized());
+    }
+    for bad in ["line-clamp=0", "line-clamp=7", "line-clamp=two"] {
+        assert!(Runtime::load(&data.replace("line-clamp=2", bad)).is_err());
+    }
+}
+
+#[test]
 fn shared_controls_stay_in_place_when_a_screen_mounts_a_form() {
     let data = r#"RSH4 2 Navigation
 Q name "Initial"

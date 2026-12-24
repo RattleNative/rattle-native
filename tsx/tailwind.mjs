@@ -112,6 +112,23 @@ export function utilities(className, dark = false) {
       rule.selector !== "." + name.replace(/([^a-zA-Z0-9_-])/g, "\\$1") + (hover ? ":hover" : "")
     )
       error();
+    // These are compound utilities. Accept only Tailwind's complete rule,
+    // without enabling arbitrary overflow or display declarations.
+    if (name === "truncate" || /^line-clamp-[1-6]$/.test(name)) {
+      const count = name === "truncate" ? "1" : name.slice(-1);
+      const expected = new Map(name === "truncate"
+        ? [["overflow", "hidden"], ["text-overflow", "ellipsis"], ["white-space", "nowrap"]]
+        : [["overflow", "hidden"], ["display", "-webkit-box"], ["-webkit-box-orient", "vertical"],
+           ["-webkit-line-clamp", count]]);
+      for (const d of rule.nodes) {
+        if (d.kind !== "declaration" || d.important || expected.get(d.property) !== d.value) error();
+        expected.delete(d.property);
+      }
+      if (expected.size) error();
+      if (result.has("line-clamp")) throw new Error(`conflicting Tailwind utilities for line-clamp at "${name}"`);
+      result.set("line-clamp", count);
+      continue;
+    }
     const hasSize = rule.nodes.some((d) => d.property === "font-size");
     let count = 0;
     for (const d of rule.nodes) {

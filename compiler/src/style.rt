@@ -32,6 +32,7 @@ fn valid(name: &str, value: &str) -> bool {
                     .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         }
         "align" | "text-align" => matches!(value, "start" | "center" | "end"),
+        "line-clamp" => bounded(value, 1, 6),
         "flex-wrap" => matches!(value, "wrap" | "nowrap"),
         "justify" => matches!(value, "start" | "center" | "end" | "between"),
         _ => false,
@@ -74,6 +75,9 @@ impl Style {
             }
             if role == "menuitem" && prop != "color" {
                 return Err("menu items only support text color");
+            }
+            if prop == "line-clamp" && role != "text" {
+                return Err("line-clamp requires text");
             }
             if prop == "flex-wrap" && role != "row" {
                 return Err("flex-wrap requires a row");

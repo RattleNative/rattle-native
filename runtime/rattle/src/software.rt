@@ -38,7 +38,12 @@ fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
         Some("end") => "text-end",
         _ => "text",
     };
-    out.push_str(&format!("{} {} {} {} {} {} {} {} {}\n", op, r.x, r.y, r.w, r.h,
+    out.push_str(op);
+    if let Some(lines) = rule.get("line-clamp") {
+        out.push(':');
+        out.push_str(lines);
+    }
+    out.push_str(&format!(" {} {} {} {} {} {} {} {}\n", r.x, r.y, r.w, r.h,
         rule.get("color").unwrap_or(color), rule.get("size").unwrap_or(size), weight, text));
     Ok(())
 }

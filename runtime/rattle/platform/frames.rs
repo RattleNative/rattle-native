@@ -3,7 +3,7 @@ pub mod field;
 #[path = "../src/tokens.rt"]
 pub mod tokens;
 use field::{Editing, Field};
-use rattle_native::desktop::drawing::{Bounds, Canvas, Font, Pixels, Slot, Viewport};
+use rattle_native::desktop::drawing::{Bounds, Canvas, Font, Pixels, Slot, TextAlign, Viewport};
 use std::io::{BufRead, Read};
 use tokens::Theme;
 
@@ -223,25 +223,32 @@ impl<R: BufRead> Frames<R> {
                         layer.fill(b, radius.into(), ink)
                     })?;
                 }
-                [
-                    "text" | "text-start" | "text-end",
-                    _,
-                    _,
-                    _,
-                    _,
-                    ink,
-                    size,
-                    weight,
-                    label,
-                ] => {
+                [op, _, _, _, _, ink, size, weight, label] => {
+                    let (op, clamp) = match op.split_once(':') {
+                        Some((name, count)) if count.bytes().all(|c| c.is_ascii_digit()) => {
+                            (name, Some(count.parse::<u8>()?))
+                        }
+                        _ => (*op, None),
+                    };
+                    let align = match op {
+                        "text-start" => TextAlign::Left,
+                        "text-end" => TextAlign::Right,
+                        "text" => TextAlign::Center,
+                        _ => return Err("invalid drawing command".into()),
+                    };
                     let ink = color(ink)?;
                     let font = label_font(size, weight, label)?;
-                    let run = context.layout(label, font)?;
+                    let run = if let Some(lines) = clamp {
+                        context.layout_clamped(label, font, b.w, lines, align)?
+                    } else {
+                        context.layout(label, font)?
+                    };
                     let (w, h) = run.size();
-                    let x = match words[0] {
-                        "text-start" => b.x,
-                        "text-end" => b.x + b.w - w,
-                        _ => b.x + (b.w - w) / 2.,
+                    let x = match align {
+                        _ if clamp.is_some() => b.x,
+                        TextAlign::Left => b.x,
+                        TextAlign::Right => b.x + b.w - w,
+                        TextAlign::Center => b.x + (b.w - w) / 2.,
                     };
                     let origin = (x, b.y + (b.h - h) / 2.);
                     canvas.set_layer(Slot::Content(slot), coverage, |layer| {

@@ -135,6 +135,7 @@ declare module "rsh" {
     justify?: Alignment | "between";
     textAlign?: Alignment;
     flexWrap?: "wrap" | "nowrap";
+    lineClamp?: 1 | 2 | 3 | 4 | 5 | 6;
   }
   type Selector =
     | "canvas"

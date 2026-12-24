@@ -208,6 +208,16 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
                 if 2 * inset + 8 > w { return Err("unsupported: narrow layout"); }
                 tokens::field_height(size, inset)
             }
+            b'T' if style.get("line-clamp").is_some() => {
+                // Reserve a stable block for dynamic labels. The drawing host
+                // wraps the actual glyphs without a layout round trip.
+                let inset = length(style, "padding", 0);
+                if 2 * inset + 8 > w { return Err("unsupported: narrow layout"); }
+                let size = length(style, "size", 18);
+                let lines = length(style, "line-clamp", 1);
+                let base = if style.get("padding").is_some() { tokens::padded_height(size, inset) } else { 32 };
+                base.max((size * 135 * lines + 99) / 100 + 2 * inset)
+            }
             b'B' | b'T' if style.get("padding").is_some() => {
                 if 2 * pad + 8 > w { return Err("unsupported: narrow layout"); }
                 let size = style.get("size").and_then(|v| v.parse().ok()).unwrap_or(if kind == b'B' { 17 } else { 18 });
