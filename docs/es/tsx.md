@@ -69,9 +69,13 @@ Haz clic en un encabezado para ordenar o arrastra la línea divisoria para ajust
 
 Con el foco en una celda, mantén pulsada Mayús y usa Re Pág, Av Pág, Inicio o Fin para ampliar la selección entre páginas. Ctrl+A selecciona todas las filas que coinciden con el filtro. Ctrl+C copia los valores de las columnas visibles en formato TSV, incluidas las de solo lectura. Si se superan las 1024 filas o 1 MiB, el portapapeles conserva su contenido. Puedes pegar hasta 32 filas seleccionadas a la vez.
 
-Haz clic en **−** en el encabezado o pulsa Ctrl+H para ocultar una columna. Para volver a mostrar todas las columnas, haz clic en **Show all** o pulsa Ctrl+Mayús+H. Las columnas ocultas se omiten al copiar y pegar. Al ocultar la columna de ordenación, se recupera el orden original.
+Haz clic en **−** en el encabezado o pulsa Ctrl+H para ocultar una columna. Para volver a mostrar todas las columnas, haz clic en **Show all** o pulsa Ctrl+Mayús+H. Las columnas ocultas se omiten al copiar y pegar. Al ocultar una columna se eliminan su filtro y su criterio de ordenación.
 
-Prueba [Project tracker](../../README.md#reordering-and-pinning-columns) con nueve columnas. Arrastra un encabezado o pulsa Ctrl y una flecha horizontal para mover la columna dentro de su grupo. Ctrl+P fija o libera la columna activa. Puedes fijar hasta tres columnas a la izquierda. Mantén pulsada Mayús mientras giras la rueda o arrastra la barra inferior para desplazarte por columnas completas. Al copiar se incluyen las columnas seleccionadas que quedaron fuera de la vista. La disposición se restablece al cerrar la ventana.
+Prueba [Project tracker](../../README.md#reordering-and-pinning-columns) con nueve columnas. Arrastra un encabezado o pulsa Ctrl y una flecha horizontal para mover la columna dentro de su grupo. Ctrl+P fija o libera la columna activa. Puedes fijar hasta tres columnas a la izquierda. Mantén pulsada Mayús mientras giras la rueda o arrastra la barra inferior para desplazarte por columnas completas. Al copiar se incluyen las columnas seleccionadas que quedaron fuera de la vista.
+
+Las demos permiten [guardar la disposición y combinar filtros](../../README.md#saving-a-layout-and-combining-filters). Al volver a abrir la misma demo, se recuperan el orden, la visibilidad, la fijación y el ancho de las columnas. Ctrl+Mayús+R restablece la disposición. Las búsquedas, los criterios de ordenación y los filtros solo duran una sesión.
+
+Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado
 

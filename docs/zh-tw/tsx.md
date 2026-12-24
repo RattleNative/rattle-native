@@ -69,9 +69,13 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 將焦點移到儲存格後，按住 Shift 搭配 Page Up、Page Down、Home 或 End 即可跨頁選取。Ctrl+A 選取所有符合篩選條件的列。Ctrl+C 會以 TSV 格式複製顯示中的欄位，包含唯讀欄位。超過 1,024 列或 1 MiB 時，剪貼簿內容會維持原樣。一次最多可貼上 32 列選取資料。
 
-點選表頭的 **−** 或按 Ctrl+H 可隱藏欄位。點選 **Show all** 或按 Ctrl+Shift+H 可還原所有欄位。複製和貼上都會略過隱藏欄位。隱藏排序欄位會還原資料來源的順序。
+點選表頭的 **−** 或按 Ctrl+H 可隱藏欄位。點選 **Show all** 或按 Ctrl+Shift+H 可還原所有欄位。複製和貼上都會略過隱藏欄位。隱藏欄位也會移除該欄的排序和篩選條件。
 
-用九欄的 [Project tracker](../../README.md#reordering-and-pinning-columns) 試試看。拖曳表頭或按 Ctrl+左／右方向鍵，可在同一區內移動欄位。按 Ctrl+P 可固定或取消固定目前欄位，左側最多固定三欄。按住 Shift 滾動滑鼠滾輪，或拖曳底部捲軸，就能以整欄為單位捲動。已選取的欄位即使捲出畫面，複製時仍會包含在內。關閉視窗後不保留配置。
+用九欄的 [Project tracker](../../README.md#reordering-and-pinning-columns) 試試看。拖曳表頭或按 Ctrl+左／右方向鍵，可在同一區內移動欄位。按 Ctrl+P 可固定或取消固定目前欄位，左側最多固定三欄。按住 Shift 滾動滑鼠滾輪，或拖曳底部捲軸，就能以整欄為單位捲動。已選取的欄位即使捲出畫面，複製時仍會包含在內。
+
+示範視窗支援[儲存配置與組合篩選](../../README.md#saving-a-layout-and-combining-filters)。重新開啟同一個範例時，會還原欄位順序、隱藏狀態、固定欄和欄寬。按 Ctrl+Shift+R 可重設配置。搜尋字詞、排序和篩選條件只在當次使用期間有效。
+
+按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件
 

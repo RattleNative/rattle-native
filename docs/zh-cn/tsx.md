@@ -69,9 +69,13 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 将焦点移到单元格后，按住 Shift 并按 Page Up、Page Down、Home 或 End 即可跨页选择。Ctrl+A 选中所有符合筛选条件的行。Ctrl+C 以 TSV 格式复制显示的列，包括只读列。超过 1,024 行或 1 MiB 时，剪贴板内容保持不变。一次最多可粘贴 32 行选中数据。
 
-点击表头的 **−** 或按 Ctrl+H 可隐藏列。点击 **Show all** 或按 Ctrl+Shift+H 可恢复所有列。复制和粘贴都会跳过隐藏列。隐藏排序列会恢复数据源的顺序。
+点击表头的 **−** 或按 Ctrl+H 可隐藏列。点击 **Show all** 或按 Ctrl+Shift+H 可恢复所有列。复制和粘贴都会跳过隐藏列。隐藏列也会移除该列的排序和筛选条件。
 
-用九列的 [Project tracker](../../README.md#reordering-and-pinning-columns) 试试看。拖动表头或按 Ctrl+左／右方向键，可在同一区域内移动列。按 Ctrl+P 可以固定或取消固定当前列，左侧最多固定三列。按住 Shift 滚动鼠标滚轮，或拖动底部滚动条，即可按整列滚动。已选中的列即使滚出视图，复制时仍会包含在内。关闭窗口后不保留布局。
+用九列的 [Project tracker](../../README.md#reordering-and-pinning-columns) 试试看。拖动表头或按 Ctrl+左／右方向键，可在同一区域内移动列。按 Ctrl+P 可以固定或取消固定当前列，左侧最多固定三列。按住 Shift 滚动鼠标滚轮，或拖动底部滚动条，即可按整列滚动。已选中的列即使滚出视图，复制时仍会包含在内。
+
+演示窗口支持[保存布局与组合筛选](../../README.md#saving-a-layout-and-combining-filters)。重新打开同一示例时，会恢复列顺序、隐藏状态、固定列和列宽。按 Ctrl+Shift+R 可重置布局。搜索词、排序和筛选条件仅在当前会话中有效。
+
+按住 Shift 点击列标题或按 Ctrl+Shift+S，依次添加排序列、反转方向或移除排序。数字表示优先级。按住 Ctrl 点击列标题，或在单元格按 Ctrl+F，即可筛选该列。输入部分文本或整数比较式（如 `>=14`），按 Enter 应用。每行须满足全部条件。提交空值可移除单个条件，退出编辑器后按 Ctrl+Shift+F 可清除所有列筛选。
 
 ## 用键盘操作组件
 

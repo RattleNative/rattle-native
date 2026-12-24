@@ -69,9 +69,13 @@ Click a header to sort, or drag its divider to resize the neighboring columns. T
 
 With a cell focused, hold Shift and press Page Up, Page Down, Home or End to extend the selection across pages. Ctrl+A selects every matching row. Ctrl+C copies displayed values as TSV, including read-only cells. The clipboard stays unchanged above 1,024 rows or 1 MiB. Paste up to 32 selected rows at once.
 
-Click **−** on a header or press Ctrl+H to hide a column. **Show all** or Ctrl+Shift+H restores all columns. Hidden columns are skipped when copying and pasting. Hiding the sort column restores source order.
+Click **−** on a header or press Ctrl+H to hide a column. **Show all** or Ctrl+Shift+H restores all columns. Hidden columns are skipped when copying and pasting. Hiding a column removes its sort key and filter.
 
-Try [Project tracker](../../README.md#reordering-and-pinning-columns) with nine columns. Drag a header or press Ctrl+Left or Ctrl+Right to move a column within its group. Ctrl+P pins or unpins the focused column. Up to three columns can stay on the left. Use Shift+wheel or drag the bottom scrollbar to scroll by whole columns. A selection can include columns that have scrolled out of view. The window forgets the layout when you close it.
+Try [Project tracker](../../README.md#reordering-and-pinning-columns) with nine columns. Drag a header or press Ctrl+Left or Ctrl+Right to move a column within its group. Ctrl+P pins or unpins the focused column. Up to three columns can stay on the left. Use Shift+wheel or drag the bottom scrollbar to scroll by whole columns. A selection can include columns that have scrolled out of view.
+
+Demo windows [remember the layout and support multiple filters](../../README.md#saving-a-layout-and-combining-filters). Reopen the same demo to restore column order, hidden fields, pins and widths. Ctrl+Shift+R resets the layout. Search terms, sort keys and filter values stay in the current session.
+
+Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard
 

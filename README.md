@@ -413,7 +413,7 @@ Both examples use the same Rattle executable. The `columns` array controls order
 
 In **Study log**, click **Session ID** to sort the full result set. Click again for descending order and a third time to restore source order. Drag the divider between **Subject** and **Minutes** to resize those columns. On wide tables, dragging a divider sets widths for the visible positions. Changing the number of positions resets those widths.
 
-Click **−** on a header or press Ctrl+H in a focused cell to hide the column. Narrow headers only support the shortcut. **Show all** or Ctrl+Shift+H restores the hidden columns and resets the widths. At least one column stays visible. Hiding the sort column restores source order.
+Click **−** on a header or press Ctrl+H in a focused cell to hide the column. Narrow headers only support the shortcut. **Show all** or Ctrl+Shift+H restores the hidden columns and resets the widths. At least one column stays visible. Hiding a column also removes its sort key and filter.
 
 To copy seven rows from a six-row viewport, focus the first subject and press Shift+Right, Shift+Page Down, then Ctrl+C. The clipboard contains two tab-separated fields per row in display order. Shift+Page Up, Shift+Home and Shift+End also extend the selection. Ctrl+A selects all matching rows and displayed columns.
 
@@ -443,7 +443,18 @@ Press Down to focus **Project**, then Ctrl+P or **Pin**. Drag the bottom scrollb
 - Drag a header onto another header to move it. A click sorts rows. Ctrl+Left and Ctrl+Right move the focused column one position.
 - Pin up to three columns. The green headers mark the pinned group. Reorder columns within either group. To switch groups, press Ctrl+P or click **Pin** or **Unpin**. Hiding a pinned column unpins it.
 - Hold Shift and press Right to extend a selection past the edge. Ctrl+C includes selected fields that scrolled out of view. Explicitly hidden columns stay out of the clipboard.
-- Column order and pins last until the window closes. Finish or cancel a cell edit before scrolling sideways or moving columns.
+- Finish or cancel a cell edit before scrolling sideways or moving columns.
+
+#### Saving a layout and combining filters
+
+The three demo launchers save column order, hidden fields, pins and divider positions in a separate `*.rtn-layout` file beside the launcher. Reopen the same demo to restore that layout. Dragged widths apply when the same number of columns fits. Press Ctrl+Shift+R outside a text field to restore the original layout. Each launch still edits a fresh copy. Sort keys, search terms and column filters are session only.
+
+Try this in **Project tracker** with the original layout.
+
+1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.
+2. Ctrl+click **Lead**, enter `mina` and press Enter. Only Mina's projects remain. A gold line marks each filtered header. You can also focus a cell and press Ctrl+F.
+3. Scroll right and Ctrl+click **Days**. Enter `>=14` to keep Ember and Indigo. Numeric filters accept integers and `=`, `!=`, `<`, `<=`, `>` or `>=`. Text filters match a literal substring without regard to case. Each row must satisfy every column filter and the global search.
+4. Submit an empty value to remove one filter. Esc cancels the draft. **Clear** or Ctrl+Shift+F clears all column filters while keeping the global search.
 
 #### Text input and live search
 
