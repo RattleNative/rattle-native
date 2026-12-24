@@ -78,6 +78,15 @@ assert boxes("grid-cols=2 gap=8", "width=80", "") == [
 assert boxes("display=grid", "", "") == [(44, 82, 512, 32), (44, 122, 512, 32)]
 print("PASS grid rounding, full spans, sparse rows, track ownership and default column")
 
+# Hidden entries are absent before allocation, including at either end.
+assert boxes("grid-cols=2", "display=none col-span=2", "", "display=none", "", "display=none") == [
+    (44, 82, 252, 32), (304, 82, 252, 32)]
+assert boxes("justify=between", "width=80", "display=none width=900", "width=100") == [
+    (44, 82, 80, 32), (456, 82, 100, 32)]
+assert boxes("display=none", "", "") == []
+assert boxes("display=flex grid-cols=1", "", "") == boxes("", "", "")
+print("PASS hidden siblings consume no track, gap, flex basis or alignment offset")
+
 # The last pixel fits. One more forces the second child to the next line.
 assert boxes("flex-wrap=wrap", "width=252", "width=252") == [
     (44, 82, 252, 32), (304, 82, 252, 32)]
@@ -118,7 +127,8 @@ narrow = row("gap=8", "width=200", "min-w=180")
 fallback, image = draw(narrow, "resize 320 420")
 assert "viewport " not in fallback[-1] and "dirty " not in fallback[-1]
 assert image == draw(narrow)[1]
-for invalid in [row("grid-cols=0", ""), row("md:grid-cols=13", ""), row("lg:gap=4", ""),
+for invalid in [row("display=inline", ""), row("", "sm:display=grid"), row("", "md:display=flex"),
+                row("grid-cols=0", ""), row("md:grid-cols=13", ""), row("lg:gap=4", ""),
                 row("grid-cols=12 gap=50", ""), row("", "sm:grid-cols=2"), row("", "col-span=0"),
                 row("", "sm:min-w=120 md:max-w=100"), row("", "md:padding=4"),
                 row("", "grow=1 flex=1"), row("", "shrink=1"), row("", "flex=2"),
@@ -131,6 +141,27 @@ for invalid in [row("grid-cols=0", ""), row("md:grid-cols=13", ""), row("lg:gap=
     rejected = subprocess.run([producer], input=invalid, capture_output=True, timeout=5)
     assert rejected.returncode and not rejected.stdout and rejected.stderr
 print("PASS nested cross-axis alignment, text origins, narrow fallback and impossible bounds")
+
+# A field disappearing during composition loses its preedit and focus.
+# It keeps the committed draft and history, including when every row hides.
+collapsible = b"""RSH6 1 Inspector
+Q draft ""
+Y column md:display=flex display=none
+N C
+N I draft
+N B Clear
+S 1:0:0 2:1:1 3:1:2
+A 0 2 clear draft
+"""
+frames, _ = draw(collapsible, "resize 768 420", "tab", "edit commit note", "edit preedit 2 ni",
+                 "resize 767 420", "edit commit lost", "backtab", "activate", "resize 768 420",
+                 "activate", "tab", "edit undo", "edit redo")
+assert "editing 2 4 4 2 2 ninote" in frames[4]
+assert all("field " not in f and "editing " not in f and " Clear" not in f for f in frames[5:9])
+assert "value note" in frames[10] and "editing " not in frames[10]
+assert "editing 2 4 4 0 0 note" in frames[11]
+assert "value note" not in frames[12] and "value note" in frames[13]
+print("PASS hidden editor releases composition and focus while preserving undo and redo")
 
 # Count painted lines independently from the command height and ensure
 # hidden suffixes cannot change the pixels of an ellipsized label.

@@ -105,6 +105,19 @@ S 1:0:0 2:1:1 3:1:2 4:1:3
             assert f"text:wrap 44 {92 + height} {widths[2]} " in frame
     print("PASS grid remeasurement at both breakpoints and row height after spanning")
 
+    # An unavailable width in a hidden subtree cannot trigger a measurement.
+    sidebar = b"""RSH6 1 Reveal
+Y row display=none md:display=flex
+Y text height=auto size=14
+N R
+N T Details
+S 1:0:0 2:1:1
+"""
+    frames, requests = verify(sidebar, ["resize 768 420", "resize 767 420", "resize 768 420"])
+    assert requests == [b"", b"measure 1\n680 wrap 14 normal Details\n"] * 2
+    assert ["Details" in frame for frame in frames] == [False, True, False, True]
+    print("PASS hidden subtree skips live text measurement and remeasures on reveal")
+
     batch = b"""RSH6 1 Auto
 Y text height=auto padding=6 size=14
 Y @short line-clamp=3 weight=bold

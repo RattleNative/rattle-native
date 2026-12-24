@@ -36,6 +36,18 @@ pub struct Item {
     stacked: bool,
 }
 
+// Keep the mounted indices stable for actions, focus and measured heights.
+// A skipped subtree occupies no geometry, including gaps and grid tracks.
+fn skip_to(ui: &Runtime, items: &mut Vec<Item>, end: usize) {
+    while items.len() < end {
+        let slot = items.len();
+        let row = &ui.mounted[slot];
+        items.push(Item { bounds: Bounds { x: 0, y: 0, w: 0, h: 0 }, slot, task: 0, part: 0,
+            key: row.key, id: row.id, kind: 0, depth: 0, focused: false, control: Control::Normal,
+            revision: 0, stacked: false });
+    }
+}
+
 fn length(rule: &Style, name: &str, default: i32) -> i32 {
     rule.get(name).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
@@ -155,9 +167,10 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
     let wrap = across && group.get("flex-wrap") == Some("wrap");
     for (slot, row) in ui.mounted.iter().enumerate() {
         if row.parent != parent { continue; }
+        let style = ui.style(row.key, ui.pool[row.id].kind);
+        if style.hidden_at(viewport) { continue; }
         slots.push(slot);
         if across {
-            let style = ui.style(row.key, ui.pool[row.id].kind);
             flex |= style.get("flex").is_some() || style.get("grow").is_some() || style.get("shrink").is_some();
         }
     }
@@ -255,6 +268,7 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
             else { offset(align, width - w, 0, 1) };
         let y = if across { top } else { top + height };
         let mut bounds = Bounds { x, y, w, h: 0 };
+        skip_to(ui, items, slot);
         items.push(Item { bounds, slot, task: 0, part: 0, key: row.key, id: row.id, kind, depth, focused: false,
             revision: ui.form.version(row.id), control: Control::Normal, stacked: false });
         bounds.h = match kind {
@@ -331,6 +345,7 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
         let mut dy = 0;
         let mut child = 0;
         for item in &mut items[start..] {
+            if item.kind == 0 { continue; }
             if item.depth == depth {
                 dy = if across { offset(align, total - item.bounds.h, 0, 1) }
                     else { offset(justify, total - height, child, count) };
@@ -391,6 +406,7 @@ fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, bottom: i32, eager:
 // list slot, stable task ID and cell number participate in activation.
 pub fn focused(ui: &Runtime, items: &[Item], cell: (usize, usize)) -> Option<Item> {
     let mut item = items[ui.focused_slot()?];
+    if item.kind == 0 { return None; }
     if item.kind == b'U' {
         let template = &ui.form.templates[&item.id];
         let tasks = &ui.form.lists[&template.source];
@@ -471,6 +487,7 @@ pub fn geometry(ui: &Runtime, viewport: Bounds, responsive: bool, measured: &[It
     let width = (viewport.w - 2 * margin).min(760);
     let left = (viewport.w - width) / 2;
     let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0, if responsive { viewport.w as u32 } else { 0 }, measured)?;
+    skip_to(ui, &mut items, ui.mounted.len());
     Ok((items, height))
 }
 
@@ -533,7 +550,7 @@ pub fn hit(items: &[Item], x: f32, y: f32) -> Option<usize> {
 pub fn damage(old: &[Item], new: &[Item], height: i32) -> Vec<Bounds> {
     let mut dirty = Vec::new();
     for item in old.iter().chain(new.iter()) {
-        if item.bounds.y >= height || item.bounds.y + item.bounds.h <= 72 { continue; }
+        if item.kind == 0 || item.bounds.y >= height || item.bounds.y + item.bounds.h <= 72 { continue; }
         if matches!(item.kind, b'R' | b'U') || dirty.contains(&item.bounds) { continue; }
         if !old.contains(item) || !new.contains(item) {
             dirty.push(item.bounds);

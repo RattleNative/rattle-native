@@ -439,6 +439,12 @@ impl Scene {
             }
             other => other?,
         };
+        // Commit focus changes only after a successful layout, including a
+        // possible narrow-window retry. Drop composition, keep the binding.
+        if self.ui.focused_slot().is_some_and(|i| next[i].kind == 0) {
+            self.clear();
+            self.editor.sync(&self.ui);
+        }
         self.reveal = false;
         // Retain hover after release only if the same control stayed put.
         if let Some(i) = self.hot {
