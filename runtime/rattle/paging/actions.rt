@@ -79,6 +79,36 @@ impl View {
 }
 
 impl View {
+    // Project the validated columns for all painting, hit testing and TSV
+    // operations. The query schema and the underlying records stay intact.
+    pub fn columns(&mut self, hide: Option<usize>) -> Checked<()> {
+        if self.editor.slot.is_some() { return Ok(()); }
+        let spec = &mut self.model.spec;
+        let focus = self.column.map(|i| spec.columns[i].key.clone());
+        if let Some(j) = hide {
+            if spec.columns.len() == 1 {
+                self.rejected = Some("Keep at least one column visible".into());
+                return Ok(());
+            }
+            if spec.sort.as_ref().is_some_and(|(key, _)| *key == spec.columns[j].key) {
+                if let Err(reason) = crate::sqlite::reorder(&mut self.page, None, self.selected) {
+                    self.rejected = Some(reason.into());
+                    return Ok(());
+                }
+                spec.sort = None;
+            }
+            spec.columns.remove(j);
+        } else {
+            if spec.columns.len() == self.declared.len() { return Ok(()); }
+            spec.columns.clone_from(&self.declared);
+        }
+        self.column = focus.map(|key| spec.columns.iter().position(|c| c.key == key)
+            .unwrap_or_else(|| hide.unwrap_or(0).min(spec.columns.len() - 1)));
+        self.finish(READY);
+        self.proportions.clear();
+        self.resize(self.w, self.h)
+    }
+
     pub fn accepts_paste(&self) -> bool {
         self.column.is_some() && self.editor.slot.is_none()
     }

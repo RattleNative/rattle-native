@@ -102,6 +102,8 @@ fn table_key(enabled: bool, key: Key, mods: Mod, repeat: bool) -> Option<&'stati
             Key::C if !shift && !repeat => Some("copy"),
             Key::V if !shift && !repeat => Some("paste"),
             Key::A if !shift && !repeat => Some("select-all"),
+            Key::H if !repeat && shift => Some("show-columns"),
+            Key::H if !repeat => Some("hide-column"),
             _ => None,
         };
     }
@@ -491,6 +493,13 @@ mod tests {
             assert_eq!(table_key(true, key, Mod::LSHIFTMOD, true), Some(command));
             assert_eq!(table_key(false, key, Mod::LSHIFTMOD, false), None);
         }
+        assert_eq!(table_key(true, Key::H, ctrl, false), Some("hide-column"));
+        assert_eq!(
+            table_key(true, Key::H, ctrl | Mod::LSHIFTMOD, false),
+            Some("show-columns")
+        );
+        assert_eq!(table_key(false, Key::H, ctrl, false), None);
+        assert_eq!(table_key(true, Key::H, ctrl, true), None);
         assert_eq!(table_paste("書\t7\r\nend"), "paste 10\n書\t7\r\nend");
         assert_eq!(
             table_paste(&"x".repeat(32 * (16 * 513 + 1) + 1)),

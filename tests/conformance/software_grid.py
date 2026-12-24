@@ -102,14 +102,14 @@ frames, _ = replay("widths", [
     "press 549,135", "release 0,135", "resize 1000 640", "resize 640 520",
     "press 460,135", "resize 840 600", "release 720,135",
 ])
-assert headers(frames[0]) == [(34, 370), (424, 175), (619, 175)]
-assert headers(frames[2]) == headers(frames[3]) == [(34, 430), (484, 115), (619, 175)]
+assert headers(frames[0]) == [(34, 346), (424, 151), (619, 151)]
+assert headers(frames[2]) == headers(frames[3]) == [(34, 406), (484, 91), (619, 151)]
 assert "dirty " not in frames[3] and "value Systems 01" in frames[5]
 assert headers(frames[9])[1][1] == 40 and headers(frames[11])[0][1] == 40
 for index, width in [(12, 1000), (13, 640), (15, 840)]:
     cells = headers(frames[index])
     assert len(cells) == 3 and all(w >= 40 for _, w in cells)
-    assert sum(w + 20 for _, w in cells) == width - 60
+    assert sum(w + 20 for _, w in cells) + frames[index].count("bold −") * 24 == width - 60
 assert frames[-1].split("clip ")[1] == frames[-2].split("clip ")[1]
 assert not any("▲" in f or "▼" in f for f in frames)
 
@@ -228,6 +228,31 @@ frames, pages = replay("range-limit", [
 assert "100000 × 4 selected" in frames[2] and pages[2][0] == 99992
 assert "Copy limit" in frames[3] and "Paste limit" in frames[4]
 assert "Copy limit" in frames[-1]
+
+# Hide Minutes while ID is focused. Focus follows the same key as the
+# columns shift. A paste into a selection skips the read-only ID.
+frames, _ = replay("columns", [
+    "nav down", "nav right", "nav right", "extend down", *click(590), "copy",
+    "nav left", "extend right", "extend up", "copy", paste("Alpha\nBeta"), *click(560, 30),
+    "copy", "history undo", "history redo", "nav right", "hide-column", "hide-column",
+    "hide-column", "show-columns", "copy",
+], copies=["894\n", "Systems 01\t901\nTypography 02\t894\n", "Alpha\n", "Alpha\n"])
+assert "selected" not in frames[6] and "Show all (1)" in frames[6]
+assert rows(frames[12], 2)[0] == ["Alpha", "901"]
+assert rows(frames[14])[:2] == [["Alpha", "25", "901"], ["Beta", "26", "894"]]
+assert rows(frames[16]) == rows(frames[0]) and rows(frames[17]) == rows(frames[14])
+assert "Keep at least one" in frames[21] and len(headers(frames[21])) == 1
+assert headers(frames[22]) == headers(frames[0])
+assert rust(out / "columns", ["search", "Day 02 Beta"]) == [["Beta", "26", "894"]]
+
+frames, pages = replay("sorted-columns", [
+    *click(700), "nav down", "nav right", "nav right", "hide-column", "copy",
+    "activate", "hide-column", "show-columns", *click(560, 30), "clear", "show-columns", "copy",
+    "tab", "edit commit Systems", "tab", "hide-column", "extend pagedown", "copy",
+], copies=["97\n", "97\n", "25\n31\n37\n43\n49\n55\n61\n"])
+assert "▲" in frames[5] and "▲" not in frames[6] and pages[6][0] == 67
+assert all("value 97" in frame and len(headers(frame)) == 2 for frame in frames[8:13])
+assert "7 × 1 selected" in frames[-1] and pages[-1][1] == 13
 
 # Incremental SDL size notifications must not round away the chosen ratios.
 frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",

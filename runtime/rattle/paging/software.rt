@@ -16,7 +16,7 @@ type Checked<T> = Result<T, &'static str>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
-    Header(usize), Divider(usize, isize), Search, History(bool),
+    Header(usize), Hide(usize), ShowAll, Divider(usize, isize), Search, History(bool),
     Cell(u64, usize), Dragging(u64, usize), Row(u64), Body, Outside,
 }
 
@@ -24,6 +24,7 @@ const READY: &str = "Arrow keys to move  ·  Enter to edit";
 const EDIT: &str = "Enter to save  ·  Esc to cancel";
 
 struct View {
+    declared: Vec<table::Column>,
     model: model::Model,
     page: cache::Cache<sqlite::Store>,
     history: sqlite::write::History,
@@ -59,6 +60,11 @@ impl View {
     fn click(&mut self, hit: Hit) -> Checked<()> {
         // An unfinished draft stays mounted until explicitly saved or cancelled.
         if self.cell.is_some() { return Ok(()); }
+        match hit {
+            Hit::Hide(j) => return self.columns(Some(j)),
+            Hit::ShowAll => return self.columns(None),
+            _ => {}
+        }
         self.finish(READY);
         if let Hit::Header(j) = hit {
             let spec = &mut self.model.spec;
@@ -205,6 +211,10 @@ impl View {
             "blur" if self.cell.is_some() => self.edit("cancel")?,
             "blur" if self.editor.slot.is_some() => self.finish(READY),
             "blur" => {}
+            "hide-column" => {
+                if let Some(j) = self.column { self.columns(Some(j))?; }
+            }
+            "show-columns" => self.columns(None)?,
             "select-all" => self.select_all()?,
             "copy" => {
                 // Only an explicit request has a length-delimited reply. An
@@ -294,7 +304,7 @@ fn draw() -> Checked<()> {
     db.order_by(model.spec.sort.as_ref())?;
     let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
-    let mut view = View { model, page, history: sqlite::write::History::new(),
+    let mut view = View { declared: model.spec.columns.clone(), model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), selected: 0, column: None, anchor: None, rejected: None, cell: None,
         draft: String::new(), notice: READY, held: None, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;

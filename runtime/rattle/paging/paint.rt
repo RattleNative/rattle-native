@@ -45,6 +45,14 @@ impl View {
     fn width(&self) -> usize { self.w - LEFT * 2 - 12 }
     fn body(&self) -> Rect { Rect(LEFT, TOP, self.width(), self.h - TOP - 52) }
     fn header(&self) -> Rect { Rect(LEFT, 118, self.width(), TOP - 118) }
+    fn hide(&self, j: usize) -> Option<Rect> {
+        let r = self.column(self.header(), j);
+        // Leave room for the divider, label and direction indicator.
+        (self.edges.len() > 2 && r.2 >= 80).then_some(Rect(r.0 + r.2 - 20, r.1 + 7, 22, 24))
+    }
+    fn restore(&self) -> Option<Rect> {
+        (self.model.spec.columns.len() < self.declared.len()).then_some(Rect(self.w - 348, 12, 124, 36))
+    }
     fn search(&self) -> Rect { Rect(LEFT, 62, self.w - 244, 40) }
     fn button(&self, undo: bool) -> Rect { Rect(self.w - if undo { 208 } else { 112 }, 62, 88, 40) }
 
@@ -115,6 +123,7 @@ impl View {
 
     pub fn hit(&self, point: &str) -> Checked<Hit> {
         let (x, y) = self.coordinates(point)?;
+        if self.restore().is_some_and(|rect| rect.contains(x, y)) { return Ok(Hit::ShowAll); }
         if self.search().contains(x, y) { return Ok(Hit::Search); }
         for undo in [true, false] {
             if self.button(undo).contains(x, y) { return Ok(Hit::History(undo)); }
@@ -126,7 +135,10 @@ impl View {
                 if i + 1 < self.edges.len() && offset.abs() <= 5 {
                     return Ok(Hit::Divider(i, offset));
                 }
-                if x < edge { return Ok(Hit::Header(i - 1)); }
+                if x < edge {
+                    if self.hide(i - 1).is_some_and(|r| r.contains(x, y)) { return Ok(Hit::Hide(i - 1)); }
+                    return Ok(Hit::Header(i - 1));
+                }
             }
         }
         if self.body().contains(x, y) {
@@ -146,7 +158,14 @@ impl View {
     fn bands(&self) -> Vec<Band> {
         let mut bands = Vec::new();
         let mut title = Band::new(Rect(0, 0, self.w, 56));
-        title.label(Rect(LEFT, 4, self.w - 260, 52), "#15263A", "22 bold", &self.model.title);
+        let mut available = self.w - 260;
+        if let Some(rect) = self.restore() {
+            available -= 140;
+            let hidden = self.declared.len() - self.model.spec.columns.len();
+            title.fill(rect, "#D6F2EE", 7);
+            title.commands.push_str(&format!("text {} #155C61 14 bold Show all ({})\n", rect.coords(), hidden));
+        }
+        title.label(Rect(LEFT, 4, available, 52), "#15263A", "22 bold", &self.model.title);
         title.label(Rect(self.w - 208, 4, 184, 52), "#11675D", "15 bold", &format!("{}{}", self.model.summary, self.page.total()));
         bands.push(title);
         let mut search = Band::new(self.search());
@@ -167,6 +186,11 @@ impl View {
                 head.fill(Rect(LEFT + self.edges[j] - 1, header.1 + 8, 2, header.3 - 16), "#89A3B9", 1);
             }
             let mut r = self.column(header, j);
+            if let Some(rect) = self.hide(j) {
+                head.fill(rect, "#354F65", 5);
+                head.commands.push_str(&format!("text {} #D6F2EE 16 bold −\n", rect.coords()));
+                r.2 -= 24;
+            }
             if let Some((key, desc)) = &self.model.spec.sort {
                 if key == &col.key {
                     r.2 -= 18;
