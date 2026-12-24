@@ -169,12 +169,17 @@ impl View {
             head.label(r, "#FFFFFF", "14 bold", &col.header);
         }
         bands.push(head);
+        let range = self.range();
         let mut status = Band::new(Rect(0, self.h - 52, self.w, 52));
         let end = self.page.first() + self.page.window().len();
         let start = if end > 0 { self.page.first() + 1 } else { 0 };
         status.label(Rect(LEFT, self.h - 52, 230, 52), "#354F65", "14 bold",
             &format!("{}–{} of {}{}", start, end, self.page.total(), if self.page.indexed() { " · FTS5" } else { "" }));
-        let message = self.editor.error.unwrap_or(self.notice);
+        let summary;
+        let message = if let Some(area) = range {
+            summary = format!("{} × {} selected", area.bottom - area.top + 1, area.right - area.left + 1);
+            summary.as_str()
+        } else { self.editor.error.unwrap_or(self.notice) };
         status.label(Rect(260, self.h - 52, self.w - 284, 52),
             if self.editor.error.is_some() { "#B62736" } else { "#354F65" }, "14 normal", message);
         bands.push(status);
@@ -196,6 +201,13 @@ impl View {
             if let Some(row) = self.page.window().get(i) {
                 let bg = if self.selected == row.id { "#D6F2EE" } else if i % 2 == 0 { "#FFFFFF" } else { "#E7EEF4" };
                 band.fill(area, bg, 0);
+                if let Some(block) = range {
+                    if (block.top..=block.bottom).contains(&i) {
+                        let left = self.edges[block.left];
+                        let width = self.edges[block.right + 1] - left;
+                        band.fill(Rect(LEFT + left, area.1, width, area.3), "#AFE3DC", 0);
+                    }
+                }
                 for (j, col) in self.model.spec.columns.iter().enumerate() {
                     let value = &row.data[&col.key];
                     let r = self.column(area, j);

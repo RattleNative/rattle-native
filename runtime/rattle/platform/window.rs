@@ -75,6 +75,10 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
         Key::Tab if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("backtab"),
         Key::Tab => Some("tab"),
         Key::Return | Key::KpEnter | Key::Space if !repeat => Some("activate"),
+        Key::Left if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("extend left"),
+        Key::Right if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("extend right"),
+        Key::Up if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("extend up"),
+        Key::Down if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("extend down"),
         Key::Left => Some("nav left"),
         Key::Right => Some("nav right"),
         Key::Up => Some("nav up"),
@@ -387,6 +391,10 @@ mod tests {
             (Key::Right, "nav right"),
         ] {
             assert_eq!(key_event(key, Mod::empty(), true), Some(request));
+            assert_eq!(
+                key_event(key, Mod::RSHIFTMOD, true),
+                Some(request.replace("nav", "extend").as_str())
+            );
             assert_eq!(key_event(key, Mod::LCTRLMOD, false), None);
         }
     }

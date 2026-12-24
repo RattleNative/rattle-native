@@ -9,12 +9,16 @@ mod table;
 mod model;
 mod text;
 mod paint;
+mod actions;
 
 use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hit { Header(usize), Divider(usize, isize), Search, History(bool), Cell(u64, usize), Row(u64), Body, Outside }
+enum Hit {
+    Header(usize), Divider(usize, isize), Search, History(bool),
+    Cell(u64, usize), Dragging(u64, usize), Row(u64), Body, Outside,
+}
 
 const READY: &str = "Arrow keys to move  ·  Enter to edit";
 const EDIT: &str = "Enter to save  ·  Esc to cancel";
@@ -27,6 +31,7 @@ struct View {
     query: String,
     selected: u64,
     column: Option<usize>,
+    anchor: Option<(u64, usize)>,
     cell: Option<(u64, usize)>,
     draft: String,
     notice: &'static str,
@@ -40,6 +45,7 @@ struct View {
 
 impl View {
     fn finish(&mut self, notice: &'static str) {
+        self.anchor = None;
         self.cell = None;
         self.editor.forget("cell");
         self.editor.focus(None, "", false);
@@ -126,6 +132,7 @@ impl View {
     // Scroll just enough to reveal the target when crossing a page boundary.
     fn navigate(&mut self, direction: &str) -> Checked<()> {
         if self.editor.slot.is_some() || self.page.total() == 0 { return Ok(()); }
+        self.anchor = None;
         let rows = self.page.window();
         let current = rows.iter().position(|r| r.id == self.selected);
         let first = self.page.first();
@@ -156,9 +163,14 @@ impl View {
 
     fn event(&mut self, line: &str) -> Checked<()> {
         if let Some(point) = line.strip_prefix("move ") {
-            if let Some(Hit::Divider(i, offset)) = self.held {
-                self.drag_column(i, offset, point)?;
-            } else { self.hit(point)?; }
+            let hit = self.hit(point)?;
+            match self.held {
+                Some(Hit::Divider(i, offset)) => self.drag_column(i, offset, point)?,
+                Some(down @ Hit::Cell(id, j)) | Some(down @ Hit::Dragging(id, j)) => {
+                    if self.drag_cells(down, hit) { self.held = Some(Hit::Dragging(id, j)); }
+                }
+                _ => {}
+            }
             return Ok(());
         }
         let held = self.held.take();
@@ -170,7 +182,9 @@ impl View {
                 let hit = self.hit(arg)?;
                 if let Some(Hit::Divider(i, offset)) = held {
                     self.drag_column(i, offset, arg)?;
-                } else if held == Some(hit) { self.click(hit)?; }
+                } else if let Some(down) = held {
+                    if !self.drag_cells(down, hit) && down == hit { self.click(hit)?; }
+                }
             }
             "place" => {
                 let (point, range) = arg.split_once(' ').ok_or("invalid: placement")?;
@@ -195,6 +209,7 @@ impl View {
                 self.navigate("down")?;
             }
             "nav" if matches!(arg, "left" | "right" | "up" | "down") => self.navigate(arg)?,
+            "extend" if matches!(arg, "left" | "right" | "up" | "down") => self.extend(arg)?,
             "activate" => {
                 if let Some(j) = self.column { self.click(Hit::Cell(self.selected, j))?; }
             }
@@ -224,6 +239,10 @@ impl View {
             "theme" | "leave" => {}
             _ => return Err("invalid: table event"),
         }
+        if self.anchor.is_some() && self.range().is_none() {
+            self.anchor = None;
+            self.column = None;
+        }
         if self.column.is_some() && !self.page.window().iter().any(|row| row.id == self.selected) {
             self.column = None;
         }
@@ -252,7 +271,7 @@ fn draw() -> Checked<()> {
     let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
     let mut view = View { model, page, history: sqlite::write::History::new(),
-        editor: text::Editor::default(), query: String::new(), selected: 0, column: None, cell: None,
+        editor: text::Editor::default(), query: String::new(), selected: 0, column: None, anchor: None, cell: None,
         draft: String::new(), notice: READY, held: None, edges: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
     loop {

@@ -444,7 +444,8 @@ impl Scene {
                 }
             }
             "clear" | "blur" => self.clear(),
-            "history undo" | "history redo" | "nav left" | "nav right" | "nav up" | "nav down" => {}
+            "history undo" | "history redo" | "nav left" | "nav right" | "nav up" | "nav down"
+            | "extend left" | "extend right" | "extend up" | "extend down" => {}
             _ if line.starts_with("edit ") => {
                 self.editor.edit(&mut self.ui, &line[5..], &self.items)?;
                 self.reveal = true;

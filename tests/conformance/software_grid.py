@@ -94,3 +94,14 @@ for index, width in [(12, 1000), (13, 640), (15, 840)]:
     assert sum(w + 20 for _, w in cells) == width - 60
 assert frames[-1].split("clip ")[1] == frames[-2].split("clip ")[1]
 assert not any("▲" in f or "▼" in f for f in frames)
+
+frames, _ = replay("range", [
+    "press 500,260", "move 130,180", "release 130,180", "extend up", "extend right",
+    "nav left", "extend down", "extend right", "resize 900 640", "wheel 200,200 48",
+    "press 130,180", "release 500,260", "press 130,180", "wheel 200,200 48", "release 500,260",
+])
+assert all("2 × 2 selected" in frames[i] for i in [2, 3, 4, 8, 9, 12])
+assert all("selected" not in frames[i] for i in [6, 10, 15])
+assert "2 × 1 selected" in frames[5] and "2 × 1 selected" in frames[7]
+assert all("editing " not in f for f in frames)
+assert frames[2].count("#AFE3DC") == 2 and "dirty " not in frames[3]

@@ -1,0 +1,57 @@
+// A range is local to one visible page. Both ends refer to stable row IDs.
+// Resolve them in display order before drawing or building a transaction.
+use crate::{Checked, Hit, READY, View};
+
+#[derive(Clone, Copy)]
+pub struct Range {
+    pub top: usize,
+    pub bottom: usize,
+    pub left: usize,
+    pub right: usize,
+}
+
+impl View {
+    pub fn range(&self) -> Option<Range> {
+        let (id, col) = self.anchor?;
+        let end = self.column?;
+        let rows = self.page.window();
+        let a = rows.iter().position(|r| r.id == id)?;
+        let b = rows.iter().position(|r| r.id == self.selected)?;
+        Some(Range { top: a.min(b), bottom: a.max(b), left: col.min(end), right: col.max(end) })
+    }
+
+    // Mouse motion is coalesced by SDL. A release can be the first sample
+    // that reaches the target cell, and must not open the editor on the way.
+    pub fn drag_cells(&mut self, held: Hit, hit: Hit) -> bool {
+        if self.cell.is_some() { return false; }
+        let (from, col) = match held {
+            Hit::Cell(id, j) if held != hit => (id, j),
+            Hit::Dragging(id, j) => (id, j),
+            _ => return false,
+        };
+        let Hit::Cell(to, end) = hit else { return false; };
+        self.finish(READY);
+        self.anchor = Some((from, col));
+        self.selected = to;
+        self.column = Some(end);
+        true
+    }
+
+    pub fn extend(&mut self, direction: &str) -> Checked<()> {
+        if self.editor.slot.is_some() { return Ok(()); }
+        let Some(col) = self.column else { return self.navigate(direction); };
+        let rows = self.page.window();
+        let i = rows.iter().position(|r| r.id == self.selected).ok_or("invalid: range focus")?;
+        let anchor = self.anchor.unwrap_or((self.selected, col));
+        match direction {
+            "up" if i > 0 => self.selected = rows[i - 1].id,
+            "down" if i + 1 < rows.len() => self.selected = rows[i + 1].id,
+            "left" if col > 0 => self.column = Some(col - 1),
+            "right" if col + 1 < self.model.spec.columns.len() => self.column = Some(col + 1),
+            _ => return Ok(()),
+        }
+        self.anchor = Some(anchor);
+        self.notice = READY;
+        Ok(())
+    }
+}
