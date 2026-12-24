@@ -1,6 +1,7 @@
 """Exercise table gestures on private Book and Session snapshots."""
 from contextlib import closing
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -22,15 +23,30 @@ def click(x, y=136):
     return [f"press {x},{y}", f"release {x},{y}"]
 
 
-def replay(label, events, bundle=study, db=sessions, visible=6):
+def replay(label, events, bundle=study, db=sessions, visible=6, copies=()):
     payload = bundle + "".join(event + "\n" for event in events).encode()
     result = subprocess.run([run / "book-software", db, version, out / label, "--live", str(len(bundle))],
                             input=payload, capture_output=True, check=True, timeout=60)
-    (out / f"{label}.frames").write_bytes(result.stdout)
-    draw = subprocess.run([run / "rattle-frame", "--check"], input=result.stdout,
+    # A clipboard payload may itself contain a line named "end".
+    wire = BytesIO(result.stdout)
+    commands = bytearray()
+    replies = []
+    for event in ["initial", *events]:
+        if event == "copy":
+            tag, size = wire.readline().split()
+            assert tag == b"clipboard" and 0 <= int(size) <= 1_048_576
+            replies.append(wire.read(int(size)).decode())
+            assert wire.read(1) == b"\n"
+        for line in wire:
+            commands.extend(line)
+            if line == b"end\n":
+                break
+    assert not wire.read() and replies == list(copies), (label, replies)
+    (out / f"{label}.frames").write_bytes(commands)
+    draw = subprocess.run([run / "rattle-frame", "--check"], input=commands,
                           capture_output=True, check=True, timeout=60)
     (out / f"{label}.ppm").write_bytes(draw.stdout)
-    frames = result.stdout.decode().split("\nend\n")
+    frames = commands.decode().split("\nend\n")
     assert frames.pop() == "" and len(frames) == len(events) + 1 == draw.stderr.count(b"frame ")
     pages = [tuple(map(int, line.split()[1:])) for line in result.stderr.decode().splitlines()]
     assert len(pages) == len(frames)
@@ -169,6 +185,50 @@ assert rust(out / "limits") == rows(frames[0])
 assert [sha256(path.read_bytes()).digest() for path in (books, sessions)] == original
 print("PASS atomic TSV, validation, failed fourth write, redo preservation, FTS5 and unchanged sources")
 
+# Selection coordinates follow the filtered order, including reverse extension.
+systems = [f"Systems {i + 1:02}\t{i + 25}\n" for i in range(0, 73, 6)]
+frames, pages = replay("across", [
+    *click(500), *click(500), "tab", "edit commit Systems", "tab", "extend right",
+    "extend pagedown", "copy", "extend down", "extend pagedown", "extend up", "extend home",
+    "end", "nav left", "extend pageup", "extend right", "copy", "extend home", "copy",
+    "select-all", "copy", "clear", "copy",
+], copies=["".join(systems[::-1][:7]), "".join(systems[6::-1]), "".join(systems[::-1]),
+           "".join(f"{line[:-1]}\t{901 - i * 42}\n" for i, line in reversed(list(enumerate(systems)))), ""])
+assert pages[9][:2] == (1, 13) and pages[12][:2] == (7, 13)
+assert frames[9].count("#AFE3DC") == 6 and "7 × 2 selected" in frames[9]
+assert "13 × 2 selected" in frames[12] and "13 × 3 selected" in frames[22]
+assert "dirty " not in frames[10] and "paste-target" not in frames[-1]
+
+values7 = "".join(f"{name}\t{i + 11}\n" for i, name in enumerate(["星圖", "end", "三", "四", "五", "六", "七"]))
+across = ["nav down", "extend right", "extend pagedown"]
+frames, pages = replay("range-write", [
+    *across, paste(values7.replace("11", "0")), paste(values7), "history undo",
+    "history redo", "clear", "home", "nav down", "extend pagedown", "copy", "extend right", "copy",
+], copies=["星圖\nend\n三\n四\n五\n六\n七\n", values7])
+assert "ID 901 · Minutes" in frames[4] and "minimum" in frames[4] and pages[4][0] == 1
+assert rows(frames[5]) == rows(frames[7]) and rows(frames[6]) == rows(frames[0])
+assert rust(out / "range-write", ["search", "Day 07 七"]) == [["七", "17", "859"]]
+
+# Fail on the last offscreen row. All earlier writes and postings must roll back.
+with closing(sqlite3.connect(fault)) as db:
+    db.execute("DROP TRIGGER inject")
+    db.execute("""CREATE TRIGGER inject BEFORE UPDATE OF f1_minutes ON records
+                  WHEN NEW.id=859 BEGIN SELECT RAISE(ABORT,'stop'); END""")
+frames, _ = replay("range-rollback", [
+    "nav down", "pagedown", "extend right", "extend pageup", paste(values7), "history undo",
+], db=fault)
+assert "invalid: SQLite store" in frames[5] and "Nothing to undo" in frames[6]
+assert rust(out / "range-rollback") == rows(frames[0])
+assert not rust(out / "range-rollback", ["search", "星圖"])
+assert rust(out / "range-rollback", ["search", "Day 07 Systems"]) == [["Systems 07", "31", "859"]]
+
+frames, pages = replay("range-limit", [
+    "nav down", "select-all", "copy", paste("x"), "home", "copy", "extend end", "copy",
+], book, books, copies=["", "1\n", ""])
+assert "100000 × 4 selected" in frames[2] and pages[2][0] == 99992
+assert "Copy limit" in frames[3] and "Paste limit" in frames[4]
+assert "Copy limit" in frames[-1]
+
 # Incremental SDL size notifications must not round away the chosen ratios.
 frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",
                                         *[f"resize {w} 600" for w in (841, 842, 843, 844, 840)]])
@@ -200,3 +260,13 @@ frames, _ = replay("wide", ["press 40,170", "release 960,1350", paste(matrix), "
 assert "32 × 16 selected" in frames[2]
 assert [f.count(value) for f in frames[3:]] == [480, 0, 480]
 assert rows(frames[0], 16) == rows(frames[4], 16)
+
+# The byte budget applies even below the row cap. Keep the visible ends
+# small so this exercises the clipboard budget independently of drawing.
+with closing(sqlite3.connect(source)) as db, db:
+    db.executemany("INSERT INTO records VALUES(" + ",".join(["?"] * 18) + ")",
+                   [(i + 1, i, 0, *([value if i < 172 else "x"] * 15)) for i in range(32, 204)])
+    db.execute("UPDATE metadata SET last_id=204")
+frames, _ = replay("copy-bytes", ["nav down", "select-all", "copy"], wide, source, visible=32, copies=[""])
+assert "Copy limit is 1 MiB" in frames[-1]
+assert [sha256(path.read_bytes()).digest() for path in (books, sessions)] == original

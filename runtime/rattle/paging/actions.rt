@@ -1,6 +1,13 @@
-// A range is local to one visible page. Both ends refer to stable row IDs.
-// Resolve them in display order before drawing or building a transaction.
-use crate::{Checked, Hit, READY, View};
+// Positions refer to the filtered, sorted snapshot, never to cache slots.
+// Sorting, changing the query or committing edits clears the anchor.
+use crate::{Checked, Hit, READY, View, cache::{Row, Source}, sqlite::Record};
+
+#[derive(Clone, Copy)]
+pub struct Anchor {
+    pub id: u64,
+    index: usize,
+    column: usize,
+}
 
 #[derive(Clone, Copy)]
 pub struct Range {
@@ -11,13 +18,31 @@ pub struct Range {
 }
 
 impl View {
+    fn index(&self, id: u64) -> Option<usize> {
+        self.page.window().iter().position(|r| r.id == id).map(|i| self.page.first() + i)
+    }
+
     pub fn range(&self) -> Option<Range> {
-        let (id, col) = self.anchor?;
+        let anchor = self.anchor?;
         let end = self.column?;
-        let rows = self.page.window();
-        let a = rows.iter().position(|r| r.id == id)?;
-        let b = rows.iter().position(|r| r.id == self.selected)?;
-        Some(Range { top: a.min(b), bottom: a.max(b), left: col.min(end), right: col.max(end) })
+        let a = anchor.index;
+        let b = self.index(self.selected)?;
+        Some(Range { top: a.min(b), bottom: a.max(b),
+            left: anchor.column.min(end), right: anchor.column.max(end) })
+    }
+
+    fn snapshot(&self, area: Range) -> Checked<Vec<Row<Record>>> {
+        let store = self.page.source();
+        store.check()?;
+        let count = area.bottom - area.top + 1;
+        let rows = store.read(&self.query.trim().to_lowercase(), area.top, count)?;
+        store.check()?;
+        let focus = self.index(self.selected).ok_or("missing focus")?;
+        if rows.len() != count || rows[focus - area.top].id != self.selected
+            || self.anchor.is_some_and(|a| rows[a.index - area.top].id != a.id) {
+            return Err("Selection has changed");
+        }
+        Ok(rows)
     }
 
     // Mouse motion is coalesced by SDL. A release can be the first sample
@@ -31,7 +56,8 @@ impl View {
         };
         let Hit::Cell(to, end) = hit else { return false; };
         self.finish(READY);
-        self.anchor = Some((from, col));
+        let Some(index) = self.index(from) else { return false; };
+        self.anchor = Some(Anchor { id: from, index, column: col });
         self.selected = to;
         self.column = Some(end);
         true
@@ -40,18 +66,13 @@ impl View {
     pub fn extend(&mut self, direction: &str) -> Checked<()> {
         if self.editor.slot.is_some() { return Ok(()); }
         let Some(col) = self.column else { return self.navigate(direction); };
-        let rows = self.page.window();
-        let i = rows.iter().position(|r| r.id == self.selected).ok_or("invalid: range focus")?;
-        let anchor = self.anchor.unwrap_or((self.selected, col));
-        match direction {
-            "up" if i > 0 => self.selected = rows[i - 1].id,
-            "down" if i + 1 < rows.len() => self.selected = rows[i + 1].id,
-            "left" if col > 0 => self.column = Some(col - 1),
-            "right" if col + 1 < self.model.spec.columns.len() => self.column = Some(col + 1),
-            _ => return Ok(()),
+        let index = self.index(self.selected).ok_or("invalid: range focus")?;
+        let prior = self.anchor;
+        let id = self.selected;
+        self.navigate(direction)?;
+        if prior.is_some() || self.index(self.selected) != Some(index) || self.column != Some(col) {
+            self.anchor = Some(prior.unwrap_or(Anchor { id, index, column: col }));
         }
-        self.rejected = None;
-        self.anchor = Some(anchor);
         self.notice = READY;
         Ok(())
     }
@@ -62,32 +83,79 @@ impl View {
         self.column.is_some() && self.editor.slot.is_none()
     }
 
+    pub fn select_all(&mut self) -> Checked<()> {
+        if !self.accepts_paste() { return Ok(()); }
+        self.navigate("home")?;
+        self.column = Some(0);
+        let id = self.selected;
+        self.navigate("end")?;
+        self.anchor = Some(Anchor { id, index: 0, column: 0 });
+        self.column = Some(self.model.spec.columns.len() - 1);
+        Ok(())
+    }
+
+    pub fn copy_tsv(&self) -> Checked<String> {
+        if !self.accepts_paste() { return Ok(String::new()); }
+        let col = self.column.ok_or("missing column")?;
+        let i = self.index(self.selected).ok_or("missing focus")?;
+        let area = self.range().unwrap_or(Range { top: i, bottom: i, left: col, right: col });
+        if area.bottom - area.top >= 1024 { return Err("Copy limit is 1,024 rows"); }
+        let mut text = String::new();
+        for row in self.snapshot(area)? {
+            for (offset, col) in self.model.spec.columns[area.left..=area.right].iter().enumerate() {
+                let value = row.data.get(&col.key).ok_or("missing field")?;
+                if value.chars().any(char::is_control) { return Err("Cannot copy control characters"); }
+                if offset != 0 { text.push('\t'); }
+                text.push_str(value);
+            }
+            text.push('\n');
+            if text.len() > 1_048_576 { return Err("Copy limit is 1 MiB"); }
+        }
+        Ok(text)
+    }
+
     pub fn paste(&mut self, text: &str) -> Checked<()> {
         self.held = None;
         if !self.accepts_paste() { return Ok(()); }
-        let rows = self.page.window();
         let col = self.column.ok_or("missing column")?;
-        let first = rows.iter().position(|r| r.id == self.selected).ok_or("invalid: paste focus")?;
+        let first = self.index(self.selected).ok_or("invalid: paste focus")?;
         let mut spec = self.model.spec.clone();
         let block = self.range();
         let area = block.unwrap_or(Range {
-            top: first, bottom: rows.len() - 1, left: col, right: spec.columns.len() - 1,
+            top: first, bottom: self.page.first() + self.page.window().len() - 1,
+            left: col, right: spec.columns.len() - 1,
         });
         // The existing batch editor skips read-only columns. Restrict its
         // input to the selected rectangle and resolve IDs before any writes.
         spec.columns = spec.columns[area.left..=area.right].to_vec();
-        let ids: Vec<_> = rows[area.top..=area.bottom].iter().map(|row| row.id).collect();
+        let count = area.bottom - area.top + 1;
+        if count > 32 || text.lines().count() > 32 {
+            self.rejected = Some("Paste limit is 32 rows".into());
+            return Ok(());
+        }
         let width = spec.columns.iter().filter(|c| c.editable).count();
         if width == 0 {
             self.rejected = Some("No editable columns in selection".into());
             return Ok(());
         }
-        if block.is_some() && (text.lines().count() != ids.len()
+        if block.is_some() && (text.lines().count() != count
             || text.lines().any(|line| line.split('\t').count() != width)) {
             self.rejected = Some("Paste must match selected rows and editable columns".into());
             return Ok(());
         }
-        match self.history.paste_ids(&mut self.page, &spec, &ids, text) {
+        let offscreen = area.top < self.page.first() || area.bottom >= self.page.first() + self.page.window().len();
+        let snapshot = if offscreen {
+            match self.snapshot(area) {
+                Ok(rows) => Some(rows),
+                Err(reason) => { self.rejected = Some(reason.into()); return Ok(()); }
+            }
+        } else { None };
+        let rows = snapshot.as_deref().unwrap_or_else(|| {
+            let start = area.top - self.page.first();
+            &self.page.window()[start..start + count]
+        });
+        let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+        match self.history.paste_from(&mut self.page, &spec, &ids, text, snapshot.as_deref()) {
             Ok(changed) => {
                 self.finish(if changed { "Pasted" } else { "No changes" });
                 self.selected = ids[0];

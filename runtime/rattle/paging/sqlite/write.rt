@@ -1,8 +1,8 @@
 // Batch editor. The source stays read-only. Only a new destination
-// directory can acquire a writer, and only the displayed rows are editable.
+// directory can acquire a writer, and edits require a loaded snapshot.
 use super::{Schema, Store, Connection, Statement, Handle, Source, Checked, INVALID, CHANGED,
     sqlite3_open_v2, sqlite3_bind_int64, sqlite3_bind_text, null, null_mut};
-use crate::{cache::Cache, table::{Column, Table}};
+use crate::{cache::{Cache, Row}, table::{Column, Table}};
 
 unsafe extern "C" {
     fn sqlite3_backup_init(to: Handle, dest: *const u8, from: Handle, src: *const u8) -> Handle;
@@ -181,11 +181,17 @@ impl History {
     pub fn new() -> Self { Self { entries: Vec::new(), cursor: 0 } }
 
     pub fn edit(&mut self, page: &mut Cache<Store>, spec: &Table, edits: &[(u64, &str, &str)]) -> Result<bool, Rejection> {
+        self.edit_from(page, spec, edits, None)
+    }
+
+    fn edit_from(&mut self, page: &mut Cache<Store>, spec: &Table, edits: &[(u64, &str, &str)],
+        snapshot: Option<&[Row<super::Record>]>) -> Result<bool, Rejection> {
+        let rows = snapshot.unwrap_or_else(|| page.window());
         let anchor = edits.first().ok_or("empty table edit")?.0;
         let mut changes = Vec::new();
         for (i, &(id, key, text)) in edits.iter().enumerate() {
             let column = spec.columns.iter().position(|c| c.editable && c.key == key).ok_or("table column is read-only")?;
-            let row = page.window().iter().find(|r| r.id == id).ok_or(OUTSIDE)?;
+            let row = rows.iter().find(|r| r.id == id).ok_or(OUTSIDE)?;
             // Include no-ops in duplicate checks.
             if edits[..i].iter().any(|e| e.0 == id && e.1 == key) { return Err("duplicate cell in table edit".into()); }
             let value = parse(&spec.columns[column], text)
@@ -215,6 +221,13 @@ impl History {
     // Resolve against the IDs shown at paste time. edit() still requires
     // each ID to be visible when this command reaches the front of the queue.
     pub fn paste_ids(&mut self, page: &mut Cache<Store>, spec: &Table, ids: &[u64], text: &str) -> Result<bool, Rejection> {
+        self.paste_from(page, spec, ids, text, None)
+    }
+
+    // Only the synchronous grid may supply a separately checked range.
+    // Queued commands always re-resolve their IDs in the current page.
+    pub fn paste_from(&mut self, page: &mut Cache<Store>, spec: &Table, ids: &[u64], text: &str,
+        snapshot: Option<&[Row<super::Record>]>) -> Result<bool, Rejection> {
         let mut edits = Vec::new();
         let mut width = None;
         for (i, line) in text.lines().enumerate() {
@@ -230,7 +243,7 @@ impl History {
                 return Err("paste requires the same number of fields on every row".into());
             }
         }
-        self.edit(page, spec, &edits)
+        self.edit_from(page, spec, &edits, snapshot)
     }
 
     pub fn replay(&mut self, page: &mut Cache<Store>, undo: bool) -> Checked<Option<u64>> {

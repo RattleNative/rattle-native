@@ -92,19 +92,26 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
     }
 }
 
-fn paste_shortcut(enabled: bool, key: Key, mods: Mod, repeat: bool) -> bool {
-    enabled
-        && key == Key::V
-        && !repeat
-        && mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD)
-        && !mods.intersects(
-            Mod::LSHIFTMOD
-                | Mod::RSHIFTMOD
-                | Mod::LALTMOD
-                | Mod::RALTMOD
-                | Mod::LGUIMOD
-                | Mod::RGUIMOD,
-        )
+fn table_key(enabled: bool, key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
+    if !enabled || mods.intersects(Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD) {
+        return None;
+    }
+    let shift = mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    if mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) {
+        return match key {
+            Key::C if !shift && !repeat => Some("copy"),
+            Key::V if !shift && !repeat => Some("paste"),
+            Key::A if !shift && !repeat => Some("select-all"),
+            _ => None,
+        };
+    }
+    match key {
+        Key::PageUp if shift => Some("extend pageup"),
+        Key::PageDown if shift => Some("extend pagedown"),
+        Key::Home if shift => Some("extend home"),
+        Key::End if shift => Some("extend end"),
+        _ => None,
+    }
 }
 
 fn table_paste(text: &str) -> String {
@@ -249,9 +256,11 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             } => {
                 let request = match editor {
                     Some(e) if key != Key::F6 => editing::key(e, key, keymod, repeat, &clipboard),
-                    None if paste_shortcut(frames.paste_target, key, keymod, repeat) => {
-                        clipboard.clipboard_text().ok().map(|s| table_paste(&s))
-                    }
+                    None => match table_key(frames.paste_target, key, keymod, repeat) {
+                        Some("paste") => clipboard.clipboard_text().ok().map(|s| table_paste(&s)),
+                        Some(other) => Some(other.to_owned()),
+                        None => key_event(key, keymod, repeat).map(str::to_owned),
+                    },
                     _ => key_event(key, keymod, repeat).map(str::to_owned),
                 };
                 match request {
@@ -322,10 +331,20 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             pressed = None;
         }
         writeln!(input, "{request}")?;
+        let selection = if kind == "key" && request == "copy" && frames.paste_target {
+            frames.copy_reply()?
+        } else {
+            None
+        };
         let (state, damage) = frames
             .next_frame(Some(&mut input))?
             .ok_or("missing event frame")?;
         let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
+        if let Some(value) = selection {
+            if let Err(error) = clipboard.set_clipboard_text(&value) {
+                eprintln!("clipboard unavailable: {error}");
+            }
+        }
         if kind != "motion" || copied != 0 {
             eprintln!("{kind} state {state} pixels {copied}");
         }
@@ -427,13 +446,51 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_reply_is_bounded_and_separate_from_frames() {
+        for (reply, expected) in [
+            ("clipboard 0\n\n", None),
+            ("clipboard 8\n書\nend\n\n", Some("書\nend\n")),
+        ] {
+            let input = format!("viewport 1 1\n{reply}frame 0\nend\n");
+            let mut frames = Frames::open(input.as_bytes(), None).unwrap();
+            assert!(frames.copy_reply().is_err());
+            frames.paste_target = true;
+            assert_eq!(frames.copy_reply().unwrap().as_deref(), expected);
+        }
+        for reply in [
+            "clipboard 1048577\n",
+            "clipboard 3\nx\n",
+            "clipboard 1\nx!",
+            "clipboard 1\n\0\n",
+            "frame 1\n",
+        ] {
+            let input = format!("viewport 1 1\n{reply}");
+            let mut frames = Frames::open(input.as_bytes(), None).unwrap();
+            frames.paste_target = true;
+            assert!(frames.copy_reply().is_err());
+        }
+    }
+
+    #[test]
     fn clipboard_requires_a_focused_table_and_a_single_plain_shortcut() {
         let ctrl = Mod::LCTRLMOD;
-        assert!(paste_shortcut(true, Key::V, ctrl, false));
-        assert!(!paste_shortcut(false, Key::V, ctrl, false));
-        assert!(!paste_shortcut(true, Key::V, ctrl, true));
-        assert!(!paste_shortcut(true, Key::V, ctrl | Mod::LALTMOD, false));
-        assert!(!paste_shortcut(true, Key::V, Mod::empty(), false));
+        for (key, command) in [(Key::C, "copy"), (Key::V, "paste"), (Key::A, "select-all")] {
+            assert_eq!(table_key(true, key, ctrl, false), Some(command));
+            assert_eq!(table_key(false, key, ctrl, false), None);
+            assert_eq!(table_key(true, key, ctrl, true), None);
+            for mods in [ctrl | Mod::LALTMOD, ctrl | Mod::RSHIFTMOD, Mod::empty()] {
+                assert_eq!(table_key(true, key, mods, false), None);
+            }
+        }
+        for (key, command) in [
+            (Key::PageUp, "extend pageup"),
+            (Key::PageDown, "extend pagedown"),
+            (Key::Home, "extend home"),
+            (Key::End, "extend end"),
+        ] {
+            assert_eq!(table_key(true, key, Mod::LSHIFTMOD, true), Some(command));
+            assert_eq!(table_key(false, key, Mod::LSHIFTMOD, false), None);
+        }
         assert_eq!(table_paste("書\t7\r\nend"), "paste 10\n書\t7\r\nend");
         assert_eq!(
             table_paste(&"x".repeat(32 * (16 * 513 + 1) + 1)),

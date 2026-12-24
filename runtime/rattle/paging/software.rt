@@ -31,7 +31,7 @@ struct View {
     query: String,
     selected: u64,
     column: Option<usize>,
-    anchor: Option<(u64, usize)>,
+    anchor: Option<actions::Anchor>,
     rejected: Option<sqlite::write::Rejection>,
     cell: Option<(u64, usize)>,
     draft: String,
@@ -205,6 +205,18 @@ impl View {
             "blur" if self.cell.is_some() => self.edit("cancel")?,
             "blur" if self.editor.slot.is_some() => self.finish(READY),
             "blur" => {}
+            "select-all" => self.select_all()?,
+            "copy" => {
+                // Only an explicit request has a length-delimited reply. An
+                // empty reply leaves the host clipboard untouched.
+                match self.copy_tsv() {
+                    Ok(text) => println!("clipboard {}\n{}", text.len(), text),
+                    Err(reason) => {
+                        self.rejected = Some(reason.into());
+                        println!("clipboard 0\n");
+                    }
+                }
+            }
             "paste-limit" if self.accepts_paste() => self.rejected = Some("Clipboard data exceeds table limit".into()),
             "history" if arg == "undo" || arg == "redo" => {
                 if self.editor.slot.is_none() { self.click(Hit::History(arg == "undo"))?; }
@@ -215,7 +227,7 @@ impl View {
                 self.navigate("down")?;
             }
             "nav" if matches!(arg, "left" | "right" | "up" | "down") => self.navigate(arg)?,
-            "extend" if matches!(arg, "left" | "right" | "up" | "down") => self.extend(arg)?,
+            "extend" if matches!(arg, "left" | "right" | "up" | "down" | "pageup" | "pagedown" | "home" | "end") => self.extend(arg)?,
             "activate" => {
                 if let Some(j) = self.column { self.click(Hit::Cell(self.selected, j))?; }
             }
@@ -241,6 +253,11 @@ impl View {
                     }
                 };
                 self.page.update(&self.query, delta)?;
+                // Manual scroll cancels a selection whose anchor leaves the viewport.
+                if self.anchor.is_some_and(|a| !self.page.window().iter().any(|row| row.id == a.id)) {
+                    self.anchor = None;
+                    self.column = None;
+                }
                 self.rejected = None;
             }
             "theme" | "leave" => {}

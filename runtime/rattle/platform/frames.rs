@@ -199,6 +199,28 @@ impl<R: BufRead> Frames<R> {
         })
     }
 
+    // Called only in response to a focused table's Ctrl+C. A normal frame
+    // cannot request a clipboard write, even if its producer is malformed.
+    pub fn copy_reply(&mut self) -> Result<Option<String>> {
+        if !self.paste_target {
+            return Err("unexpected clipboard reply".into());
+        }
+        let size = line(&mut self.reader)?
+            .and_then(|s| s.strip_prefix("clipboard ")?.parse::<usize>().ok())
+            .filter(|n| *n <= 1_048_576)
+            .ok_or("invalid clipboard size")?;
+        let mut bytes = vec![0; size + 1];
+        self.reader.read_exact(&mut bytes)?;
+        if bytes.pop() != Some(b'\n') || bytes.contains(&0) {
+            return Err("invalid clipboard payload".into());
+        }
+        Ok(if size == 0 {
+            None
+        } else {
+            Some(String::from_utf8(bytes)?)
+        })
+    }
+
     pub fn next_frame(
         &mut self,
         reply: Option<&mut dyn Write>,

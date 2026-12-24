@@ -16,6 +16,7 @@ source = "viewer/table/books.sqlite3" if name == "book" else "study/table/sessio
 bundle = (fixtures / f"{name}-grid.rshb").read_bytes()
 log = run / f"{name}.log"
 events = []
+copies = 0
 
 
 def send(*args):
@@ -27,6 +28,18 @@ def key(symbol, ctrl=False):
     if ctrl:
         args = ["-M", "ctrl", *args, "-m", "ctrl"]
     send("wtype", "-s", "70", *args, "-s", "60")
+
+
+def copy(expected):
+    global copies
+    key("c", True)
+    for _ in range(50):
+        value = subprocess.run(["wl-paste", "--no-newline"], capture_output=True, timeout=3)
+        if value.returncode == 0 and value.stdout == expected.encode():
+            copies += 1
+            return
+        time.sleep(.03)
+    raise AssertionError(("private clipboard mismatch", value.stdout))
 
 
 def paste(label, text):
@@ -77,7 +90,7 @@ def exercise(proc):
         sessions()
     send("swaymsg", "-q", f"[pid={proc.pid}] kill")
     assert proc.wait(timeout=5) == 0 and not exe.exists(), log.read_text()
-    print(f"PASS {name} table, {len(events)} events, matching pixels and clean child exit")
+    print(f"PASS {name} table, {len(events) + copies} events, matching pixels and clean child exit")
 
 
 def books():
@@ -140,6 +153,10 @@ def sessions():
     key("Tab")
     key("Tab")
     compare("return", "tab", "tab")
+    send("wtype", "-M", "Shift", "-k", "Page_Down", "-k", "Right", "-m", "Shift")
+    compare("across", "extend pagedown", "extend right")
+    copy("Systems 01\t25\nTypography 02\t26\nAstronomy 03\t27\nDesign 04\t28\n"
+         "Biology 05\t29\nLiterature 06\t30\nSystems 07\t42\n")
     key("Escape")
     send(run / "click", "500", "95")
     compare("sort", "clear", "press 700,135", "release 700,135")

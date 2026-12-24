@@ -184,9 +184,12 @@ impl View {
             &format!("{}–{} of {}{}", start, end, self.page.total(), if self.page.indexed() { " · FTS5" } else { "" }));
         let summary;
         let message = if let Some(e) = &self.rejected {
-            e.reason
+            if let Some((id, j)) = e.cell {
+                summary = format!("ID {} · {} · {}", id, self.model.spec.columns[j].header, e.reason);
+                summary.as_str()
+            } else { e.reason }
         } else if let Some(area) = range {
-            summary = format!("{} × {} selected  ·  Ctrl+V to paste", area.bottom - area.top + 1, area.right - area.left + 1);
+            summary = format!("{} × {} selected  ·  Ctrl+C copy  ·  Ctrl+V paste", area.bottom - area.top + 1, area.right - area.left + 1);
             summary.as_str()
         } else { self.editor.error.unwrap_or(self.notice) };
         status.label(Rect(260, self.h - 52, self.w - 284, 52),
@@ -211,7 +214,7 @@ impl View {
                 let bg = if self.selected == row.id { "#D6F2EE" } else if i % 2 == 0 { "#FFFFFF" } else { "#E7EEF4" };
                 band.fill(area, bg, 0);
                 if let Some(block) = range {
-                    if (block.top..=block.bottom).contains(&i) {
+                    if (block.top..=block.bottom).contains(&(self.page.first() + i)) {
                         let left = self.edges[block.left];
                         let width = self.edges[block.right + 1] - left;
                         band.fill(Rect(LEFT + left, area.1, width, area.3), "#AFE3DC", 0);
