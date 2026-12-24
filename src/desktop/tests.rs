@@ -105,6 +105,31 @@ A 0 3 clear draft"#;
 }
 
 #[test]
+fn enter_requires_one_visible_submit_target() {
+    let data = r#"RSH6 1 Submit
+Q draft "one"
+J tasks
+Y @extra display=none sm:display=block
+K 3 extra
+N I draft
+N B Add
+N B Also add
+N U tasks -
+W X {item.text}
+S 1:0:0 2:0:1 3:0:2 4:0:3
+A 0 1 push tasks draft
+A 0 2 push tasks draft"#;
+    let mut v = View::new(Runtime::load(data).unwrap());
+    draw(&mut v, 640, 520);
+    v.navigate(false, 520.);
+    v.activate();
+    assert!(v.ui.tasks(3).unwrap().is_empty());
+    draw(&mut v, 639, 520);
+    v.activate();
+    assert_eq!(v.ui.tasks(3).unwrap().len(), 1);
+}
+
+#[test]
 fn grid_uses_logical_breakpoints_and_repositions_the_same_hit_targets() {
     let data = "RSH6 1 Grid
 G n 0
