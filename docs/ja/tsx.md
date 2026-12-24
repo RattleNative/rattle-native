@@ -51,6 +51,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [旅行日記](../../examples/flex.tsx)では、Row 内の余白を分けるときに `flex-1` は内容幅をゼロから、`grow` は指定幅から広げます。バッジの幅を保つには `shrink-0` を使います。対話型ウィンドウは `h-auto` を指定した Text の高さを表示幅に合わせて計測します。`line-clamp-4` と組み合わせると、要約は内容に応じて 1〜4 行になります。
 
+[スプリントの概要](../../examples/grid.tsx)では、`grid-cols-1 sm:grid-cols-2 md:grid-cols-3` を使い、ウィンドウ幅が 640 論理ピクセルに達すると 2 列に、768 で 3 列に切り替えます。640 では `sm:col-span-full` で最後のカードが 1 行を占め、768 では `md:col-span-1` で他の 2 枚と横に並びます。メモを入力してからウィンドウの幅を変え、入力内容とフォーカスが保たれることを確認してください。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

@@ -51,6 +51,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [여행 일지](../../examples/flex.tsx)에서 Row의 여유 공간을 나눌 때 `flex-1`은 콘텐츠 너비 0에서, `grow`는 지정한 너비에서 시작합니다. 배지의 너비를 유지하려면 `shrink-0`을 사용하세요. 대화형 창은 `h-auto`를 지정한 Text의 높이를 가용 너비에 맞춰 측정합니다. `line-clamp-4`와 함께 사용하면 요약이 내용에 따라 한 줄에서 네 줄까지 늘어납니다.
 
+[스프린트 개요](../../examples/grid.tsx)에서 `grid-cols-1 sm:grid-cols-2 md:grid-cols-3`은 창 너비가 640 논리 픽셀에 이르면 2열로, 768에 이르면 3열로 전환합니다. 640에서는 `sm:col-span-full`로 마지막 카드가 한 행을 채우고, 768에서는 `md:col-span-1`로 앞의 두 카드와 나란히 놓입니다. 메모를 입력한 뒤 창 크기를 바꿔 입력 내용과 포커스가 유지되는지 확인하세요.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

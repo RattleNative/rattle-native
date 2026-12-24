@@ -51,6 +51,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [旅行日志](../../examples/flex.tsx)演示如何让 Row 的子组件分配空间。`flex-1` 从零内容宽度开始，`grow` 从指定宽度开始，`shrink-0` 可保持徽章宽度。交互窗口会根据可用宽度测量设有 `h-auto` 的 Text。搭配 `line-clamp-4`，摘要会根据内容显示一到四行。
 
+[迭代概览](../../examples/grid.tsx)使用 `grid-cols-1 sm:grid-cols-2 md:grid-cols-3`，窗口宽度达到 640 和 768 逻辑像素时，依次切换为两列和三列。达到 640 时，`sm:col-span-full` 让最后一张卡片独占一行。达到 768 时，`md:col-span-1` 让它与前两张并排。试着输入笔记再调整窗口大小，确认草稿和焦点都会保留。
+
 ## 用键盘操作组件
 
 在[多层菜单示例](../../examples/layers.tsx)中体验对话框内的菜单，或在[搜索示例](../../examples/search.tsx)中按 Ctrl+K 打开命令面板。这些带有预设样式的组件来自 `@rattlenative/ui`。

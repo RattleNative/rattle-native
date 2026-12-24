@@ -292,6 +292,23 @@ The first three utilities opt a Row into flexible sizing when applied to its dir
 
 The software window batches height requests for new or changed labels and uses the same font engine for measurement and drawing. Focus and theme changes reuse the previous heights. The live host handles this exchange automatically. A standalone one-way drawing stream cannot resolve `h-auto`. Text input stays single-line, and only the displayed labels wrap.
 
+#### Responsive grids
+
+Open the [sprint overview](examples/grid.tsx), type a note, and press Tab to focus **Clear note**. Resize the window across 640 and 768 logical pixels. The cards move into two and then three columns. The note and focus stay in place as the controls move.
+
+```sh
+node tsx/cli.mjs examples/grid.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair
+```
+
+Use `grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3` on a Row or Column. Both the Rust desktop and the software window apply the base rules first, then `sm:` at 640 and `md:` at 768, regardless of class order. Nested layouts use the logical window width too.
+
+- `grid` defaults to one column. `grid-cols-1` through `grid-cols-12` also enable a grid on their own. Each row uses equal-width tracks and a shared gap.
+- Use `col-span-2` to cover two tracks and the gap between them. Numeric spans from 1 to 12 are capped at the active column count. `col-span-full` takes a whole row. Children that do not fit start a new row in source order.
+- The two prefixes also support numeric widths and width bounds, container padding, gaps, alignment, justification, and Row wrapping. Keep `w-fit` unprefixed. Other breakpoints, responsive colors, and stacked variants are unsupported.
+
+Rebuild the compiler and runtime together. The new layout properties use existing style records. Older readers reject them.
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.

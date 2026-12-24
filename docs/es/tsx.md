@@ -51,6 +51,8 @@ En [Notas de campo](../../examples/wrap.tsx), `flex-wrap` pasa los botones a la 
 
 En el [diario de viaje](../../examples/flex.tsx), `flex-1` reparte el espacio a partir de un ancho de contenido de cero, `grow` parte del ancho indicado y `shrink-0` conserva el ancho de la insignia. La ventana interactiva mide la altura de Text con `h-auto` según el ancho disponible. Con `line-clamp-4`, el resumen ocupa de una a cuatro líneas.
 
+En el [resumen del sprint](../../examples/grid.tsx), `grid-cols-1 sm:grid-cols-2 md:grid-cols-3` cambia la distribución a dos y tres columnas cuando la ventana alcanza los 640 y 768 píxeles lógicos de ancho, respectivamente. A los 640, `sm:col-span-full` reserva una fila para la última tarjeta. A los 768, `md:col-span-1` la coloca junto a las otras dos. Escribe una nota y cambia el ancho de la ventana para comprobar que se conservan el borrador y el foco.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

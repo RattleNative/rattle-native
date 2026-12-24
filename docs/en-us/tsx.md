@@ -51,6 +51,8 @@ In [Field notes](../../examples/wrap.tsx), `flex-wrap` moves buttons to the next
 
 In the [travel journal](../../examples/flex.tsx), use `flex-1` to share space from a zero content width, `grow` to expand from a declared width, and `shrink-0` to protect a badge. The live window measures `h-auto` Text at the available width. Combine it with `line-clamp-4` to let the excerpt grow from one to four lines.
 
+In the [sprint overview](../../examples/grid.tsx), `grid-cols-1 sm:grid-cols-2 md:grid-cols-3` changes the layout at window widths of 640 and 768 logical pixels. At 640, `sm:col-span-full` gives the last card its own row. At 768, `md:col-span-1` puts it beside the other two. Type a note and resize the window to check that the draft and focus stay with the controls.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.
