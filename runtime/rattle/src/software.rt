@@ -26,13 +26,18 @@ fn panel(out: &mut String, r: Bounds, color: &str, radius: i32) {
     out.push_str(&format!("fill {} {} {} {} {} {}\n", r.x, r.y, r.w, r.h, color, radius));
 }
 
-fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
-         color: &str, size: &str, weight: &str) -> Checked<()> {
+fn label_weight<'a>(rule: &'a style::Style, text: &str, weight: &'a str) -> Checked<&'a str> {
     if text.len() > 2048 || text.chars().any(|c| c.is_control()) { return Err("unsupported: software label"); }
     let weight = rule.get("weight").unwrap_or(weight);
     // The software font API has two weights.
     let weight = if weight == "semibold" { "bold" } else { weight };
     if !matches!(weight, "normal" | "bold") { return Err("unsupported: font weight"); }
+    Ok(weight)
+}
+
+fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
+         color: &str, size: &str, weight: &str) -> Checked<()> {
+    let weight = label_weight(rule, text, weight)?;
     let op = match rule.get("text-align") {
         Some("start") => "text-start",
         Some("end") => "text-end",
@@ -42,6 +47,8 @@ fn label(out: &mut String, r: Bounds, rule: &style::Style, text: &str,
     if let Some(lines) = rule.get("line-clamp") {
         out.push(':');
         out.push_str(lines);
+    } else if rule.get("height") == Some("auto") {
+        out.push_str(":wrap");
     }
     out.push_str(&format!(" {} {} {} {} {} {} {} {}\n", r.x, r.y, r.w, r.h,
         rule.get("color").unwrap_or(color), rule.get("size").unwrap_or(size), weight, text));
@@ -230,6 +237,7 @@ fn target(area: Bounds, items: &[Item], point: &str) -> Checked<Option<usize>> {
 }
 
 struct Scene {
+    metrics: bool,
     ui: Runtime,
     theme: Theme,
     painted_theme: Theme,
@@ -252,8 +260,42 @@ struct Scene {
 
 impl Scene {
     fn arrange(&mut self) -> Checked<Vec<Item>> {
+        let mut tree = layout::geometry(&self.ui, self.area, true, &self.items)?;
+        let mut requests = String::new();
+        let mut pending = Vec::new();
+        for item in &tree.0 {
+            if item.kind != b'T' { continue; }
+            let rule = self.ui.style(item.key, item.kind);
+            if rule.get("height") != Some("auto") { continue; }
+            if !self.metrics { return Err("unsupported: automatic height requires live metrics"); }
+            // Stable node identity and revision cover the text. Paired themes
+            // can only change colors, so neither focus nor F6 needs a query.
+            if self.items.get(item.slot).is_some_and(|old| old.key == item.key && old.id == item.id
+                && old.revision == item.revision && old.bounds.w == item.bounds.w) { continue; }
+            let value = self.ui.form.value(item.id, &self.ui.pool[item.id]);
+            let weight = label_weight(rule, &value, "normal")?;
+            let inset = layout::text_inset(rule);
+            requests.push_str(&format!("{} {} {} {} {}\n", item.bounds.w - 2 * inset,
+                rule.get("line-clamp").unwrap_or("wrap"), rule.get("size").unwrap_or("18"), weight, value));
+            pending.push((item.slot, inset));
+        }
+        if !pending.is_empty() {
+            print!("measure {}\n{}", pending.len(), requests);
+            let invalid = "invalid: text height reply";
+            let mut line = String::new();
+            io::stdin().lock().take(560).read_line(&mut line).map_err(|_| invalid)?;
+            let mut words = line.strip_suffix('\n').ok_or(invalid)?.split(' ');
+            if words.next() != Some("heights") { return Err(invalid); }
+            for (slot, inset) in pending {
+                let h = words.next().and_then(|s| s.parse::<i32>().ok()).ok_or(invalid)?;
+                if h < 1 || h > 500000 { return Err(invalid); }
+                tree.0[slot].bounds.h = h + 2 * inset;
+            }
+            if words.next().is_some() { return Err(invalid); }
+            tree = layout::geometry(&self.ui, self.area, true, &tree.0)?;
+        }
         layout::arrange(&self.ui, self.area, self.keyboard, self.cell,
-            &mut self.scroll, &mut self.maximum, self.reveal, false, Some(&self.items))
+            &mut self.scroll, &mut self.maximum, self.reveal, false, Some(&self.items), tree)
     }
 
     fn clear(&mut self) {
@@ -496,6 +538,7 @@ fn draw() -> Checked<()> {
         .map_err(|_| "invalid: expected UTF-8")?;
     if live && input.len() != limit { return Err("invalid: truncated bundle"); }
     if input.len() > bundle::MAX_BYTES { return Err("invalid: oversized bundle"); }
+    let mut metrics = false;
     let mut pair = false;
     let mut disabled_name = None;
     if !input.starts_with("RSH2 ") && !input.starts_with("RSH6 ") && !input.starts_with("RSH5 ") && !input.starts_with("RSH4 ") {
@@ -504,7 +547,10 @@ fn draw() -> Checked<()> {
     let mut theme = None;
     let mut demo = None;
     while let Some(arg) = args.peek() {
-        if arg == "--theme-pair" {
+        if live && arg == "--metrics" {
+            if metrics { return Err("invalid: duplicate metrics option"); }
+            metrics = true;
+        } else if arg == "--theme-pair" {
             if pair { return Err("invalid: duplicate theme pair"); }
             pair = true;
         } else if let Some(name) = arg.strip_prefix("--disabled=") {
@@ -543,7 +589,7 @@ fn draw() -> Checked<()> {
         Some(row.key)
     } else { None };
     let theme = theme.unwrap_or(Theme::Light);
-    let mut scene = Scene { ui, theme, alternate, disabled_key, painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
+    let mut scene = Scene { metrics, ui, theme, alternate, disabled_key, painted_theme: Theme::Light, area: WINDOW, items: Vec::new(), keyboard: false, hot: None, held: None,
         cell: (0, 0), scroll: 0, maximum: 0, reveal: false, editor: input::Editor::default(), painted_error: None };
     let mut out = String::new();
     scene.paint(&mut out, None)?;

@@ -190,6 +190,7 @@ impl Block {
                     s.flex_grow = 0.;
                     s.flex_basis = auto();
                 }
+                "height" if v == "auto" => s.size.height = auto(),
                 "height" => s.size.height = length(n()),
                 "min-w" => s.min_size.width = length(n()),
                 "max-w" => s.max_size.width = length(n()),

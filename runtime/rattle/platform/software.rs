@@ -8,9 +8,9 @@ use std::io::{self, Read, Write};
 const LIMIT: u64 = 4 * 1024 * 1024;
 
 fn render(input: &str, check: bool) -> Result<Canvas> {
-    let mut stream = Frames::open(input.as_bytes())?;
+    let mut stream = Frames::open(input.as_bytes(), None)?;
     let mut frames = 0;
-    while let Some((state, damage)) = stream.next_frame()? {
+    while let Some((state, damage)) = stream.next_frame(None)? {
         if frames >= 65 {
             return Err("too many frames".into());
         }
@@ -58,13 +58,23 @@ fn main() -> Result<()> {
         return Err("disable default features to select software drawing".into());
     }
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if !args.is_empty() && args != ["--check"] && args != ["--measure"] {
-        return Err("usage: rattle-frame [--check|--measure]".into());
+    if !args.is_empty() && args != ["--check"] && args != ["--measure"] && args != ["--heights"] {
+        return Err("usage: rattle-frame [--check|--measure|--heights]".into());
     }
     let mut input = String::new();
     io::stdin().take(LIMIT + 1).read_to_string(&mut input)?;
     if input.len() as u64 > LIMIT {
         return Err("oversized drawing stream".into());
+    }
+    if args == ["--heights"] {
+        let (header, rows) = input.split_once('\n').ok_or("missing measurement rows")?;
+        let mut reader = rows.as_bytes();
+        let reply = frames::heights(header, &mut reader)?;
+        if !reader.is_empty() {
+            return Err("extra measurements".into());
+        }
+        println!("{reply}");
+        return Ok(());
     }
     if args == ["--measure"] {
         return measure(&input);

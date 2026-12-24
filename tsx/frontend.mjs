@@ -913,6 +913,7 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
     if (css || styled || parts?.props.size) {
       const props = resolveStyle(styled, take, css);
       if (parts) for (const [k, v] of parts.props) props.set(k, v);
+      if (props.get("height") === "auto" && tag !== "Text") fail(open, "h-auto requires Text");
       if (props.has("line-clamp") && tag !== "Text") fail(open, "line-clamp requires Text");
       if (props.has("flex-wrap") && tag !== "Row") fail(open, "flex-wrap requires a Row");
       if (props.get("width") === "fit-content") {

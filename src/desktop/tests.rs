@@ -94,7 +94,7 @@ A 0 3 add n 1";
 #[test]
 fn changing_a_line_limit_invalidates_the_shaped_label() {
     let data = "RSH6 1 Preview
-Y text line-clamp=2 width=128
+Y text line-clamp=2 width=128 height=auto
 K 1 label
 N T A long note about the mountains and rivers on the way to the station
 S 1:0:0";

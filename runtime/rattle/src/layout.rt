@@ -40,6 +40,10 @@ fn length(rule: &Style, name: &str, default: i32) -> i32 {
     rule.get(name).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
+pub fn text_inset(rule: &Style) -> i32 {
+    length(rule, "padding", 0).max(if rule.get("border").is_some() { 1 } else { 0 })
+}
+
 fn offset(mode: &str, spare: i32, index: i32, count: i32) -> i32 {
     match mode {
         "center" => spare / 2,
@@ -141,7 +145,7 @@ fn row_widths(limits: &[Limits], available: i32) -> Checked<(Vec<i32>, i32)> {
 }
 
 fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
-         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool) -> Checked<i32> {
+         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool, measured: &[Item]) -> Checked<i32> {
     let mut slots = Vec::new();
     let mut flex = false;
     let wrap = across && group.get("flex-wrap") == Some("wrap");
@@ -169,7 +173,7 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
             let preferred = bound.lo.max(bound.basis);
             if i > first && used + preferred > width {
                 height += place_line(ui, items, &slots[first..i], &bounds[first..i], depth,
-                    left, top + height, width, group, 0, responsive)? + gap;
+                    left, top + height, width, group, 0, responsive, measured)? + gap;
                 first = i;
                 used = 0;
             }
@@ -178,12 +182,12 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
     }
     let line_min = if first == 0 { minimum } else { 0 };
     height += place_line(ui, items, &slots[first..], &bounds[first..], depth,
-        left, top + height, width, group, line_min, responsive)?;
+        left, top + height, width, group, line_min, responsive, measured)?;
     Ok(height.max(minimum))
 }
 
 fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Limits], depth: usize,
-              left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool) -> Checked<i32> {
+              left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool, measured: &[Item]) -> Checked<i32> {
     let count = slots.len() as i32;
     let across = !limits.is_empty();
     let gap = length(group, "gap", GAP);
@@ -220,7 +224,7 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
             b'R' | b'C' => {
                 let min_h = (length(style, "min-h", 0) - 2 * pad).max(0);
                 2 * pad + place(ui, items, row.key, depth + 1, kind == b'R',
-                    x + pad, y + pad, w - 2 * pad, style, min_h, responsive)?
+                    x + pad, y + pad, w - 2 * pad, style, min_h, responsive, measured)?
             }
             b'U' => {
                 let template = &ui.form.templates[&row.id];
@@ -239,6 +243,12 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
                 let inset = style.get("padding").and_then(|v| v.parse().ok()).unwrap_or(tokens::FIELD_PADDING);
                 if 2 * inset + 8 > w { return Err("unsupported: narrow layout"); }
                 tokens::field_height(size, inset)
+            }
+            b'T' if style.get("height") == Some("auto") => {
+                if w < 2 * text_inset(style) + 1 { return Err("unsupported: narrow layout"); }
+                // First pass uses the previous height until the host shapes
+                // a changed label. Only the final geometry reaches hit testing.
+                measured.get(slot).map(|item| item.bounds.h.max(3)).unwrap_or(32)
             }
             b'T' if style.get("line-clamp").is_some() => {
                 // Reserve a stable block for dynamic labels. The drawing host
@@ -412,18 +422,25 @@ pub fn tab(ui: &mut Runtime, items: &[Item], cell: &mut (usize, usize), back: bo
 
 pub fn layout(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usize), scroll: &mut i32,
               maximum: &mut i32, reveal: bool, eager: bool) -> Checked<Vec<Item>> {
-    arrange(ui, viewport, keyboard, cell, scroll, maximum, reveal, eager, None)
+    let tree = geometry(ui, viewport, false, &[])?;
+    arrange(ui, viewport, keyboard, cell, scroll, maximum, reveal, eager, None, tree)
 }
 
-// The software presenter supplies the previous frame for responsive lists.
-// The fixed-row Linux comparison host keeps its original layout contract.
-pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usize), scroll: &mut i32,
-               maximum: &mut i32, reveal: bool, eager: bool, previous: Option<&[Item]>) -> Checked<Vec<Item>> {
+// Horizontal constraints are independent of label heights. The software
+// adapter can resolve them before committing scroll or virtualizing lists.
+pub fn geometry(ui: &Runtime, viewport: Bounds, responsive: bool, measured: &[Item]) -> Checked<(Vec<Item>, i32)> {
     let mut items = Vec::new();
     let margin = (viewport.w * 44 / 600).clamp(16, 44);
     let width = (viewport.w - 2 * margin).min(760);
     let left = (viewport.w - width) / 2;
-    let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0, previous.is_some())?;
+    let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0, responsive, measured)?;
+    Ok((items, height))
+}
+
+pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usize), scroll: &mut i32,
+               maximum: &mut i32, reveal: bool, eager: bool, previous: Option<&[Item]>,
+               tree: (Vec<Item>, i32)) -> Checked<Vec<Item>> {
+    let (mut items, height) = tree;
     let limit = (height + 106 - viewport.h).max(0);
     if !reveal {
         if let Some(old) = previous {

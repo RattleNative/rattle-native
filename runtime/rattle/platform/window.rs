@@ -79,10 +79,13 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
 fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
     let mut input = child.stdin.take().ok_or("missing producer input")?;
     input.write_all(bundle)?;
-    let mut frames = Frames::open(BufReader::new(
-        child.stdout.take().ok_or("missing producer output")?,
-    ))?;
-    let (state, damage) = frames.next_frame()?.ok_or("missing initial frame")?;
+    let mut frames = Frames::open(
+        BufReader::new(child.stdout.take().ok_or("missing producer output")?),
+        Some(&mut input),
+    )?;
+    let (state, damage) = frames
+        .next_frame(Some(&mut input))?
+        .ok_or("missing initial frame")?;
     let vp = frames.canvas.viewport();
     sdl3::hint::set("SDL_IME_IMPLEMENTED_UI", "composition");
     let sdl = sdl3::init()?;
@@ -109,7 +112,9 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             pressed = None;
             logical = size;
             writeln!(input, "resize {} {}", size.0, size.1)?;
-            frames.next_frame()?.ok_or("missing resize frame")?;
+            frames
+                .next_frame(Some(&mut input))?
+                .ok_or("missing resize frame")?;
             let full = frames.canvas.viewport().full();
             present(&mut frames.canvas, window.surface(&events)?, &[full])?;
         }
@@ -264,7 +269,9 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             pressed = None;
         }
         writeln!(input, "{request}")?;
-        let (state, damage) = frames.next_frame()?.ok_or("missing event frame")?;
+        let (state, damage) = frames
+            .next_frame(Some(&mut input))?
+            .ok_or("missing event frame")?;
         let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
         if kind != "motion" || copied != 0 {
             eprintln!("{kind} state {state} pixels {copied}");
@@ -311,6 +318,7 @@ fn main() -> Result<()> {
     let mut child = Command::new(producer)
         .arg("--live")
         .arg(bundle.len().to_string())
+        .arg("--metrics")
         .args(demo)
         .args(theme)
         .args(pair)

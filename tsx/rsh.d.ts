@@ -123,7 +123,7 @@ declare module "rsh" {
     gap?: number;
     radius?: number;
     width?: number;
-    height?: number;
+    height?: number | "auto";
     minWidth?: number;
     maxWidth?: number;
     minHeight?: number;

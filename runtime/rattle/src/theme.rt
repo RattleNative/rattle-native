@@ -24,6 +24,7 @@ pub fn check(role: &str, rule: &Style, software: bool) -> Checked<()> {
             "panel" if software => key == "bg",
             "input" if software => matches!(key.as_str(), "bg" | "color" | "border" | "size" | "padding" | "radius"),
             "column" if software && matches!(key.as_str(), "color" | "border") => true,
+            "text" if software && key == "height" => rule.get("height") == Some("auto"),
             "text" if software && key == "line-clamp" => true,
             "button" | "text" if software && matches!(key.as_str(), "padding" | "border") => true,
             "button" | "text" | "value" if software && key == "text-align" => true,

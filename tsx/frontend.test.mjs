@@ -276,6 +276,7 @@ test("reject dynamic expressions and executable statements instead of evaluating
   for (const [expr, why] of [
     ['<Text className={"p-" + 2}>Hi</Text>', /single-line string/],
     ['<Text className="md:text-lg">Hi</Text>', /unsupported Tailwind/],
+    ['<Button className="h-auto" onClick={() => n.add(1)}>Hi</Button>', /h-auto requires Text/],
     ['<Button className="truncate" onClick={() => n.add(1)}>Hi</Button>', /line-clamp requires Text/],
     ['<Text className="flex-wrap">Hi</Text>', /flex-wrap requires a Row/],
     ['<Text className="w-fit">{n.value}</Text>', /w-fit requires a literal/],

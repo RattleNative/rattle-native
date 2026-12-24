@@ -3,8 +3,10 @@ pub mod field;
 #[path = "../src/tokens.rt"]
 pub mod tokens;
 use field::{Editing, Field};
-use rattle_native::desktop::drawing::{Bounds, Canvas, Font, Pixels, Slot, TextAlign, Viewport};
-use std::io::{BufRead, Read};
+use rattle_native::desktop::drawing::{
+    Bounds, Canvas, Font, Pixels, Slot, TextAlign, TextContext, TextRun, Viewport,
+};
+use std::io::{BufRead, Read, Write};
 use tokens::Theme;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -90,6 +92,74 @@ fn line(reader: &mut impl BufRead) -> Result<Option<String>> {
     Ok(Some(text))
 }
 
+fn paragraph(
+    context: &TextContext,
+    label: &str,
+    font: Font<'_>,
+    width: f64,
+    limit: &str,
+    align: TextAlign,
+) -> Result<TextRun> {
+    if limit == "wrap" {
+        Ok(context.layout_wrapped(label, font, width, align)?)
+    } else if limit.bytes().all(|c| c.is_ascii_digit()) {
+        Ok(context.layout_clamped(label, font, width, limit.parse()?, align)?)
+    } else {
+        Err("invalid line limit".into())
+    }
+}
+
+// A single batch can cover every mounted slot. Return logical pixel heights
+// only after the entire request has been validated and shaped.
+pub fn heights(header: &str, reader: &mut impl BufRead) -> Result<String> {
+    let count = header
+        .strip_prefix("measure ")
+        .ok_or("missing measure header")?
+        .parse::<usize>()?;
+    if !(1..=64).contains(&count) {
+        return Err("invalid measure count".into());
+    }
+    let context = Canvas::new(Viewport {
+        size: (1, 1),
+        pixels: (1, 1),
+    })?
+    .text_context();
+    let mut reply = String::from("heights");
+    for _ in 0..count {
+        let row = line(reader)?.ok_or("missing measure row")?;
+        let fields: Vec<_> = row.splitn(5, ' ').collect();
+        let [width, limit, size, weight, label] = fields.as_slice() else {
+            return Err("invalid measure row".into());
+        };
+        let font = label_font(size, weight, label)?;
+        let run = paragraph(
+            &context,
+            label,
+            font,
+            width.parse::<u16>()?.into(),
+            limit,
+            TextAlign::Left,
+        )?;
+        reply.push_str(&format!(" {}", run.size().1.ceil() as u32));
+    }
+    Ok(reply)
+}
+
+fn header(reader: &mut impl BufRead, reply: Option<&mut dyn Write>) -> Result<Option<String>> {
+    let Some(first) = line(reader)? else {
+        return Ok(None);
+    };
+    if !first.starts_with("measure ") {
+        return Ok(Some(first));
+    }
+    let output = reply.ok_or("measurement requires a live host")?;
+    writeln!(output, "{}", heights(&first, reader)?)?;
+    output.flush()?;
+    Ok(Some(
+        line(reader)?.ok_or("missing frame after measurement")?,
+    ))
+}
+
 fn viewport(header: &str) -> Result<Viewport> {
     let Some((w, h)) = header
         .strip_prefix("viewport ")
@@ -114,8 +184,8 @@ pub struct Frames<R> {
 }
 
 impl<R: BufRead> Frames<R> {
-    pub fn open(mut reader: R) -> Result<Self> {
-        let header = line(&mut reader)?.ok_or("missing viewport")?;
+    pub fn open(mut reader: R, reply: Option<&mut dyn Write>) -> Result<Self> {
+        let header = header(&mut reader, reply)?.ok_or("missing viewport")?;
         let vp = viewport(&header)?;
         Ok(Self {
             reader,
@@ -127,8 +197,11 @@ impl<R: BufRead> Frames<R> {
         })
     }
 
-    pub fn next_frame(&mut self) -> Result<Option<(u8, Vec<Pixels>)>> {
-        let Some(mut header) = line(&mut self.reader)? else {
+    pub fn next_frame(
+        &mut self,
+        reply: Option<&mut dyn Write>,
+    ) -> Result<Option<(u8, Vec<Pixels>)>> {
+        let Some(mut header) = header(&mut self.reader, reply)? else {
             return Ok(None);
         };
         if !self.initial && header.starts_with("viewport ") {
@@ -225,9 +298,7 @@ impl<R: BufRead> Frames<R> {
                 }
                 [op, _, _, _, _, ink, size, weight, label] => {
                     let (op, clamp) = match op.split_once(':') {
-                        Some((name, count)) if count.bytes().all(|c| c.is_ascii_digit()) => {
-                            (name, Some(count.parse::<u8>()?))
-                        }
+                        Some((name, limit)) => (name, Some(limit)),
                         _ => (*op, None),
                     };
                     let align = match op {
@@ -239,7 +310,7 @@ impl<R: BufRead> Frames<R> {
                     let ink = color(ink)?;
                     let font = label_font(size, weight, label)?;
                     let run = if let Some(lines) = clamp {
-                        context.layout_clamped(label, font, b.w, lines, align)?
+                        paragraph(&context, label, font, b.w, lines, align)?
                     } else {
                         context.layout(label, font)?
                     };
