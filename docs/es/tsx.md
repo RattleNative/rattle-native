@@ -49,6 +49,8 @@ Cambia el tamaño de la ventana del [ejemplo de diseño](../../README.md#respons
 
 En [Notas de campo](../../examples/wrap.tsx), `flex-wrap` pasa los botones a la línea siguiente cuando falta espacio. Pulsa Mayús+Tab antes de cambiar el tamaño de la ventana para seguir el botón que tiene el foco. En Text, usa `truncate` para una sola línea o de `line-clamp-1` a `line-clamp-6` para limitar el número de líneas. La ventana con renderizado por software reserva esas líneas y conserva el texto completo.
 
+En el [diario de viaje](../../examples/flex.tsx), `flex-1` reparte el espacio a partir de un ancho de contenido de cero, `grow` parte del ancho indicado y `shrink-0` conserva el ancho de la insignia. La ventana interactiva mide la altura de Text con `h-auto` según el ancho disponible. Con `line-clamp-4`, el resumen ocupa de una a cuatro líneas.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

@@ -49,6 +49,8 @@ Resize the [layout example](../../README.md#responsive-rows-and-measured-labels)
 
 In [Field notes](../../examples/wrap.tsx), `flex-wrap` moves buttons to the next line when the row runs out of space. Try Shift+Tab before resizing to follow the focused button. On Text, use `truncate` for a single line or `line-clamp-1` through `line-clamp-6` to limit the number of lines. The software window reserves those lines and keeps the full value.
 
+In the [travel journal](../../examples/flex.tsx), use `flex-1` to share space from a zero content width, `grow` to expand from a declared width, and `shrink-0` to protect a badge. The live window measures `h-auto` Text at the available width. Combine it with `line-clamp-4` to let the excerpt grow from one to four lines.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

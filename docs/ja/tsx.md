@@ -49,6 +49,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [フィールドノート](../../examples/wrap.tsx)では、幅が足りなくなると `flex-wrap` によってボタンが次の行に移ります。サイズを変える前に Shift+Tab を押すと、フォーカスがボタンに追従する様子を確認できます。Text を 1 行に収めるには `truncate`、行数を指定するには `line-clamp-1` から `line-clamp-6` を使います。ソフトウェア描画のウィンドウは指定した行数分の高さを確保し、元の文字列を保持します。
 
+[旅行日記](../../examples/flex.tsx)では、Row 内の余白を分けるときに `flex-1` は内容幅をゼロから、`grow` は指定幅から広げます。バッジの幅を保つには `shrink-0` を使います。対話型ウィンドウは `h-auto` を指定した Text の高さを表示幅に合わせて計測します。`line-clamp-4` と組み合わせると、要約は内容に応じて 1〜4 行になります。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

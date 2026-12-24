@@ -49,6 +49,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [현장 노트](../../examples/wrap.tsx)에서는 너비가 부족하면 `flex-wrap`이 버튼을 다음 줄로 옮깁니다. 창 크기를 바꾸기 전에 Shift+Tab을 눌러 포커스가 버튼을 따라가는지 확인하세요. Text를 한 줄로 표시하려면 `truncate`를, 줄 수를 제한하려면 `line-clamp-1`부터 `line-clamp-6`까지 사용하세요. 소프트웨어 렌더링 창은 지정한 줄 수만큼 공간을 확보하고 원문을 유지합니다.
 
+[여행 일지](../../examples/flex.tsx)에서 Row의 여유 공간을 나눌 때 `flex-1`은 콘텐츠 너비 0에서, `grow`는 지정한 너비에서 시작합니다. 배지의 너비를 유지하려면 `shrink-0`을 사용하세요. 대화형 창은 `h-auto`를 지정한 Text의 높이를 가용 너비에 맞춰 측정합니다. `line-clamp-4`와 함께 사용하면 요약이 내용에 따라 한 줄에서 네 줄까지 늘어납니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

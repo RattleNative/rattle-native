@@ -268,9 +268,29 @@ node tsx/cli.mjs examples/wrap.tsx bazel-bin/compiler/rtnc --theme-pair |
 
 - Add `flex-wrap` to a Row to break before the next child's minimum width and gap would exceed the available space. In the software window, each line shares its remaining width and applies `items-*` and `justify-*` independently. `gap-*` sets both gaps. The default is `flex-nowrap`.
 - Use `truncate` on Text for one line or `line-clamp-1` through `line-clamp-6` for a bounded paragraph. The last visible line ends in an ellipsis when necessary. Both literal and bound labels retain their full values.
-- The software window reserves the requested line count even for short labels, keeping nearby controls in place as you type. The Rust desktop uses the actual Pango line height up to the same limit. Inputs remain single-line.
+- By default the software window reserves the requested line count even for short labels, keeping nearby controls in place as you type. The Rust desktop uses the actual Pango line height up to the same limit. Inputs remain single-line.
 
 These utilities use the existing style records. Rebuild the compiler and runtime together before using them. Older readers reject the new properties.
+
+#### Flexible widths and automatic text height
+
+Try the [travel journal](examples/flex.tsx) after building the [interactive software window](#interactive-software-window). Paste a paragraph, narrow the window, then undo and redo the edit. The excerpt grows up to four lines. **Preview** shows the entire entry.
+
+```sh
+node tsx/cli.mjs examples/flex.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair
+```
+
+| Utility | Behavior |
+| --- | --- |
+| `flex-1` | Start with zero content width, keep padding and share the remaining width. |
+| `grow` | Start with the declared width and share extra space. Without a width the child starts with zero content width. |
+| `shrink-0` | Keep a declared width when the row runs short of space. Use it for a fixed button or badge. |
+| `h-auto` | Measure a Text label at its actual width. Combine with `line-clamp-4` to show one to four lines. |
+
+The first three utilities opt a Row into flexible sizing when applied to its direct children. Other declared widths in that row can shrink in proportion to their starting widths. Unspecified widths share the available space. Minimum and maximum widths still apply. With `flex-wrap`, line breaks use the starting widths before shrinking. Rows without these utilities keep the existing fixed widths. Choose either `grow` or `flex-1` for each child.
+
+The software window batches height requests for new or changed labels and uses the same font engine for measurement and drawing. Focus and theme changes reuse the previous heights. The live host handles this exchange automatically. A standalone one-way drawing stream cannot resolve `h-auto`. Text input stays single-line, and only the displayed labels wrap.
 
 #### Text input and live search
 

@@ -49,6 +49,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [田野筆記](../../examples/wrap.tsx)用 `flex-wrap` 在寬度不足時把按鈕移到下一行。縮放前按 Shift+Tab，可以看到焦點跟著按鈕移動。Text 可用 `truncate` 顯示單行，或用 `line-clamp-1` 到 `line-clamp-6` 限制行數。軟體繪圖視窗會預留指定行數，超出部分以省略號顯示，原文完整保留。
 
+[旅行日誌](../../examples/flex.tsx)示範如何讓 Row 的子元件分配空間。`flex-1` 從零內容寬度開始，`grow` 從指定寬度開始，`shrink-0` 可維持徽章寬度。互動視窗會依可用寬度量測設有 `h-auto` 的 Text。搭配 `line-clamp-4`，摘要會依內容顯示一至四行。
+
 ## 用鍵盤操作元件
 
 用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。
