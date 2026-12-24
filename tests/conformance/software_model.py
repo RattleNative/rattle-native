@@ -99,3 +99,38 @@ bad = subprocess.run(command(out / "wrong", source=run / "viewer/table/books.sql
 assert bad.returncode == 2 and not bad.stdout and not (out / "wrong").exists()
 assert sha256(database.read_bytes()).digest() == original
 print("PASS Session Rust reopen, hidden search field, FTS5 history, schema and binding rejections")
+
+
+def focused(frame):
+    return [line.split(" normal ", 1)[1] for line in frame.splitlines()
+            if line.startswith("text-start ") and "#FFFFFF 14 normal " in line]
+
+
+frames, pages = replay("navigation", [
+    "nav down", "nav up", "nav left", "nav right", "nav right", "nav right", "activate",
+    "nav left", *["nav down"] * 6, "activate", "edit commit 82", "nav up", "pagedown", "edit submit",
+    "pagedown", "pageup", "end", "nav down", "home", "activate", "edit commit 13", "clear",
+    "wheel 300,200 480", "activate",
+])
+assert focused(frames[1]) == ["Systems 01"]
+assert focused(frames[4]) == ["25"] and focused(frames[5]) == ["901"]
+assert all("dirty " not in frames[i] for i in (2, 3, 6, 7, 17, 18, 23, 29))
+assert "Read-only column" in frames[7] and "editing " not in frames[7]
+assert pages[13][0] == 0 and pages[14][0] == 1 and focused(frames[14]) == ["31"]
+assert [focused(f) for f in frames[19:25]] == [["82"], ["37"], ["82"], ["97"], ["97"], ["25"]]
+assert [p[0] for p in pages[19:25]] == [1, 7, 6, 67, 67, 0]
+assert "value 13" in frames[26] and focused(frames[27]) == ["25"]
+assert "editing " not in frames[29] and not focused(frames[29])
+assert rust(out / "navigation", "--inspect", "search", "Day 07") == ["1\t1", "Systems 07\t82\t859"]
+
+frames, pages = replay("filtered", [
+    "tab", "edit commit Systems 01", "tab", "activate", "edit commit Art", "edit submit",
+    "nav down", "activate", "history undo", "nav down", "history redo", "activate",
+    "backtab", "edit select", "edit cut", "backtab", "nav right", "resize 1000 640",
+])
+assert focused(frames[3]) == ["Systems 01"] and "editing 2 " in frames[4]
+assert [p[1] for p in pages[6:13]] == [0, 0, 0, 1, 1, 0, 0]
+assert not any("editing " in frames[i] or focused(frames[i]) for i in (6, 7, 8, 11, 12))
+assert focused(frames[16]) == ["Art"] and focused(frames[-1]) == ["25"]
+assert sha256(database.read_bytes()).digest() == original
+print("PASS keyboard boundaries, page reveal, stable edits, focus eviction and empty filters")

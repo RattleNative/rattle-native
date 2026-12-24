@@ -10,9 +10,11 @@ flags=(--locked --offline --no-default-features --features software-window
 cargo test "${flags[@]}"
 cargo build "${flags[@]}"
 cp "$fixtures/target/debug/examples/rattle-window" "$run/"
-sha256sum "$run/rattle-window" "$fixtures"/{book-software,book-grid.rshb,rattle-frame} >"$run/versions.txt"
+sha256sum "$run/rattle-window" "$fixtures"/{book-software,book-grid.rshb,session-grid.rshb,rattle-frame} >"$run/versions.txt"
 cd poc/pure-rattle
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
 source tests/compositor.sh
 swaymsg -q 'output HEADLESS-1 mode 840x600'
-python3 -I ../../tests/conformance/table_window.py "$fixtures" "$run" | tee "$run/results.txt"
+for model in book session; do
+    python3 -I ../../tests/conformance/table_window.py "$fixtures" "$run" "$model" | tee -a "$run/results.txt"
+done

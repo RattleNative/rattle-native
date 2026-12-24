@@ -1,4 +1,4 @@
-"""Compare the mapped Book window on a private output with offscreen replay."""
+"""Compare the mapped table windows on a private output with offscreen replay."""
 from pathlib import Path
 import os
 import subprocess
@@ -6,12 +6,15 @@ import sys
 import tempfile
 import time
 
-fixtures, run = map(Path, sys.argv[1:])
+fixtures, run = map(Path, sys.argv[1:3])
 assert Path(os.environ["XDG_RUNTIME_DIR"]) == run == Path(os.environ["SWAYSOCK"]).parent
 assert os.environ["WAYLAND_DISPLAY"] == "wayland-1" and "WAYLAND_SOCKET" not in os.environ
 assert (run / "wayland-1").is_socket()
-bundle = (fixtures / "book-grid.rshb").read_bytes()
-log = run / "table.log"
+name = sys.argv[3]
+assert name in ("book", "session")
+source = "viewer/table/books.sqlite3" if name == "book" else "study/table/sessions.sqlite3"
+bundle = (fixtures / f"{name}-grid.rshb").read_bytes()
+log = run / f"{name}.log"
 events = []
 
 
@@ -31,12 +34,12 @@ def compare(label, *requests):
     # Generate the reference from a separate copy of the same fixture.
     with tempfile.TemporaryDirectory(dir=run) as temp:
         commands = subprocess.check_output(
-            [fixtures / "book-software", fixtures / "viewer/table/books.sqlite3",
+            [fixtures / "book-software", fixtures / source,
              (fixtures / "index-format.txt").read_text().strip(), Path(temp) / "edit", "--live", str(len(bundle))],
             input=bundle + "".join(e + "\n" for e in events).encode(), stderr=subprocess.PIPE, timeout=15)
     expected = subprocess.check_output([fixtures / "rattle-frame", "--check"], input=commands,
                                        stderr=subprocess.PIPE, timeout=15).split(b"\n", 3)[3]
-    path = run / f"{label}.png"
+    path = run / f"{name}-{label}.png"
     for _ in range(25):
         time.sleep(.06)
         send("grim", path)
@@ -50,6 +53,16 @@ def exercise(proc):
     child, = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
     exe = Path(f"/proc/{child}/exe")
     assert exe.samefile(fixtures / "book-software")
+    if name == "book":
+        books()
+    else:
+        sessions()
+    send("swaymsg", "-q", f"[pid={proc.pid}] kill")
+    assert proc.wait(timeout=5) == 0 and not exe.exists(), log.read_text()
+    print(f"PASS {name} table, {len(events)} events, matching pixels and clean child exit")
+
+
+def books():
     # The virtual pointer uses a 600 x 420 coordinate space.
     send(run / "click", "140", "126", "10")
     compare("wheel", "wheel 196,180 48")
@@ -81,17 +94,42 @@ def exercise(proc):
     for letter in "ada":
         key(letter)
     compare("filtered", "place 84,80 0 0", "edit commit a", "edit commit d", "edit commit a")
-    send("swaymsg", "-q", f"[pid={proc.pid}] kill")
-    assert proc.wait(timeout=5) == 0 and not exe.exists(), log.read_text()
-    print(f"PASS Book table, {len(events)} events, matching pixels and clean child exit")
+
+
+def sessions():
+    key("Down")
+    compare("focus", "nav down")
+    for _ in range(6):
+        key("Down")
+    key("Right")
+    compare("next", *(["nav down"] * 6), "nav right")
+    key("Return")
+    key("4")
+    key("2")
+    key("Left")
+    compare("caret", "activate", "edit commit 4", "edit commit 2", "edit move 1")
+    key("Return")
+    compare("saved", "edit submit")
+    key("Right")
+    key("Return")
+    compare("readonly", "nav right", "activate")
+    key("End")
+    compare("last", "end")
+    key("Home")
+    key("Left")
+    key("Up")
+    compare("first", "home", "nav left", "nav up")
+    key("Tab")
+    key("Tab")
+    compare("return", "tab", "tab")
 
 
 # Keep input devices connected across individual key and pointer injections.
 keyboard = subprocess.Popen(["wtype", "-s", "120000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
-    with (fixtures / "book-grid.rshb").open("rb") as src, log.open("wb") as output:
-        proc = subprocess.Popen([run / "rattle-window", fixtures / "book-demo"], stdin=src, stderr=output)
+    with (fixtures / f"{name}-grid.rshb").open("rb") as src, log.open("wb") as output:
+        proc = subprocess.Popen([run / "rattle-window", fixtures / f"{name}-demo"], stdin=src, stderr=output)
         try:
             exercise(proc)
         finally:

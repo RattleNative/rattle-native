@@ -75,6 +75,10 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
         Key::Tab if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) => Some("backtab"),
         Key::Tab => Some("tab"),
         Key::Return | Key::KpEnter | Key::Space if !repeat => Some("activate"),
+        Key::Left => Some("nav left"),
+        Key::Right => Some("nav right"),
+        Key::Up => Some("nav up"),
+        Key::Down => Some("nav down"),
         Key::PageUp => Some("pageup"),
         Key::PageDown => Some("pagedown"),
         Key::Home => Some("home"),
@@ -372,6 +376,19 @@ mod tests {
             }
         }
         assert_eq!(key_event(Key::Tab, Mod::RSHIFTMOD, true), Some("backtab"));
+    }
+
+    #[test]
+    fn arrows_allow_repeat_outside_text_fields() {
+        for (key, request) in [
+            (Key::Up, "nav up"),
+            (Key::Down, "nav down"),
+            (Key::Left, "nav left"),
+            (Key::Right, "nav right"),
+        ] {
+            assert_eq!(key_event(key, Mod::empty(), true), Some(request));
+            assert_eq!(key_event(key, Mod::LCTRLMOD, false), None);
+        }
     }
 
     #[test]

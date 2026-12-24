@@ -88,8 +88,8 @@ impl View {
             for (i, row) in self.page.window().iter().enumerate() {
                 let r = self.row(i);
                 if !r.contains(x, y) { continue; }
-                for (j, col) in self.model.spec.columns.iter().enumerate() {
-                    if col.editable && self.column(r, j).contains(x, y) { return Ok(Hit::Cell(row.id, j)); }
+                for j in 0..self.model.spec.columns.len() {
+                    if self.column(r, j).contains(x, y) { return Ok(Hit::Cell(row.id, j)); }
                 }
                 return Ok(Hit::Row(row.id));
             }
@@ -153,6 +153,9 @@ impl View {
                     let r = self.column(area, j);
                     if self.cell == Some((row.id, j)) {
                         band.field(self, Rect(r.0, r.1 + (r.3 - 32) / 2, r.2, 32), 2, &self.draft, "Enter a value");
+                    } else if self.selected == row.id && self.column == Some(j) {
+                        band.fill(Rect(r.0 - 6, r.1 + 4, r.2 + 12, r.3 - 8), "#155C61", 5);
+                        band.label(r, "#FFFFFF", "14 normal", value);
                     } else {
                         band.label(r, if col.editable { "#105C60" } else { "#354F65" }, "14 normal", value);
                     }

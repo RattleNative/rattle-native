@@ -16,7 +16,7 @@ type Checked<T> = Result<T, &'static str>;
 #[derive(Clone, Copy, PartialEq)]
 enum Hit { Search, History(bool), Cell(u64, usize), Row(u64), Body, Outside }
 
-const READY: &str = "Click a teal value to edit";
+const READY: &str = "Arrow keys to move  ·  Enter to edit";
 const EDIT: &str = "Enter to save  ·  Esc to cancel";
 
 struct View {
@@ -26,6 +26,7 @@ struct View {
     editor: text::Editor,
     query: String,
     selected: u64,
+    column: Option<usize>,
     cell: Option<(u64, usize)>,
     draft: String,
     notice: &'static str,
@@ -49,6 +50,7 @@ impl View {
         // An unfinished draft stays mounted until explicitly saved or cancelled.
         if self.cell.is_some() { return Ok(()); }
         self.finish(READY);
+        self.column = None;
         match hit {
             Hit::Search => self.editor.focus(Some(1), &self.query, false),
             Hit::History(undo) => {
@@ -65,8 +67,14 @@ impl View {
             Hit::Row(id) => self.selected = id,
             Hit::Cell(id, j) => {
                 let row = self.page.window().iter().find(|r| r.id == id).ok_or("invalid: row")?;
-                self.draft = row.data[&self.model.spec.columns[j].key].clone();
                 self.selected = id;
+                self.column = Some(j);
+                let col = &self.model.spec.columns[j];
+                if !col.editable {
+                    self.notice = "Read-only column";
+                    return Ok(());
+                }
+                self.draft = row.data[&col.key].clone();
                 self.cell = Some((id, j));
                 self.editor.focus(Some(2), &self.draft, true);
                 self.notice = EDIT;
@@ -99,6 +107,38 @@ impl View {
         Ok(())
     }
 
+    // Remember a stable row ID and a displayed column, never a cache slot.
+    // Scroll just enough to reveal the target when crossing a page boundary.
+    fn navigate(&mut self, direction: &str) -> Checked<()> {
+        if self.editor.slot.is_some() || self.page.total() == 0 { return Ok(()); }
+        let rows = self.page.window();
+        let current = rows.iter().position(|r| r.id == self.selected);
+        let first = self.page.first();
+        let size = self.model.spec.visible;
+        let mut index = first + current.unwrap_or(0);
+        let mut col = self.column.unwrap_or(0);
+        let last = self.page.total() - 1;
+        if current.is_some() || matches!(direction, "home" | "end") {
+            match direction {
+                "left" => col = col.saturating_sub(1),
+                "right" => col = (col + 1).min(self.model.spec.columns.len() - 1),
+                "up" => index = index.saturating_sub(1),
+                "down" => index = (index + 1).min(last),
+                "pageup" => index = index.saturating_sub(size),
+                "pagedown" => index = (index + size).min(last),
+                "home" => index = 0,
+                "end" => index = last,
+                _ => return Err("invalid: navigation"),
+            }
+        }
+        let target = first.clamp((index + 1).saturating_sub(size), index);
+        if target != first { self.page.update(&self.query, target as isize - first as isize)?; }
+        self.selected = self.page.window()[index - self.page.first()].id;
+        self.column = Some(col);
+        self.notice = if self.model.spec.columns[col].editable { READY } else { "Read-only column" };
+        Ok(())
+    }
+
     fn event(&mut self, line: &str) -> Checked<()> {
         if let Some(point) = line.strip_prefix("move ") {
             self.hit(point)?;
@@ -123,13 +163,22 @@ impl View {
                 self.edit(&format!("place {}", range))?;
             }
             "edit" => self.edit(arg)?,
-            "clear" => self.finish(READY),
+            "clear" if self.cell.is_some() => self.finish(READY),
+            "clear" => { self.column = None; self.selected = 0; self.finish(READY); }
             "blur" if self.cell.is_some() => self.edit("cancel")?,
             "blur" => self.finish(READY),
             "history" if arg == "undo" || arg == "redo" => {
                 if self.editor.slot.is_none() { self.click(Hit::History(arg == "undo"))?; }
             }
-            "tab" | "backtab" if self.editor.slot == Some(1) => self.finish(READY),
+            "tab" | "backtab" if self.editor.slot == Some(1) => {
+                self.finish(READY);
+                self.selected = 0;
+                self.navigate("down")?;
+            }
+            "nav" if matches!(arg, "left" | "right" | "up" | "down") => self.navigate(arg)?,
+            "activate" => {
+                if let Some(j) = self.column { self.click(Hit::Cell(self.selected, j))?; }
+            }
             "tab" | "backtab" => self.click(Hit::Search)?,
             "resize" => {
                 let (w, h) = arg.split_once(' ').ok_or("invalid: resize")?;
@@ -137,6 +186,7 @@ impl View {
             }
             "wheel" | "home" | "end" | "pageup" | "pagedown" => {
                 if self.cell.is_some() { return Ok(()); }
+                if op != "wheel" && self.column.is_some() { return self.navigate(op); }
                 let delta = match op {
                     "home" => isize::MIN,
                     "end" => isize::MAX,
@@ -152,8 +202,11 @@ impl View {
                 };
                 self.page.update(&self.query, delta)?;
             }
-            "activate" | "theme" | "leave" => {}
+            "theme" | "leave" => {}
             _ => return Err("invalid: table event"),
+        }
+        if self.column.is_some() && !self.page.window().iter().any(|row| row.id == self.selected) {
+            self.column = None;
         }
         Ok(())
     }
@@ -179,7 +232,7 @@ fn draw() -> Checked<()> {
     let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
     let mut view = View { model, page, history: sqlite::write::History::new(),
-        editor: text::Editor::default(), query: String::new(), selected: 0, cell: None,
+        editor: text::Editor::default(), query: String::new(), selected: 0, column: None, cell: None,
         draft: String::new(), notice: READY, held: None, w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
     loop {
