@@ -139,6 +139,12 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
     let cell = style::Style::default();
     for item in items {
         if matches!(item.kind, b'R' | b'U') || !visible(item.bounds, area) { continue; }
+        if item.kind == b'P' {
+            let rule = ui.styles.get("item", None);
+            let radius = rule.get("radius").and_then(|v| v.parse().ok()).unwrap_or(tokens::PANEL_RADIUS);
+            panel(out, item.bounds, rule.get("bg").unwrap_or(palette.nested), radius);
+            continue;
+        }
         if item.kind == b'I' {
             let value = &ui.form.strings[&ui.form.fields[&item.id]];
             let r = item.bounds;
@@ -172,6 +178,13 @@ fn frame(out: &mut String, ui: &Runtime, area: Bounds, items: &[Item], editor: &
             _ => None,
         };
         let mut bounds = item.bounds;
+        // A card enclosing 10,000 rows can exceed the host's rectangle
+        // limit. Keep both rounded ends outside the clip when offscreen.
+        if item.kind == b'C' && bounds.h > 1_300_000 {
+            let bottom = (bounds.y + bounds.h).min(area.h + 258);
+            bounds.y = bounds.y.max(-258);
+            bounds.h = bottom - bounds.y;
+        }
         let fill = rule.get("bg").or(default).or_else(|| rule.get("border").map(|_| bg));
         if let Some(color) = fill {
             let mut radius = rule.get("radius").and_then(|v| v.parse::<i32>().ok())
@@ -262,7 +275,7 @@ struct Scene {
 }
 
 impl Scene {
-    fn arrange(&mut self) -> Checked<Vec<Item>> {
+    fn arrange(&mut self, old_width: Option<i32>) -> Checked<Vec<Item>> {
         let mut tree = layout::geometry(&self.ui, self.area, true, &self.items)?;
         let mut requests = String::new();
         let mut pending = Vec::new();
@@ -297,8 +310,9 @@ impl Scene {
             if words.next().is_some() { return Err(invalid); }
             tree = layout::geometry(&self.ui, self.area, true, &tree.0)?;
         }
+        let anchor = if old_width == Some(self.area.w) { None } else { Some(self.items.as_slice()) };
         layout::arrange(&self.ui, self.area, self.keyboard, self.cell,
-            &mut self.scroll, &mut self.maximum, self.reveal, false, Some(&self.items), tree)
+            &mut self.scroll, &mut self.maximum, self.reveal, false, anchor, tree)
     }
 
     fn clear(&mut self) {
@@ -434,11 +448,12 @@ impl Scene {
 
     fn paint(&mut self, out: &mut String, previous: Option<(Bounds, i32, i32)>) -> Checked<()> {
         self.editor.sync(&self.ui);
-        let mut next = match self.arrange() {
+        let old_width = previous.map(|v| v.0.w);
+        let mut next = match self.arrange(old_width) {
             // A deeply nested row may need the original width even at 320 px.
             Err("unsupported: narrow layout" | "unsupported: narrow list") if self.area.w < WINDOW.w => {
                 self.area.w = WINDOW.w;
-                self.arrange()?
+                self.arrange(old_width)?
             }
             other => other?,
         };

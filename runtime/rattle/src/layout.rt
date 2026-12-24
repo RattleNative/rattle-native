@@ -33,7 +33,21 @@ pub struct Item {
     pub focused: bool,
     pub control: Control,
     pub revision: usize,
+    rows: Rows,
+}
+
+// One set of metrics for the full scroll extent, visible range, focus and
+// resize anchoring. Cell spacing stays independent of the list's row gap.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Rows {
     stacked: bool,
+    inset: i32,
+    gap: i32,
+    height: i32,
+}
+
+impl Rows {
+    fn pitch(self) -> i32 { self.height + self.gap }
 }
 
 // Keep the mounted indices stable for actions, focus and measured heights.
@@ -44,7 +58,7 @@ fn skip_to(ui: &Runtime, items: &mut Vec<Item>, end: usize) {
         let row = &ui.mounted[slot];
         items.push(Item { bounds: Bounds { x: 0, y: 0, w: 0, h: 0 }, slot, task: 0, part: 0,
             key: row.key, id: row.id, kind: 0, depth: 0, focused: false, control: Control::Normal,
-            revision: 0, stacked: false });
+            revision: 0, rows: Rows::default() });
     }
 }
 
@@ -270,7 +284,7 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
         let mut bounds = Bounds { x, y, w, h: 0 };
         skip_to(ui, items, slot);
         items.push(Item { bounds, slot, task: 0, part: 0, key: row.key, id: row.id, kind, depth, focused: false,
-            revision: ui.form.version(row.id), control: Control::Normal, stacked: false });
+            revision: ui.form.version(row.id), control: Control::Normal, rows: Rows::default() });
         bounds.h = match kind {
             b'R' | b'C' => {
                 let min_h = (length(style, "min-h", 0) - 2 * pad).max(0);
@@ -282,12 +296,17 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
                 let n = template.len(&ui.form.lists[&template.source]) as i32;
                 let buttons = (template.cells.len() - template.column.max(1)) as i32;
                 // Leave at least 80 units per action, including the focus ring.
-                let stacked = viewport > 0 && buttons > 0 && w / 6 < MIN_ACTION_WIDTH;
-                if stacked && w < buttons * MIN_ACTION_WIDTH + (buttons - 1) * GAP {
+                let inset = length(ui.styles.get("item", None), "padding", 0);
+                let inner = w - 2 * inset;
+                let stacked = viewport > 0 && buttons > 0 && inner / 6 < MIN_ACTION_WIDTH;
+                if inner < 60 || (stacked && inner < buttons * MIN_ACTION_WIDTH + (buttons - 1) * GAP) {
                     return Err("unsupported: narrow list");
                 }
-                items[slot].stacked = stacked;
-                (n * (row_height(template.column, stacked) + GAP) - GAP).max(0)
+                let height = row_height(template.column, stacked) + 2 * inset;
+                if height > WINDOW.h - 94 { return Err("unsupported: oversized list item"); }
+                let rows = Rows { stacked, inset, gap: length(style, "gap", GAP), height };
+                items[slot].rows = rows;
+                (n * rows.pitch() - rows.gap).max(0)
             }
             b'I' => {
                 let size = style.get("size").and_then(|v| v.parse().ok()).unwrap_or(tokens::FIELD_SIZE);
@@ -362,36 +381,44 @@ fn row_height(column: usize, stacked: bool) -> i32 {
 }
 
 // The list origin is already in viewport coordinates. Treat both intervals
-// as half-open and exclude the eight-pixel gap between rows.
+// as half-open and exclude the configured gap between rows.
 fn add_rows(ui: &Runtime, items: &mut Vec<Item>, base: Item, bottom: i32, eager: bool) -> Checked<()> {
     let template = &ui.form.templates[&base.id];
     let tasks = &ui.form.lists[&template.source];
     let leading = template.column.max(1);
     let buttons = (template.cells.len() - leading) as i32;
-    let w = base.bounds.w;
-    let bw = if base.stacked { (w + GAP) / buttons - GAP } else { (w / 6).min(88) };
-    let first = if base.stacked { w } else { w - (bw + GAP) * buttons };
+    let rows = base.rows;
+    let card = !ui.styles.get("item", None).values.is_empty();
+    let left = base.bounds.x + rows.inset;
+    let w = base.bounds.w - 2 * rows.inset;
+    let bw = if rows.stacked { (w + GAP) / buttons - GAP } else { (w / 6).min(88) };
+    let first = if rows.stacked { w } else { w - (bw + GAP) * buttons };
     if first < 60 || (buttons > 0 && bw < 40) { return Err("unsupported: narrow list"); }
-    let height = row_height(template.column, base.stacked);
+    let height = rows.height - 2 * rows.inset;
     let content = row_height(template.column, false);
-    let pitch = height + GAP;
+    let pitch = rows.pitch();
     let n = template.len(tasks);
     let origin = base.bounds.y;
-    let start = if eager { 0 } else { ((72 - origin + GAP).max(0) / pitch) as usize };
+    let start = if eager { 0 } else { ((72 - origin + rows.gap).max(0) / pitch) as usize };
     let end = if eager { n } else { (((bottom - origin).max(0) + pitch - 1) / pitch) as usize };
     for index in start..end.min(n) {
         let task = &tasks.rows[template.source_index(index)];
-        let y = origin + index as i32 * pitch;
+        let top = origin + index as i32 * pitch;
+        if card {
+            let bounds = Bounds { y: top, h: rows.height, ..base.bounds };
+            items.push(Item { kind: b'P', bounds, ..base });
+        }
+        let y = top + rows.inset;
         for (part, cell) in template.cells.iter().enumerate() {
             let bounds = if part < leading {
                 let h = content / leading as i32;
-                Bounds { x: base.bounds.x, y: y + part as i32 * h, w: first, h }
-            } else if base.stacked {
+                Bounds { x: left, y: y + part as i32 * h, w: first, h }
+            } else if rows.stacked {
                 let offset = (part - leading) as i32 * (bw + GAP);
                 let width = if part + 1 == template.cells.len() { w - offset } else { bw };
-                Bounds { x: base.bounds.x + offset, y: y + content + GAP, w: width, h: CONTROL_HEIGHT }
+                Bounds { x: left + offset, y: y + content + GAP, w: width, h: CONTROL_HEIGHT }
             } else {
-                let x = base.bounds.x + first + GAP + (part - leading) as i32 * (bw + GAP);
+                let x = left + first + GAP + (part - leading) as i32 * (bw + GAP);
                 Bounds { x, y, w: bw, h: height }
             };
             let kind = if cell.kind == b'L' { b'T' } else { cell.kind };
@@ -411,11 +438,10 @@ pub fn focused(ui: &Runtime, items: &[Item], cell: (usize, usize)) -> Option<Ite
         let template = &ui.form.templates[&item.id];
         let tasks = &ui.form.lists[&template.source];
         let index = template.position(tasks, cell.0)?;
-        let height = row_height(template.column, item.stacked);
         item.task = cell.0;
         item.part = cell.1;
-        item.bounds.y += index as i32 * (height + GAP);
-        item.bounds.h = height;
+        item.bounds.y += index as i32 * item.rows.pitch();
+        item.bounds.h = item.rows.height;
     }
     Some(item)
 }
@@ -498,19 +524,24 @@ pub fn arrange(ui: &Runtime, viewport: Bounds, keyboard: bool, cell: (usize, usi
     let limit = (height + 106 - viewport.h).max(0);
     if !reveal {
         if let Some(old) = previous {
-            // Preserve the first visible task when the action bar wraps.
+            // Preserve the first visible task when the action bar wraps
+            // or the surrounding shell moves the list vertically.
             for base in &items {
                 if base.kind != b'U' { continue; }
                 let Some(before) = old.get(base.slot) else { continue; };
                 let r = before.bounds;
-                if before.id != base.id || before.stacked == base.stacked || r.y > 72 || r.y + r.h <= 72 {
+                if before.kind != b'U' || before.id != base.id || before.key != base.key
+                    || r.y > 72 || r.y + r.h <= 72
+                    || (before.rows == base.rows && r.y + *scroll == base.bounds.y) {
                     continue;
                 }
-                let column = ui.form.templates[&base.id].column;
-                let old_pitch = row_height(column, before.stacked) + GAP;
-                let pitch = row_height(column, base.stacked) + GAP;
+                let old_pitch = before.rows.pitch();
+                let pitch = base.rows.pitch();
                 let offset = 72 - r.y;
-                let inset = (offset % old_pitch).min(pitch - GAP - 1);
+                let within = offset % old_pitch;
+                let inset = if within >= before.rows.height {
+                    base.rows.height + (within - before.rows.height).min(base.rows.gap)
+                } else { within.min(base.rows.height - 1) };
                 *scroll = if *scroll == *maximum { limit }
                     else { base.bounds.y - 72 + offset / old_pitch * pitch + inset };
                 break;
@@ -576,10 +607,10 @@ pub fn report(ui: &Runtime, items: &[Item], scroll: i32, maximum: i32, height: i
         let mut cells = 0;
         let mut rows = String::new();
         for item in &items[ui.mounted.len()..] {
-            if item.slot != base.slot { continue; }
+            if item.slot != base.slot || item.task == 0 { continue; }
             cells += 1;
-            let y = item.bounds.y;
-            if item.part == 0 && y < height && y + row_height(template.column, base.stacked) > 72 {
+            let y = item.bounds.y - base.rows.inset;
+            if item.part == 0 && y < height && y + base.rows.height > 72 {
                 rows.push_str(&format!(" {}:{}", item.task, y));
             }
         }
