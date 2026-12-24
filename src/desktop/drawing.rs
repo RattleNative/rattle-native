@@ -111,6 +111,49 @@ impl<'a> Font<'a> {
     }
 }
 
+/// Physical alignment of lines in a bounded label.
+#[derive(Clone, Copy, Debug)]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+impl TextContext {
+    /// Wrap a display label within a logical width and ellipsize its last
+    /// visible line. Use layout() for editable text with caret positions.
+    pub fn layout_clamped(
+        &self,
+        text: &str,
+        font: Font<'_>,
+        width: f64,
+        lines: u8,
+        align: TextAlign,
+    ) -> Result<TextRun, Error> {
+        if !(1.0..=4096.0).contains(&width) || !(1..=6).contains(&lines) {
+            return Err(Error("invalid label width or line count".into()));
+        }
+        #[cfg(not(feature = "desktop"))]
+        {
+            self.shape(text, font, Some((width as f32, lines, align)))
+        }
+        #[cfg(feature = "desktop")]
+        {
+            let run = self.layout(text, font)?;
+            run.0.set_width((width * SCALE) as i32);
+            run.0.set_wrap(pango::WrapMode::WordChar);
+            run.0.set_ellipsize(pango::EllipsizeMode::End);
+            run.0.set_height(-i32::from(lines));
+            run.0.set_alignment(match align {
+                TextAlign::Left => pango::Alignment::Left,
+                TextAlign::Center => pango::Alignment::Center,
+                TextAlign::Right => pango::Alignment::Right,
+            });
+            Ok(run)
+        }
+    }
+}
+
 /// A cloneable handle to the canvas's current text metrics.
 #[cfg(feature = "desktop")]
 #[derive(Clone)]
@@ -163,9 +206,9 @@ impl TextRun {
     }
 
     /// Strong caret relative to the run origin, in logical units. The index is
-    /// a UTF-8 byte offset, including the end. Invalid boundaries return None.
+    /// a UTF-8 byte offset. Invalid boundaries and clamped labels return None.
     pub fn cursor(&self, byte: usize) -> Option<Bounds> {
-        if !self.0.text().is_char_boundary(byte) {
+        if self.0.width() >= 0 || !self.0.text().is_char_boundary(byte) {
             return None;
         }
         let r = self.0.cursor_pos(byte as i32).0;
@@ -440,4 +483,32 @@ mod tests {
         assert_eq!(&buf.bytes()[16..28], 0xffabcdefu32.to_ne_bytes().repeat(3));
         assert_eq!(&buf.bytes()[28..], &[0xa5; 4]);
     }
+}
+
+#[test]
+fn clamped_labels_respect_line_limits_and_leave_editable_runs_unchanged() {
+    let canvas = Canvas::new(Viewport {
+        size: (180, 120),
+        pixels: (180, 120),
+    })
+    .unwrap();
+    let ctx = canvas.text_context();
+    let font = Font::new("Sans", 16.);
+    let label = "Collect notes 收集筆記 and review a verylongunbrokenword";
+    let plain = ctx.layout(label, font).unwrap();
+    let shape = |width, lines| ctx.layout_clamped(label, font, width, lines, TextAlign::Left);
+    let one = shape(90., 1).unwrap();
+    let two = shape(90., 2).unwrap();
+    assert!(one.size().0 <= 90. && two.size().0 <= 90.);
+    // Fallback fonts can make one line taller than another.
+    assert!(two.size().1 > one.size().1);
+    #[cfg(feature = "desktop")]
+    for (run, count) in [(&one, 1), (&two, 2)] {
+        assert_eq!(run.0.line_count(), count);
+        assert!(run.0.is_ellipsized());
+    }
+    assert!(two.cursor(0).is_none());
+    assert!(plain.cursor(label.len()).is_some() && plain.size().0 > 90.);
+    assert!(shape(90., 0).is_err() && shape(90., 7).is_err());
+    assert!(shape(f64::NAN, 2).is_err() && shape(0., 2).is_err());
 }

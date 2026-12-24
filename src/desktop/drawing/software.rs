@@ -1,9 +1,10 @@
 //! Software-only drawing for hosts supplying their own window system.
 //! Shape in logical coordinates. Rasterize at the target scale during replay.
-use super::{Bounds, Command, Error, Font, Ink, Pixels, Viewport, display::Backend};
+use super::{Bounds, Command, Error, Font, Ink, Pixels, TextAlign, Viewport, display::Backend};
 use cosmic_text::{
-    Attrs, Buffer, Color, Cursor, Family, FontSystem, LayoutGlyph, Metrics, PhysicalGlyph, Shaping,
-    Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
+    Align, Attrs, Buffer, Color, Cursor, Ellipsize, EllipsizeHeightLimit, Family, FontSystem,
+    LayoutGlyph, Metrics, PhysicalGlyph, Shaping, Style, SwashCache, SwashContent, SwashImage,
+    Weight, Wrap,
 };
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
@@ -66,6 +67,15 @@ impl TextContext {
 
     /// Shape one unwrapped paragraph with a fixed left-to-right base direction.
     pub fn layout(&self, text: &str, font: Font<'_>) -> Result<TextRun, Error> {
+        self.shape(text, font, None)
+    }
+
+    pub(super) fn shape(
+        &self,
+        text: &str,
+        font: Font<'_>,
+        clamp: Option<(f32, u8, TextAlign)>,
+    ) -> Result<TextRun, Error> {
         let size = font.size as f32;
         if text.contains('\0')
             || font.family.contains('\0')
@@ -89,7 +99,23 @@ impl TextContext {
                     Style::Normal
                 });
             let mut buffer = Buffer::new(&mut fonts.system, metrics);
-            buffer.set_wrap(Wrap::None);
+            let alignment = if let Some((width, lines, align)) = clamp {
+                buffer.set_size(Some(width), None);
+                buffer.set_wrap(if lines == 1 {
+                    Wrap::None
+                } else {
+                    Wrap::WordOrGlyph
+                });
+                buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(lines.into())));
+                Some(match align {
+                    TextAlign::Left => Align::Left,
+                    TextAlign::Center => Align::Center,
+                    TextAlign::Right => Align::Right,
+                })
+            } else {
+                buffer.set_wrap(Wrap::None);
+                None
+            };
             // cosmic-text shapes one bidi paragraph per line. Replace all
             // paragraph separators with spaces of the same UTF-8 byte length
             // so the host can keep using offsets into the original string.
@@ -102,7 +128,7 @@ impl TextContext {
                     _ => c,
                 })
                 .collect();
-            buffer.set_text(&line, &attrs, Shaping::Advanced, None);
+            buffer.set_text(&line, &attrs, Shaping::Advanced, alignment);
             buffer.shape_until_scroll(&mut fonts.system, false);
             // cosmic-text infers the paragraph direction. If it picked RTL,
             // prepend a zero-width LTR mark, preserving bidi order inside spans.
@@ -111,21 +137,25 @@ impl TextContext {
                 let mark = '\u{200e}';
                 line.insert(0, mark);
                 prefix = mark.len_utf8();
-                buffer.set_text(&line, &attrs, Shaping::Advanced, None);
+                buffer.set_text(&line, &attrs, Shaping::Advanced, alignment);
                 buffer.shape_until_scroll(&mut fonts.system, false);
             }
-            let (width, count) = buffer
-                .layout_runs()
-                .next()
-                .map_or((0., 0), |line| (line.line_w, line.glyphs.len()));
+            let mut width = 0f32;
+            let mut height = 0f32;
+            let mut count = 0;
+            for line in buffer.layout_runs() {
+                width = width.max(line.line_w);
+                height += line.line_height;
+                count += line.glyphs.len();
+            }
             Ok(TextRun {
                 context: self.0.clone(),
                 buffer: Rc::new(buffer),
                 // Short labels and terminal cells don't need an index.
-                ink_index: (count >= 64).then(Default::default),
+                ink_index: (clamp.is_none() && count >= 64).then(Default::default),
                 prefix,
                 width: width as f64,
-                height: metrics.line_height as f64,
+                height: height.max(metrics.line_height) as f64,
             })
         })
     }
@@ -142,6 +172,9 @@ impl TextRun {
 
     /// Strong caret in logical units at a UTF-8 byte boundary of the original text.
     pub fn cursor(&self, byte: usize) -> Option<Bounds> {
+        if self.buffer.size().0.is_some() {
+            return None;
+        }
         let line = self.buffer.layout_runs().next()?;
         let text = &line.text[self.prefix..];
         if !text.is_char_boundary(byte) {
@@ -657,6 +690,32 @@ impl Backend<TextRun> for Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_last_overflowing_line_gets_an_ellipsis() {
+        let ctx = TextContext::new();
+        let font = Font::new("Sans", 16.);
+        for lines in 1..=6 {
+            let label = "Review task notes 收集筆記 ".repeat(12);
+            let run = ctx
+                .layout_clamped(&label, font, 110., lines, TextAlign::Left)
+                .unwrap();
+            let rows: Vec<_> = run.buffer.layout_runs().collect();
+            assert_eq!(rows.len(), usize::from(lines));
+            for (i, row) in rows.iter().enumerate() {
+                // The ellipsis glyph marks the zero-length elision boundary.
+                assert_eq!(
+                    row.glyphs.iter().any(|g| g.start == g.end),
+                    i + 1 == rows.len()
+                );
+            }
+        }
+        let short = ctx
+            .layout_clamped("Done", font, 110., 2, TextAlign::Right)
+            .unwrap();
+        let row = short.buffer.layout_runs().next().unwrap();
+        assert!(row.glyphs[0].x > 50. && row.glyphs.iter().all(|g| g.start < g.end));
+    }
 
     #[test]
     fn generic_and_installed_fonts_use_list_order() {
