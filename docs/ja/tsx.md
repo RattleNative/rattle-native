@@ -65,6 +65,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [学習記録](../../examples/session-grid.tsx)では[矢印キー](../../README.md#keyboard-navigation-in-a-paged-table)でセル間を移動します。Enter で **Minutes** を編集し、もう一度 Enter を押して保存します。**Session ID** は読み取り専用です。Tab で検索欄に移り、`Day 07` と入力すると、非表示の日付フィールドを検索できます。
 
+列見出しをクリックすると並べ替えができ、境界線をドラッグすると隣り合う列の幅を調整できます。[範囲に貼り付ける](../../README.md#sorting-and-pasting-a-range)には、ドラッグまたは Shift と矢印キーで選択し、Ctrl+V を押します。各行には編集可能な列の数だけ値をタブで区切って入力します。Ctrl+Z でまとめて取り消せます。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

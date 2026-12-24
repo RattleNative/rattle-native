@@ -65,6 +65,8 @@ En el [explorador de libros](../../examples/book-grid.tsx), un `ScrollArea` cont
 
 En el [registro de estudio](../../examples/session-grid.tsx), usa las [teclas de flecha](../../README.md#keyboard-navigation-in-a-paged-table) para moverte entre celdas. Pulsa Enter para editar **Minutes** y otra vez para guardar. **Session ID** es de solo lectura. Pulsa Tab y busca `Day 07` para encontrar una sesión por el campo de fecha oculto.
 
+Haz clic en un encabezado para ordenar o arrastra la línea divisoria para ajustar el ancho de las columnas vecinas. Para [pegar un rango](../../README.md#sorting-and-pasting-a-range), selecciona las celdas con el ratón o con Mayús y las flechas y pulsa Ctrl+V. En cada fila, separa con tabuladores los valores de las columnas editables. Ctrl+Z deshace todo el lote.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

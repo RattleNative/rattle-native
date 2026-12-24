@@ -65,6 +65,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 在[學習紀錄](../../examples/session-grid.tsx)中，用[方向鍵](../../README.md#keyboard-navigation-in-a-paged-table)移動儲存格焦點。按 Enter 編輯 **Minutes**，再按 Enter 儲存。**Session ID** 為唯讀欄位。按 Tab 切換到搜尋框，輸入 `Day 07` 即可依隱藏的日期欄位搜尋。
 
+點選表頭可排序，拖曳分隔線可調整相鄰欄寬。要[貼上多格資料](../../README.md#sorting-and-pasting-a-range)，可用滑鼠拖選或按 Shift 加方向鍵選取範圍，再按 Ctrl+V。每列以定位字元分隔各個值，依序對應選區內可編輯的欄位。按 Ctrl+Z 可整批復原。
+
 ## 用鍵盤操作元件
 
 用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。

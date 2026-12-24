@@ -65,6 +65,8 @@ In [Library explorer](../../examples/book-grid.tsx), a `ScrollArea` wraps one `D
 
 In [Study log](../../examples/session-grid.tsx), use the [arrow keys](../../README.md#keyboard-navigation-in-a-paged-table) to move between cells. Press Enter to edit **Minutes** and Enter again to save. **Session ID** is read-only. Press Tab and search for `Day 07` to find a session by its hidden day field.
 
+Click a header to sort, or drag its divider to resize the neighboring columns. To [paste a range](../../README.md#sorting-and-pasting-a-range), drag between cells or use Shift+Arrow, then press Ctrl+V. Each row needs one tab-separated value per editable column in the selection. Ctrl+Z undoes the whole batch.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

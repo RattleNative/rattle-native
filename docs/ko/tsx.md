@@ -65,6 +65,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [학습 기록](../../examples/session-grid.tsx)에서 [방향키](../../README.md#keyboard-navigation-in-a-paged-table)로 셀 사이를 이동하세요. Enter로 **Minutes** 편집을 시작하고 다시 Enter를 눌러 저장합니다. **Session ID**는 읽기 전용입니다. Tab으로 검색창에 이동한 뒤 `Day 07`을 입력하면 숨겨진 날짜 필드로 검색할 수 있습니다.
 
+열 머리글을 클릭해 정렬하거나 경계선을 드래그해 양쪽 열의 너비를 조정하세요. [여러 셀에 붙여넣기](../../README.md#sorting-and-pasting-a-range)를 하려면 드래그하거나 Shift와 방향키로 범위를 선택한 뒤 Ctrl+V를 누르세요. 각 행에서 편집할 수 있는 열마다 값을 하나씩 입력하고 탭으로 구분합니다. Ctrl+Z로 한 번에 실행 취소할 수 있습니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

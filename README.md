@@ -409,6 +409,19 @@ Press Down to focus the first subject. Move right to **Minutes**, press Enter, t
 
 Both examples use the same Rattle executable. The `columns` array controls order, labels, widths, editability and validation. The [schema and test notes](format/README.md#software-book-table) describe which RSH24 layouts the experiment accepts.
 
+#### Sorting and pasting a range
+
+In **Study log**, click **Session ID** to sort the full result set. Click again for descending order and a third time to restore source order. Drag the divider between **Subject** and **Minutes** to resize those columns. Widths last for the current window.
+
+Drag from the first subject to the second row's minutes, or focus the first subject and press Shift+Right and Shift+Down. Copy these two tab-separated rows and press Ctrl+V with the range selected.
+
+```text
+Map reading	52
+Circuit lab	47
+```
+
+Ctrl+Z restores all four cells together. Ctrl+Y reapplies them. Try replacing `47` with `0` and pasting again. The invalid cell is highlighted and no cells change. Each batch must fit the visible rows. Read-only columns are skipped. Inside a text field, Ctrl+V edits the draft.
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.
