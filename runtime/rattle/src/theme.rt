@@ -17,6 +17,11 @@ pub fn role(kind: u8) -> &'static str {
 
 pub fn check(role: &str, rule: &Style, software: bool) -> Checked<()> {
     for key in rule.values.keys() {
+        if software && (key.contains(':') || matches!(key.as_str(), "display" | "grid-cols" | "col-span")) {
+            // The shared validator has already checked the property, role and
+            // each resolved size constraint. Only layout consumes these keys.
+            continue;
+        }
         let supported = match role {
             "row" | "column" if software && matches!(key.as_str(), "padding" | "align" | "justify" | "min-h") => true,
             "button" | "input" | "text" | "value" | "row" | "column"

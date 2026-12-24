@@ -67,6 +67,17 @@ assert boxes("flex-wrap=wrap", "width=320 grow=1", "width=240 grow=1") == [
 assert boxes("gap=7", "flex=1", "flex=1") == [(44, 82, 253, 32), (304, 82, 252, 32)]
 print("PASS flex bases, proportional shrink, locked widths and per-line redistribution")
 
+# Place whole spans in source order. Do not backfill holes or stretch a
+# partially occupied final line. A fixed-width item still owns its track.
+assert boxes("grid-cols=3 gap=8", "", "col-span=2", "col-span=full") == [
+    (44, 82, 165, 32), (217, 82, 339, 32), (44, 122, 512, 32)]
+assert boxes("grid-cols=3 gap=8", "col-span=2", "col-span=2", "col-span=4", "") == [
+    (44, 82, 338, 32), (44, 122, 338, 32), (44, 162, 512, 32), (44, 202, 165, 32)]
+assert boxes("grid-cols=2 gap=8", "width=80", "") == [
+    (44, 82, 80, 32), (304, 82, 252, 32)]
+assert boxes("display=grid", "", "") == [(44, 82, 512, 32), (44, 122, 512, 32)]
+print("PASS grid rounding, full spans, sparse rows, track ownership and default column")
+
 # The last pixel fits. One more forces the second child to the next line.
 assert boxes("flex-wrap=wrap", "width=252", "width=252") == [
     (44, 82, 252, 32), (304, 82, 252, 32)]
@@ -107,7 +118,10 @@ narrow = row("gap=8", "width=200", "min-w=180")
 fallback, image = draw(narrow, "resize 320 420")
 assert "viewport " not in fallback[-1] and "dirty " not in fallback[-1]
 assert image == draw(narrow)[1]
-for invalid in [row("", "grow=1 flex=1"), row("", "shrink=1"), row("", "flex=2"),
+for invalid in [row("grid-cols=0", ""), row("md:grid-cols=13", ""), row("lg:gap=4", ""),
+                row("grid-cols=12 gap=50", ""), row("", "sm:grid-cols=2"), row("", "col-span=0"),
+                row("", "sm:min-w=120 md:max-w=100"), row("", "md:padding=4"),
+                row("", "grow=1 flex=1"), row("", "shrink=1"), row("", "flex=2"),
                 row("", "width=300 shrink=0", "width=300 shrink=0"),
                 row("flex-wrap=wrap", "width=513"), row("flex-wrap=reverse", ""),
                 row("", "line-clamp=0"), row("", "line-clamp=7"), row("line-clamp=1", ""),

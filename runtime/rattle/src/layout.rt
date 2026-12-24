@@ -62,10 +62,12 @@ struct Limits {
     constrained: bool,
 }
 
-fn limits(ui: &Runtime, slot: usize, wrap: bool, flex: bool) -> Limits {
+fn limits(ui: &Runtime, slot: usize, wrap: bool, flex: bool, viewport: u32) -> Limits {
     let row = &ui.mounted[slot];
     let kind = ui.pool[row.id].kind;
-    let rule = ui.style(row.key, kind);
+    let raw = ui.style(row.key, kind);
+    let resolved = raw.resolved(viewport);
+    let rule = resolved.as_ref().unwrap_or(raw);
     let width = length(rule, "width", 0);
     let zero = rule.get("flex").is_some();
     let auto = zero || width == 0;
@@ -145,7 +147,9 @@ fn row_widths(limits: &[Limits], available: i32) -> Checked<(Vec<i32>, i32)> {
 }
 
 fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
-         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool, measured: &[Item]) -> Checked<i32> {
+         across: bool, left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item]) -> Checked<i32> {
+    let columns = group.columns();
+    let across = across && columns == 0;
     let mut slots = Vec::new();
     let mut flex = false;
     let wrap = across && group.get("flex-wrap") == Some("wrap");
@@ -158,13 +162,42 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
         }
     }
     if slots.is_empty() { return Ok(minimum); }
+    let gap = length(group, "gap", GAP);
+    if columns > 0 {
+        // Derive both edges from the same track boundaries. Rounding never
+        // accumulates, and spanning items include the intervening gaps.
+        let n = columns as i32;
+        if width - (n - 1) * gap < n { return Err("unsupported: narrow layout"); }
+        let mut first = 0;
+        let mut used = 0;
+        let mut height = 0;
+        let mut tracks = Vec::new();
+        for (i, &slot) in slots.iter().enumerate() {
+            let row = &ui.mounted[slot];
+            let raw = ui.style(row.key, ui.pool[row.id].kind);
+            let resolved = raw.resolved(viewport);
+            let span = resolved.as_ref().unwrap_or(raw).span(columns) as i32;
+            if used + span > n {
+                height += place_line(ui, items, &slots[first..i], &[], &tracks, depth,
+                    left, top + height, width, group, 0, viewport, measured)? + gap;
+                first = i;
+                used = 0;
+                tracks.clear();
+            }
+            let start = used * (width + gap) / n;
+            used += span;
+            tracks.push(used * (width + gap) / n - start - gap);
+        }
+        height += place_line(ui, items, &slots[first..], &[], &tracks, depth,
+            left, top + height, width, group, 0, viewport, measured)?;
+        return Ok(height.max(minimum));
+    }
     let mut bounds = Vec::new();
     if across {
-        for &slot in &slots { bounds.push(limits(ui, slot, wrap, flex)); }
+        for &slot in &slots { bounds.push(limits(ui, slot, wrap, flex, viewport)); }
     }
     // Break before shrinking a declared basis. Each line independently shares
     // spare pixels, aligns its subtrees and appends them in mounted order.
-    let gap = length(group, "gap", GAP);
     let mut first = 0;
     let mut height = 0;
     let mut used = 0;
@@ -172,8 +205,8 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
         for (i, bound) in bounds.iter().enumerate() {
             let preferred = bound.lo.max(bound.basis);
             if i > first && used + preferred > width {
-                height += place_line(ui, items, &slots[first..i], &bounds[first..i], depth,
-                    left, top + height, width, group, 0, responsive, measured)? + gap;
+                height += place_line(ui, items, &slots[first..i], &bounds[first..i], &[], depth,
+                    left, top + height, width, group, 0, viewport, measured)? + gap;
                 first = i;
                 used = 0;
             }
@@ -181,19 +214,20 @@ fn place(ui: &Runtime, items: &mut Vec<Item>, parent: usize, depth: usize,
         }
     }
     let line_min = if first == 0 { minimum } else { 0 };
-    height += place_line(ui, items, &slots[first..], &bounds[first..], depth,
-        left, top + height, width, group, line_min, responsive, measured)?;
+    height += place_line(ui, items, &slots[first..], &bounds[first..], &[], depth,
+        left, top + height, width, group, line_min, viewport, measured)?;
     Ok(height.max(minimum))
 }
 
-fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Limits], depth: usize,
-              left: i32, top: i32, width: i32, group: &Style, minimum: i32, responsive: bool, measured: &[Item]) -> Checked<i32> {
+fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Limits], tracks: &[i32], depth: usize,
+              left: i32, top: i32, width: i32, group: &Style, minimum: i32, viewport: u32, measured: &[Item]) -> Checked<i32> {
     let count = slots.len() as i32;
-    let across = !limits.is_empty();
+    let grid = !tracks.is_empty();
+    let across = grid || !limits.is_empty();
     let gap = length(group, "gap", GAP);
     let align = group.get("align").unwrap_or("start");
     let justify = group.get("justify").unwrap_or("start");
-    let (widths, spare) = if across {
+    let (widths, spare) = if !limits.is_empty() {
         row_widths(limits, width - gap * (count - 1))?
     } else { (Vec::new(), 0) };
     let start = items.len();
@@ -202,15 +236,18 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
     for (index, &slot) in slots.iter().enumerate() {
         let row = &ui.mounted[slot];
         let kind = ui.pool[row.id].kind;
-        let style = ui.style(row.key, kind);
+        let raw = ui.style(row.key, kind);
+        let resolved = raw.resolved(viewport);
+        let style = resolved.as_ref().unwrap_or(raw);
         let pad = length(style, "padding", if kind == b'R' { 0 } else { PANEL_PADDING });
-        let w = if across { widths[index] } else {
-            length(style, "width", width).clamp(length(style, "min-w", 1), length(style, "max-w", 4096))
+        let available = if grid { tracks[index] } else { width };
+        let w = if across && !grid { widths[index] } else {
+            length(style, "width", available).clamp(length(style, "min-w", 1), length(style, "max-w", 4096))
         };
         // Retain the original minimum for implicit full-width children.
         let implicit = !across && style.get("width").is_none()
             && style.get("min-w").is_none() && style.get("max-w").is_none();
-        if w > width || w < 1 || (implicit && w < 48)
+        if w > available || w < 1 || (implicit && w < 48)
             || (kind == b'I' && w < 36) || (kind == b'B' && w < 16) {
             return Err("unsupported: narrow layout");
         }
@@ -224,14 +261,14 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
             b'R' | b'C' => {
                 let min_h = (length(style, "min-h", 0) - 2 * pad).max(0);
                 2 * pad + place(ui, items, row.key, depth + 1, kind == b'R',
-                    x + pad, y + pad, w - 2 * pad, style, min_h, responsive, measured)?
+                    x + pad, y + pad, w - 2 * pad, style, min_h, viewport, measured)?
             }
             b'U' => {
                 let template = &ui.form.templates[&row.id];
                 let n = template.len(&ui.form.lists[&template.source]) as i32;
                 let buttons = (template.cells.len() - template.column.max(1)) as i32;
                 // Leave at least 80 units per action, including the focus ring.
-                let stacked = responsive && buttons > 0 && w / 6 < MIN_ACTION_WIDTH;
+                let stacked = viewport > 0 && buttons > 0 && w / 6 < MIN_ACTION_WIDTH;
                 if stacked && w < buttons * MIN_ACTION_WIDTH + (buttons - 1) * GAP {
                     return Err("unsupported: narrow list");
                 }
@@ -280,7 +317,7 @@ fn place_line(ui: &Runtime, items: &mut Vec<Item>, slots: &[usize], limits: &[Li
         }
         items[slot].bounds = bounds;
         if across {
-            advance += w + gap;
+            advance += if grid { available + gap } else { w + gap };
             height = height.max(bounds.h);
         } else {
             height += bounds.h + gap;
@@ -433,7 +470,7 @@ pub fn geometry(ui: &Runtime, viewport: Bounds, responsive: bool, measured: &[It
     let margin = (viewport.w * 44 / 600).clamp(16, 44);
     let width = (viewport.w - 2 * margin).min(760);
     let left = (viewport.w - width) / 2;
-    let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0, responsive, measured)?;
+    let height = place(ui, &mut items, 0, 0, false, left, 82, width, ui.styles.get("panel", None), 0, if responsive { viewport.w as u32 } else { 0 }, measured)?;
     Ok((items, height))
 }
 
