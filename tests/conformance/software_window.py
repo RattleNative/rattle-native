@@ -55,7 +55,22 @@ def inputs(name, history, compare, resize):
 
     try:
         assert ime.stdout.readline() == "ready\n"
-        if name == "grid":
+        if name == "shell":
+            for label in ("draft", "preview", "field"):
+                key("Tab")
+                check(label, "tab")
+            compose("c你好", "edit commit 你好", "typed")
+            for width in (320, 639, 640, 767, 768):
+                resize(width, 420)
+            key("F6")
+            check("dark", "theme toggle")
+            # Open the preview with the sidebar, then return via the toolbar.
+            subprocess.run([run / "click", "150", "214"], check=True, timeout=5)
+            check("review", "press 192,214", "release 192,214")
+            resize(600, 420)
+            subprocess.run([run / "click", "150", "100"], check=True, timeout=5)
+            check("back", "press 150,100", "release 150,100")
+        elif name == "grid":
             key("Tab")
             check("focus", "tab")
             compose("c你好", "edit commit 你好", "typed")
@@ -288,7 +303,7 @@ def exercise(name, steps):
     if name == "theme":
         demo = ["--theme=dark", "--demo-rows=10000"]
     path = fixtures / ("tasks.rshb" if name in ("draft", "theme") else f"{name}.rshb")
-    if name in ("semantic", "controls", "layout", "wrap", "flex", "grid"):
+    if name in ("semantic", "controls", "layout", "wrap", "flex", "grid", "shell"):
         demo = ["--theme-pair"]
         if name == "controls":
             demo.append("--disabled=clear")
@@ -363,7 +378,7 @@ def exercise(name, steps):
                 history.append(f"resize {w} {h}")
                 compare(len(history))
 
-            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid"):
+            if name in ("draft", "mirror", "tasks", "theme", "semantic", "controls", "layout", "wrap", "flex", "grid", "shell"):
                 inputs(name, history, compare, resize)
                 assert children.read_text().split() == [child]
 
@@ -466,6 +481,7 @@ for flags in (["--theme-pair", "--theme-pair"], ["--theme=auto"], ["--theme=ligh
 keyboard = subprocess.Popen(["wtype", "-s", "240000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
 try:
+    exercise("shell", [])
     exercise("grid", [])
     exercise("flex", [])
     exercise("wrap", [])

@@ -278,3 +278,30 @@ cancelled, _ = draw(grid, *typed, "press 300,350", "resize 768 420", "release 55
                     "theme toggle", "backtab", "activate", options=pair)
 assert "value 你好" in cancelled[-3] and "hint Add a sprint note" in cancelled[-1]
 print("PASS nested grid breakpoints, span changes, focus, theme, click edges and resize cancellation")
+
+# Two navigation surfaces share the same screens. Only one is reachable
+# at a time, and neither may steal focus from the persistent draft field.
+shell = (run / "shell.pair").read_bytes()
+typed = ["tab", "tab", "tab", "edit commit 你好"]
+sizes = [320, 639, 640, 767, 768, 767, 600]
+frames, restored = draw(shell, *typed, *(f"resize {w} 420" for w in sizes), options=pair)
+for width, frame in zip(sizes, frames[5:], strict=True):
+    assert (" WORKSPACE\n" in frame) == (width >= 768)
+    assert (" Internal\n" in frame) == (width >= 640)
+    assert frame.count(" Preview\n") == frame.count(" Draft\n") == 1
+    assert "value 你好" in frame and "editing 14 6 6 0 0 你好" in frame
+assert "field 39 238 242 40 " in frames[5] and "field 64 242 639 40 " in frames[8]
+assert "field 296 190 408 40 " in frames[9]
+assert restored == draw(shell, *typed, options=pair)[1]
+wide = [*typed, "resize 768 420"]
+frames, _ = draw(shell, *wide, "theme toggle", "192,214 192,214", "resize 600 420",
+                 "150,100 150,100", "backtab", "activate", options=pair)
+assert "Update • 你好" in frames[7] and "Update • 你好" in frames[8]
+assert "value 你好" in frames[9] and "hint What changed" in frames[-1]
+# Old toolbar coordinates, the gap, and a press spanning a resize are inert.
+frames, _ = draw(shell, *typed, "press 360,100", "resize 768 420", "release 192,214",
+                 "360,100 360,100", "244,214 244,214", "tab", "tab", "resize 767 420",
+                 "activate", "tab", "tab", "activate", options=pair)
+assert all("frame 0 " in f and "value 你好" in f for f in frames[4:-1])
+assert "Update • 你好" in frames[-1]
+print("PASS shell switches navigation, releases hidden focus, preserves drafts and cancels stale clicks")

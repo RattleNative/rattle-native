@@ -65,6 +65,8 @@ if (( ${#extra[@]} )); then
     sha256sum examples/wrap.tsx "$run/wrap.pair" >>"$run/versions.txt"
     node tsx/cli.mjs examples/grid.tsx "$run/rtnc" --theme-pair >"$run/grid.pair"
     sha256sum examples/grid.tsx "$run/grid.pair" >>"$run/versions.txt"
+    node tsx/cli.mjs examples/shell.tsx "$run/rtnc" --theme-pair >"$run/shell.pair"
+    sha256sum examples/shell.tsx "$run/shell.pair" >>"$run/versions.txt"
     python3 -I tests/conformance/software_layout.py "$run" | tee -a "$run/results.txt"
     node tsx/cli.mjs examples/flex.tsx "$run/rtnc" --theme-pair >"$run/flex.pair"
     sha256sum examples/flex.tsx "$run/flex.pair" >>"$run/versions.txt"

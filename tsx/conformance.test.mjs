@@ -4,6 +4,8 @@ import { createTranslator, translate } from "./frontend.mjs";
 
 // Check the inputs to rtnc even on hosts without a bootstrapped compiler.
 for (const [file, fragments] of [
+  ["examples/shell.tsx", ["md:display=none", "display=none md:display=flex", "display=none sm:display=block",
+    "md:col-span=2", "key reader button 1 Preview", "key read button 1 Preview"]],
   ["examples/grid.tsx", ["display=grid grid-cols=1 sm:grid-cols=2 md:grid-cols=3",
     "sm:col-span=full md:col-span=1", "md:col-span=2", "gap=8 sm:gap=12 md:gap=16"]],
   ["examples/flex.tsx", ["height=auto line-clamp=4", "flex=1", "width=80 shrink=0",
