@@ -14,7 +14,7 @@ use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hit { Header(usize), Search, History(bool), Cell(u64, usize), Row(u64), Body, Outside }
+enum Hit { Header(usize), Divider(usize, isize), Search, History(bool), Cell(u64, usize), Row(u64), Body, Outside }
 
 const READY: &str = "Arrow keys to move  ·  Enter to edit";
 const EDIT: &str = "Enter to save  ·  Esc to cancel";
@@ -31,6 +31,7 @@ struct View {
     draft: String,
     notice: &'static str,
     held: Option<Hit>,
+    edges: Vec<usize>,
     w: usize,
     h: usize,
     previous: (usize, usize),
@@ -155,7 +156,9 @@ impl View {
 
     fn event(&mut self, line: &str) -> Checked<()> {
         if let Some(point) = line.strip_prefix("move ") {
-            self.hit(point)?;
+            if let Some(Hit::Divider(i, offset)) = self.held {
+                self.drag_column(i, offset, point)?;
+            } else { self.hit(point)?; }
             return Ok(());
         }
         let held = self.held.take();
@@ -165,7 +168,9 @@ impl View {
             "press" => self.held = Some(self.hit(arg)?),
             "release" => {
                 let hit = self.hit(arg)?;
-                if held == Some(hit) { self.click(hit)?; }
+                if let Some(Hit::Divider(i, offset)) = held {
+                    self.drag_column(i, offset, arg)?;
+                } else if held == Some(hit) { self.click(hit)?; }
             }
             "place" => {
                 let (point, range) = arg.split_once(' ').ok_or("invalid: placement")?;
@@ -248,7 +253,7 @@ fn draw() -> Checked<()> {
     page.update("", 0)?;
     let mut view = View { model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), selected: 0, column: None, cell: None,
-        draft: String::new(), notice: READY, held: None, w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
+        draft: String::new(), notice: READY, held: None, edges: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
     loop {
         view.paint();

@@ -71,3 +71,26 @@ assert rows(frames[5])[-1] == ["Systems 73", "1", "397"] and pages[5][0] == 67
 assert rows(frames[6])[0] == ["Systems 73", "97", "397"] and pages[6][0] == 0
 assert rows(frames[7])[-1][-1] == "397" and pages[9][0] == 0 and pages[11][0] == 67
 assert [sha256(path.read_bytes()).digest() for path in (books, sessions)] == original
+
+
+def headers(frame):
+    return [(int(line.split()[1]), int(line.split()[3])) for line in frame.splitlines()
+            if line.startswith("text-start ") and " 118 " in line and " #FFFFFF " in line]
+
+
+frames, _ = replay("widths", [
+    "press 416,134", "move 476,200", "release 476,200", *click(430, 185), "clear",
+    "press 474,135", "move 820,135", "release 820,135",
+    "press 549,135", "release 0,135", "resize 1000 640", "resize 640 520",
+    "press 460,135", "resize 840 600", "release 720,135",
+])
+assert headers(frames[0]) == [(34, 370), (424, 175), (619, 175)]
+assert headers(frames[2]) == headers(frames[3]) == [(34, 430), (484, 115), (619, 175)]
+assert "dirty " not in frames[3] and "value Systems 01" in frames[5]
+assert headers(frames[9])[1][1] == 40 and headers(frames[11])[0][1] == 40
+for index, width in [(12, 1000), (13, 640), (15, 840)]:
+    cells = headers(frames[index])
+    assert len(cells) == 3 and all(w >= 40 for _, w in cells)
+    assert sum(w + 20 for _, w in cells) == width - 60
+assert frames[-1].split("clip ")[1] == frames[-2].split("clip ")[1]
+assert not any("▲" in f or "▼" in f for f in frames)

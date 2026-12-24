@@ -55,12 +55,18 @@ impl View {
     }
 
     fn column(&self, row: Rect, i: usize) -> Rect {
-        let cols = &self.model.spec.columns;
-        let total: usize = cols.iter().map(|c| c.weight as usize).sum();
-        let start: usize = cols[..i].iter().map(|c| c.weight as usize).sum();
-        let x = row.2 * start / total;
-        let end = row.2 * (start + cols[i].weight as usize) / total;
-        Rect(LEFT + x + 10, row.1, end - x - 20, row.3)
+        let start = self.edges[i];
+        let end = self.edges[i + 1];
+        Rect(LEFT + start + 10, row.1, end - start - 20, row.3)
+    }
+
+    // Move only the shared boundary. The two neighboring columns keep
+    // enough space for a text field even when the pointer overshoots.
+    pub fn drag_column(&mut self, i: usize, offset: isize, point: &str) -> Checked<()> {
+        let (x, _) = self.coordinates(point)?;
+        let edge = (x as isize - offset - LEFT as isize).max(0) as usize;
+        self.edges[i] = edge.clamp(self.edges[i - 1] + 60, self.edges[i + 1] - 60);
+        Ok(())
     }
 
     pub fn resize(&mut self, w: usize, h: usize) -> Checked<()> {
@@ -72,23 +78,48 @@ impl View {
         let minimum = (LEFT * 2 + 12 + (60 * total + lightest - 1) / lightest).max(640);
         if minimum > 4096 { return Err("unsupported: narrow table column"); }
         self.w = w.clamp(minimum, 4096);
+        let width = self.width();
+        if self.edges.is_empty() {
+            let mut sum = 0;
+            self.edges.push(0);
+            for col in cols {
+                sum += col.weight as usize;
+                self.edges.push(width * sum / total);
+            }
+        } else {
+            let old = self.edges[cols.len()];
+            for i in 1..cols.len() {
+                let edge = (self.edges[i] * width + old / 2) / old;
+                self.edges[i] = edge.clamp(self.edges[i - 1] + 60, width - (cols.len() - i) * 60);
+            }
+            self.edges[cols.len()] = width;
+        }
         self.h = h.clamp(TOP + 52 + self.model.spec.visible * 38, 4096);
         Ok(())
     }
 
-    pub fn hit(&self, point: &str) -> Checked<Hit> {
+    fn coordinates(&self, point: &str) -> Checked<(usize, usize)> {
         let (x, y) = point.split_once(',').ok_or("invalid: point")?;
         let x = x.parse::<usize>().map_err(|_| "invalid: x")?;
         let y = y.parse::<usize>().map_err(|_| "invalid: y")?;
         if x >= self.w || y >= self.h { return Err("invalid: point"); }
+        Ok((x, y))
+    }
+
+    pub fn hit(&self, point: &str) -> Checked<Hit> {
+        let (x, y) = self.coordinates(point)?;
         if self.search().contains(x, y) { return Ok(Hit::Search); }
         for undo in [true, false] {
             if self.button(undo).contains(x, y) { return Ok(Hit::History(undo)); }
         }
         if self.header().contains(x, y) {
-            for j in 0..self.model.spec.columns.len() {
-                let r = self.column(self.header(), j);
-                if x < r.0 + r.2 + 10 { return Ok(Hit::Header(j)); }
+            for i in 1..self.edges.len() {
+                let edge = LEFT + self.edges[i];
+                let offset = x as isize - edge as isize;
+                if i + 1 < self.edges.len() && offset.abs() <= 5 {
+                    return Ok(Hit::Divider(i, offset));
+                }
+                if x < edge { return Ok(Hit::Header(i - 1)); }
             }
         }
         if self.body().contains(x, y) {
@@ -125,6 +156,9 @@ impl View {
         let mut head = Band::new(header);
         head.fill(header, "#213C53", 0);
         for (j, col) in self.model.spec.columns.iter().enumerate() {
+            if j > 0 {
+                head.fill(Rect(LEFT + self.edges[j] - 1, header.1 + 8, 2, header.3 - 16), "#89A3B9", 1);
+            }
             let mut r = self.column(header, j);
             if let Some((key, desc)) = &self.model.spec.sort {
                 if key == &col.key {
