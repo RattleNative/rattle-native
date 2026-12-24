@@ -84,7 +84,7 @@ function convert(property, value, hover, dark) {
     ["end", "end"],
     ["center", "center"],
   ]);
-  if (property === "display" && value === "grid") return ["display", "grid"];
+  if (property === "display" && ["grid", "none", "flex", "block"].includes(value)) return ["display", value];
   if (property === "grid-template-columns") {
     const columns = /^repeat\(([1-9]|1[0-2]), minmax\(0, 1fr\)\)$/.exec(value);
     if (columns) return ["grid-cols", columns[1]];

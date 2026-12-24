@@ -920,8 +920,9 @@ function lower(modules, { SyntaxKind: K, NodeFlags }, bindings, measure, dark = 
       for (const name of props.keys()) {
         const prop = name.replace(/^(sm|md):/, "");
         if (prop === "flex-wrap" && tag !== "Row") fail(open, "flex-wrap requires a Row");
-        if ((prop === "display" || prop === "grid-cols" || (name !== prop && prop === "padding"))
-            && !["Row", "Column"].includes(tag)) fail(open, "grid and responsive padding require a Row or Column");
+        if (((prop === "display" && ["grid", "flex"].includes(props.get(name)))
+            || prop === "grid-cols" || (name !== prop && prop === "padding"))
+            && !["Row", "Column"].includes(tag)) fail(open, "grid, flex and responsive padding require a Row or Column");
       }
       if (props.get("width") === "fit-content") {
         if (!["Button", "Text"].includes(tag) || children.some(c =>

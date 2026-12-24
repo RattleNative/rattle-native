@@ -250,6 +250,10 @@ test("Tailwind resolves tokens, absolute lengths, hover and alignment", async ()
   assert.deepEqual(Object.fromEntries(utilities("grid md:grid-cols-3 grid-cols-1 sm:grid-cols-2 md:p-4 sm:gap-2")), {
     display: "grid", "md:grid-cols": "3", "grid-cols": "1", "sm:grid-cols": "2", "md:padding": "16", "sm:gap": "8",
   });
+  assert.deepEqual(Object.fromEntries(utilities("hidden sm:flex md:grid")), {
+    display: "none", "sm:display": "flex", "md:display": "grid",
+  });
+  assert.deepEqual([...utilities("md:hidden sm:block")], [["md:display", "none"], ["sm:display", "block"]]);
   assert.deepEqual([...utilities("col-span-full sm:col-span-2")], [["col-span", "full"], ["sm:col-span", "2"]]);
   for (const css of [
     "line-clamp-0",
@@ -263,6 +267,10 @@ test("Tailwind resolves tokens, absolute lengths, hover and alignment", async ()
     "flex-wrap flex-nowrap",
     "not-a-class",
     "lg:p-4",
+    "sm:hidden sm:grid",
+    "hidden block",
+    "lg:hidden",
+    "md:inline",
     "md:grid-cols-13",
     "sm:col-span-0",
     "md:grid-cols-2 md:grid-cols-3",
@@ -284,6 +292,7 @@ test("reject dynamic expressions and executable statements instead of evaluating
   const file = join(temp, "unsupported.tsx");
   for (const [expr, why] of [
     ['<Text className={"p-" + 2}>Hi</Text>', /single-line string/],
+    ['<Text className="hidden md:flex">Hi</Text>', /require a Row or Column/],
     ['<Text className="grid">Hi</Text>', /require a Row or Column/],
     ['<Text className="md:p-4">Hi</Text>', /require a Row or Column/],
     ['<Text className="md:text-lg">Hi</Text>', /unsupported Tailwind/],
