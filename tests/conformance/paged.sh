@@ -65,6 +65,9 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
     cp "$run/soft/desktop" "$run/book-software"
     cp tests/conformance/book-demo.sh "$run/book-demo"
     cp tests/conformance/book-demo.sh "$run/session-demo"
+    cp tests/conformance/book-demo.sh "$run/portfolio-demo"
+    python3 -I tests/conformance/portfolio.py "$run"
+    sha256sum tests/conformance/portfolio.py "$run/portfolio-grid.rshb" "$run/portfolio-demo" >>"$run/versions.txt"
     if [[ -n ${RATTLE_FRAME:-} ]]; then
         cp "$RATTLE_FRAME" "$run/rattle-frame"
     else

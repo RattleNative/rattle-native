@@ -40,7 +40,10 @@ impl View {
                 *original = visible.next().ok_or("missing column")?.clone();
             }
         }
-        if !self.proportions.is_empty() {
+        if self.overflow() > 0 {
+            // A projection can move a field beyond the last physical slot.
+            self.proportions.clear();
+        } else if !self.proportions.is_empty() {
             let mut widths: Vec<_> = self.proportions.windows(2).map(|s| s[1] - s[0]).collect();
             let width = widths.remove(from);
             widths.insert(to, width);

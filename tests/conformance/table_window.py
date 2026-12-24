@@ -11,8 +11,8 @@ assert Path(os.environ["XDG_RUNTIME_DIR"]) == run == Path(os.environ["SWAYSOCK"]
 assert os.environ["WAYLAND_DISPLAY"] == "wayland-1" and "WAYLAND_SOCKET" not in os.environ
 assert (run / "wayland-1").is_socket()
 name = sys.argv[3]
-assert name in ("book", "session")
-source = "viewer/table/books.sqlite3" if name == "book" else "study/table/sessions.sqlite3"
+source = {"book": "viewer/table/books.sqlite3", "session": "study/table/sessions.sqlite3",
+          "portfolio": "portfolio/table/projects.sqlite3"}[name]
 bundle = (fixtures / f"{name}-grid.rshb").read_bytes()
 log = run / f"{name}.log"
 events = []
@@ -86,8 +86,10 @@ def exercise(proc):
     assert exe.samefile(fixtures / "book-software")
     if name == "book":
         books()
-    else:
+    elif name == "session":
         sessions()
+    else:
+        portfolio()
     send("swaymsg", "-q", f"[pid={proc.pid}] kill")
     assert proc.wait(timeout=5) == 0 and not exe.exists(), log.read_text()
     print(f"PASS {name} table, {len(events) + copies} events, matching pixels and clean child exit")
@@ -195,6 +197,35 @@ def sessions():
     key("Right", True)
     compare("reordered", "column-right")
     copy("47\n")
+
+
+def portfolio():
+    key("Down")
+    key("p", True)
+    compare("pinned", "nav down", "pin-column")
+    send(run / "click", "143", "389", "570", "389")
+    compare("scrolled", "press 200,555", "move 798,555", "release 798,555")
+    copy("Atlas\n")
+    send(run / "click", "430", "126")
+    compare("edit", "press 602,180", "release 602,180")
+    key("7")
+    key("2")
+    key("Return")
+    compare("saved", "edit commit 7", "edit commit 2", "edit submit")
+    copy("72\n")
+    key("z", True)
+    compare("undo", "history undo")
+    # Shift+wheel scrolls the columns independently of the row viewport.
+    modifier = subprocess.Popen(["wtype", "-M", "Shift", "-s", "1200", "-m", "Shift"])
+    try:
+        time.sleep(.2)
+        send(run / "click", "140", "126", "-10")
+    finally:
+        assert modifier.wait(timeout=4) == 0
+    compare("shift-wheel", "horizontal 196,180 -48")
+    key("Down")
+    key("Right")
+    compare("reveal", "nav down", "nav right")
 
 
 # Keep input devices connected across individual key and pointer injections.

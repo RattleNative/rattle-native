@@ -292,6 +292,51 @@ assert rows(frames[11]) == rows(frames[0]) and rows(frames[14]) == rows(frames[3
 assert "bold Pin" in frames[17] and all("▲" not in frame for frame in frames)
 assert all("value 25" in frame for frame in frames[26:31]) and rows(frames[-1]) == rows(frames[17])
 
+# Whole-column scrolling must use one logical order for the header, rows,
+# clipboard and editor, even when the anchor is outside the horizontal view.
+portfolio = (run / "portfolio-grid.rshb").read_bytes()
+projects = run / "portfolio/table/projects.sqlite3"
+digest = sha256(projects.read_bytes()).digest()
+right = "horizontal 120,200 4096"
+left = "horizontal 120,135 -4096"
+first = ["Atlas", "Mina", "Design", "High", "S14", "Taipei", "Platform", "10", "201"]
+frames, pages = replay("pan", [
+    "nav down", "pin-column", right, "copy", right, "horizontal 120,80 -48", left,
+    "press 200,555", "move 800,555", "release 800,555", "press 190,555", "release 190,555",
+    "nav right", right, "resize 1500 640", left, "resize 640 520", right,
+], portfolio, projects, copies=["Atlas\n"])
+assert all(p[:2] == (0, 12) for p in pages)
+assert "table scroll" in frames[0] and "table fit" in frames[15]
+assert all(rows(frames[i], 5)[0] == first[:5] for i in [0, 2, 7, 12])
+assert all(rows(frames[i], 5)[0] == first[:1] + first[5:] for i in [3, 6, 9, 10, 14])
+assert all(headers(frames[i])[0] == headers(frames[2])[0] for i in range(3, 15))
+assert all("dirty " not in frames[i] for i in [4, 5, 6, 8, 10, 12, 16])
+assert "paste-target" not in frames[14] and rows(frames[15], 9)[0] == first
+assert rows(frames[18], 4)[0] == first[:1] + first[6:]
+
+frames, _ = replay("across-columns", [
+    "nav down", "pin-column", *(["extend right"] * 8), "copy",
+    paste("Beta\tSky\t0"), paste("New atlas\tSky\t61"), "history undo", "history redo",
+    right, *click(600, 180), "edit commit 72", left, "resize 640 520", "edit submit", "copy",
+    "column-right", "copy", "hide-column", "show-columns", "nav right", "copy",
+], portfolio, projects, copies=["\t".join(first) + "\n", "72\n", "72\n", "72\n"])
+assert "1 × 9 selected" in frames[10] and "ID 201 · Days" in frames[12]
+assert rows(frames[13], 5)[0] == ["New atlas", "Taipei", "Platform", "61", "201"]
+assert rows(frames[14], 5)[0] == first[:1] + first[5:] and rows(frames[15], 5) == rows(frames[13], 5)
+assert "value 61" in frames[18] and all("value 72" in frames[i] for i in [19, 20, 21])
+assert rows(frames[24], 4)[0] == ["New atlas", "Platform", "201", "72"]
+assert rust(out / "across-columns", ["search", "New atlas"], portfolio)[0] == ["New atlas", "Sky", *first[2:7], "72", "201"]
+
+frames, _ = replay("pin-limit", [
+    "nav down", "pin-column", "nav right", "pin-column", "nav right", "pin-column",
+    "nav right", "pin-column", "resize 640 520", right, "press 100,136", "release 540,136",
+    *click(540), *click(540), "horizontal 120,200 -48", "pin-column",
+], portfolio, projects)
+assert "Up to three" in frames[8] and rows(frames[10], 4)[0] == first[:3] + ["201"]
+assert rows(frames[12], 4) == rows(frames[10], 4) and "▲" not in frames[12]
+assert "▼" in frames[16] and rows(frames[16], 4)[-1][-1] == "201"
+assert sha256(projects.read_bytes()).digest() == digest
+
 # Incremental SDL size notifications must not round away the chosen ratios.
 frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",
                                         *[f"resize {w} 600" for w in (841, 842, 843, 844, 840)]])
@@ -318,11 +363,11 @@ with closing(sqlite3.connect(source)) as db, db:
     db.execute("UPDATE metadata SET last_id=32")
 value = "界" * 170 + "ab"
 matrix = ("\t".join([value] * 15) + "\r\n") * 32
-frames, _ = replay("wide", ["press 40,170", "release 960,1350", paste(matrix), "history undo", "history redo"],
+frames, _ = replay("wide", ["resize 2300 1424", "press 40,170", "release 2240,1350", paste(matrix), "history undo", "history redo"],
                    wide, source, visible=32)
-assert "32 × 16 selected" in frames[2]
-assert [f.count(value) for f in frames[3:]] == [480, 0, 480]
-assert rows(frames[0], 16) == rows(frames[4], 16)
+assert "32 × 16 selected" in frames[3]
+assert [f.count(value) for f in frames[4:]] == [480, 0, 480]
+assert rows(frames[1], 16) == rows(frames[5], 16)
 
 # The byte budget applies even below the row cap. Keep the visible ends
 # small so this exercises the clipboard budget independently of drawing.

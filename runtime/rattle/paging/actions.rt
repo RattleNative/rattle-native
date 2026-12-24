@@ -91,6 +91,7 @@ impl View {
         self.navigate("end")?;
         self.anchor = Some(Anchor { id, index: 0, column: 0 });
         self.column = Some(self.model.spec.columns.len() - 1);
+        self.reveal();
         Ok(())
     }
 
@@ -162,6 +163,7 @@ impl View {
                 let offset = spec.columns.iter().position(|c| c.editable).ok_or("missing editable column")?;
                 self.column = self.page.window().iter().any(|r| r.id == self.selected)
                     .then_some(area.left + offset);
+                self.reveal();
             }
             Err(e) if e.reason == "rollback failed" => return Err(e.reason),
             Err(mut e) => {

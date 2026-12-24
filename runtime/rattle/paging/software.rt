@@ -17,7 +17,7 @@ type Checked<T> = Result<T, &'static str>;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
-    Header(usize), Reorder(usize, Option<usize>), Pin, Hide(usize), ShowAll, Divider(usize, isize), Search, History(bool),
+    Header(usize), Reorder(usize, Option<usize>), Scroll(usize), Pin, Hide(usize), ShowAll, Divider(usize, isize), Search, History(bool),
     Cell(u64, usize), Dragging(u64, usize), Row(u64), Body, Outside,
 }
 
@@ -40,6 +40,7 @@ struct View {
     notice: &'static str,
     held: Option<Hit>,
     frozen: usize,
+    offset: usize,
     edges: Vec<usize>,
     proportions: Vec<usize>,
     w: usize,
@@ -170,6 +171,7 @@ impl View {
         if target != first { self.page.update(&self.query, target as isize - first as isize)?; }
         self.selected = self.page.window()[index - self.page.first()].id;
         self.column = Some(col);
+        self.reveal();
         self.notice = if self.model.spec.columns[col].editable { READY } else { "Read-only column" };
         Ok(())
     }
@@ -183,6 +185,7 @@ impl View {
                         self.held = Some(Hit::Reorder(j, self.drop_target(j, hit)));
                     }
                 }
+                Some(Hit::Scroll(grab)) => self.scroll_drag(grab, point)?,
                 Some(Hit::Divider(i, offset)) => self.drag_column(i, offset, point)?,
                 Some(down @ Hit::Cell(id, j)) | Some(down @ Hit::Dragging(id, j)) => {
                     if self.drag_cells(down, hit) { self.held = Some(Hit::Dragging(id, j)); }
@@ -195,10 +198,16 @@ impl View {
         let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
         let visible = self.model.spec.visible as isize;
         match op {
-            "press" => self.held = Some(self.hit(arg)?),
+            "press" => {
+                self.held = Some(self.hit(arg)?);
+                if let Some(Hit::Scroll(grab)) = self.held { self.scroll_drag(grab, arg)?; }
+            }
+            "horizontal" => self.horizontal(arg)?,
             "release" => {
                 let hit = self.hit(arg)?;
-                if let Some(Hit::Divider(i, offset)) = held {
+                if let Some(Hit::Scroll(grab)) = held {
+                    self.scroll_drag(grab, arg)?;
+                } else if let Some(Hit::Divider(i, offset)) = held {
                     self.drag_column(i, offset, arg)?;
                 } else if let Some(Hit::Reorder(j, _)) = held {
                     if let Some(to) = self.drop_target(j, hit) { self.move_column(j, to)?; }
@@ -329,7 +338,7 @@ fn draw() -> Checked<()> {
     page.update("", 0)?;
     let mut view = View { declared: model.spec.columns.clone(), model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), selected: 0, column: None, anchor: None, rejected: None, cell: None,
-        draft: String::new(), notice: READY, held: None, frozen: 0, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
+        draft: String::new(), notice: READY, held: None, frozen: 0, offset: 0, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
     loop {
         view.paint();

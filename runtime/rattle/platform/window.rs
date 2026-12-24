@@ -119,6 +119,29 @@ fn table_key(enabled: bool, key: Key, mods: Mod, repeat: bool) -> Option<&'stati
     }
 }
 
+// SDL reports positive x to the right and positive y upward. Only a
+// producer with horizontal overflow opts into Shift+wheel and the x axis.
+fn wheel_axis(
+    wide: bool,
+    shift: bool,
+    x: f32,
+    y: f32,
+    flipped: bool,
+) -> Option<(&'static str, i32)> {
+    let horizontal = wide && x.is_finite() && x.abs() > y.abs();
+    let lines = if horizontal { x } else { -y };
+    if !lines.is_finite() || lines == 0.0 {
+        return None;
+    }
+    let op = if horizontal || (wide && shift) {
+        "horizontal"
+    } else {
+        "wheel"
+    };
+    let delta = (lines.abs() * 48.).round().clamp(1., 4096.) * lines.signum();
+    Some((op, if flipped { -delta } else { delta } as i32))
+}
+
 fn table_paste(text: &str) -> String {
     // Maximum 32 x 16 single-line fields, with tabs and CRLF.
     if text.len() > 32 * (16 * 513 + 1) {
@@ -275,23 +298,31 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 }
             }
             Event::MouseWheel {
+                x,
                 y,
                 direction,
                 mouse_x,
                 mouse_y,
                 ..
-            } if y.is_finite() && y != 0.0 => {
-                let lines = if direction == MouseWheelDirection::Flipped {
-                    y
-                } else {
-                    -y
+            } => {
+                let shift = sdl
+                    .keyboard()
+                    .mod_state()
+                    .intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+                let Some((op, delta)) = wheel_axis(
+                    frames.horizontal_table,
+                    shift,
+                    x,
+                    y,
+                    direction == MouseWheelDirection::Flipped,
+                ) else {
+                    continue;
                 };
-                let delta = (lines.abs() * 48.).round().clamp(1., 4096.) * lines.signum();
                 // Only the producer knows which list is under the pointer.
                 let Some((x, y)) = point(mouse_x, mouse_y, logical, vp.size) else {
                     continue;
                 };
-                ("wheel", format!("wheel {x},{y} {}", delta as i32))
+                ("wheel", format!("{op} {x},{y} {delta}"))
             }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
@@ -448,6 +479,38 @@ mod tests {
             );
             assert_eq!(key_event(key, Mod::LCTRLMOD, false), None);
         }
+    }
+
+    #[test]
+    fn horizontal_wheel_requires_a_wide_table() {
+        assert_eq!(
+            wheel_axis(false, true, 1., -0.5, false),
+            Some(("wheel", 24))
+        );
+        assert_eq!(wheel_axis(false, false, 1., 0., false), None);
+        assert_eq!(
+            wheel_axis(true, false, 1., 0.1, false),
+            Some(("horizontal", 48))
+        );
+        assert_eq!(
+            wheel_axis(true, false, 1., 0., true),
+            Some(("horizontal", -48))
+        );
+        assert_eq!(
+            wheel_axis(true, true, 0., -1., false),
+            Some(("horizontal", 48))
+        );
+        assert_eq!(
+            wheel_axis(true, false, 0.1, 1., false),
+            Some(("wheel", -48))
+        );
+        assert_eq!(wheel_axis(true, true, 0., f32::NAN, false), None);
+        let input = b"viewport 2 2\nframe 0 #FFFFFF\ndirty 0 0 2 2\ntable scroll\nfill 0 0 2 2 #000000 0\nend\nframe 0 #FFFFFF\nfill 0 0 2 2 #000000 0\nend\n";
+        let mut frames = Frames::open(input.as_slice(), None).unwrap();
+        frames.next_frame(None).unwrap();
+        assert!(frames.horizontal_table);
+        frames.next_frame(None).unwrap();
+        assert!(!frames.horizontal_table);
     }
 
     #[test]
