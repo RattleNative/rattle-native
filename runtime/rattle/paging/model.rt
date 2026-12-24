@@ -1,0 +1,69 @@
+// One persisted collection, a search input, a paged table and its count.
+// No commands, projections, joins or sorting can run on a partial page.
+use crate::{Checked, sqlite::{Schema, identifier}, table};
+
+pub struct Model {
+    pub title: String,
+    pub placeholder: String,
+    pub summary: String,
+    pub spec: table::Table,
+}
+
+const OTHER: &str = "unsupported: expected one editable SQLite table with search and count";
+
+pub fn parse(bundle: &str) -> Checked<(Model, Schema, String, String)> {
+    let mut lines = bundle.lines();
+    let title = lines.next().and_then(|s| s.strip_prefix("RSH24 1 ")).ok_or(OTHER)?;
+    if title.trim().is_empty() || title.len() > 2048 { return Err("invalid: table title"); }
+    let mut records = std::collections::BTreeMap::new();
+    let mut keys = [""; 3];
+    let mut nodes = Vec::new();
+    for line in lines {
+        let (tag, payload) = line.split_once(' ').ok_or(OTHER)?;
+        if tag == "N" || tag == "S" {
+            nodes.push(line);
+        } else if !nodes.is_empty() {
+            return Err(OTHER);
+        } else if tag == "K" {
+            let (slot, key) = payload.split_once(' ').ok_or(OTHER)?;
+            let i = match slot { "1" => 0, "2" => 1, "3" => 2, _ => return Err(OTHER) };
+            if !keys[i].is_empty() || key.is_empty() || keys.contains(&key)
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+                return Err("invalid: table key");
+            }
+            keys[i] = key;
+        } else if !matches!(tag, "V" | "G" | "Q" | "P" | "B") || records.insert(tag, payload).is_some() {
+            return Err(OTHER);
+        }
+    }
+    if records.len() != 5 || nodes.len() != 4 || nodes[3] != "S 1:0:0 2:0:1 3:0:2" { return Err(OTHER); }
+    let (source, row) = records["V"].split_once(' ').ok_or(OTHER)?;
+    let (name, fields) = row.split_once(' ').ok_or(OTHER)?;
+    let schema = Schema::parse(name, fields)?;
+    let selected = records["G"].strip_suffix(" 0").ok_or(OTHER)?;
+    let query = records["Q"].strip_suffix(" \"\"").ok_or(OTHER)?;
+    let (collection, folder) = records["P"].split_once(' ').ok_or(OTHER)?;
+    let (count, binding) = records["B"].split_once(' ').ok_or(OTHER)?;
+    let names = [source, selected, query, count];
+    for (i, key) in names.iter().enumerate() {
+        if !identifier(key) || names[..i].contains(key) { return Err("invalid: table signal"); }
+    }
+    if source != collection || !identifier(folder) || binding != format!("count {} {} - - all", source, query) {
+        return Err(OTHER);
+    }
+    let placeholder = nodes[0].strip_prefix(&format!("N I {} ", query)).ok_or(OTHER)?;
+    let summary = nodes[2].strip_prefix("N L ").and_then(|s| s.strip_suffix(&format!("{{{}}}", count))).ok_or(OTHER)?;
+    if placeholder.trim().is_empty() || placeholder.len() > 512 || summary.len() > 512
+        || summary.contains('{') || summary.contains('}') { return Err(OTHER); }
+    table::check_paging(bundle)?;
+    let mut spec = table::Table::parse(nodes[1].strip_prefix("N G ").ok_or(OTHER)?)?;
+    if spec.source != format!("{} {}", source, query) || spec.signal != selected
+        || !spec.columns.iter().any(|c| c.editable) { return Err(OTHER); }
+    for col in &mut spec.columns {
+        col.numeric = schema.numeric(&col.key)?;
+        col.check_rules(col.numeric)?;
+        if col.header.len() > 2048 { return Err("invalid: column header"); }
+    }
+    let model = Model { title: title.to_string(), placeholder: placeholder.to_string(), summary: summary.to_string(), spec };
+    Ok((model, schema, source.to_string(), folder.to_string()))
+}

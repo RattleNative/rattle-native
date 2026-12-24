@@ -52,6 +52,24 @@ fn main() {
         );
         return;
     }
+    // Inspect a schema-driven test copy in its declared display order.
+    if args.next_if(|arg| arg == "--inspect").is_some() {
+        let mut ui = Runtime::load_in(&bundle, &root).unwrap();
+        if let Some(key) = args.next() {
+            ui.set_text(&key, &args.next().unwrap()).unwrap();
+        }
+        let (table, rows) = ui.table(1).unwrap();
+        println!("{}\t{}", rows.len(), u8::from(rows.uses_fts5()));
+        for index in table.window(rows) {
+            let cells: Vec<_> = table
+                .columns
+                .iter()
+                .map(|col| col.text(rows, index).unwrap())
+                .collect();
+            println!("{}", cells.join("\t"));
+        }
+        return;
+    }
     let editing = args.next_if(|arg| arg == "--edit-copy").is_some();
     let root = if editing {
         let target = PathBuf::from(args.next().unwrap());

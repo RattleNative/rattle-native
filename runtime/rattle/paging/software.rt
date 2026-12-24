@@ -1,4 +1,4 @@
-//! Optional software drawing producer for the editable Book fixture.
+//! Optional software drawing producer for a single editable SQLite table.
 //! The input is read-only. Every process edits its own new SQLite backup.
 #![dialect(Rust)]
 #![targets("x86_64-linux")]
@@ -6,7 +6,7 @@
 mod cache;
 mod sqlite;
 mod table;
-mod fixture;
+mod model;
 mod text;
 mod paint;
 
@@ -16,11 +16,11 @@ type Checked<T> = Result<T, &'static str>;
 #[derive(Clone, Copy, PartialEq)]
 enum Hit { Search, History(bool), Cell(u64, usize), Row(u64), Body, Outside }
 
-const READY: &str = "Click a title or page count to edit";
+const READY: &str = "Click a teal value to edit";
 const EDIT: &str = "Enter to save  ·  Esc to cancel";
 
 struct View {
-    fixture: fixture::Fixture,
+    model: model::Model,
     page: cache::Cache<sqlite::Store>,
     history: sqlite::write::History,
     editor: text::Editor,
@@ -65,7 +65,7 @@ impl View {
             Hit::Row(id) => self.selected = id,
             Hit::Cell(id, j) => {
                 let row = self.page.window().iter().find(|r| r.id == id).ok_or("invalid: row")?;
-                self.draft = row.data[&self.fixture.spec.columns[j].key].clone();
+                self.draft = row.data[&self.model.spec.columns[j].key].clone();
                 self.selected = id;
                 self.cell = Some((id, j));
                 self.editor.focus(Some(2), &self.draft, true);
@@ -81,7 +81,7 @@ impl View {
         if op == "submit" {
             if self.editor.composing() { return Ok(()); }
             if let Some((id, j)) = self.cell {
-                let spec = &self.fixture.spec;
+                let spec = &self.model.spec;
                 let key = spec.columns[j].key.as_str();
                 match self.history.edit(&mut self.page, spec, &[(id, key, &self.draft)]) {
                     Ok(changed) => self.finish(if changed { "Saved" } else { READY }),
@@ -106,7 +106,7 @@ impl View {
         }
         let held = self.held.take();
         let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
-        let visible = self.fixture.spec.visible as isize;
+        let visible = self.model.spec.visible as isize;
         match op {
             "press" => self.held = Some(self.hit(arg)?),
             "release" => {
@@ -174,12 +174,11 @@ fn draw() -> Checked<()> {
     if bundle.len() != len || bundle.chars().any(|c| c != '\n' && c.is_control()) {
         return Err("invalid: table bundle");
     }
-    let fixture = fixture::parse(&bundle, true)?;
-    if fixture.placeholder.len() > 512 { return Err("invalid: placeholder"); }
-    let db = sqlite::write::copy(&path, &format, &dest)?.0;
-    let mut page = cache::Cache::new(db, fixture.spec.visible)?;
+    let (model, schema, source, folder) = model::parse(&bundle)?;
+    let db = sqlite::write::copy_store(&path, &format, &dest, schema, &source, &folder)?.0;
+    let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
-    let mut view = View { fixture, page, history: sqlite::write::History::new(),
+    let mut view = View { model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), selected: 0, cell: None,
         draft: String::new(), notice: READY, held: None, w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;

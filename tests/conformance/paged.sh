@@ -59,10 +59,12 @@ fi
 python3 -I tests/conformance/paged.py "$run" "$@" | tee -a "$run/results.txt"
 if [[ $mode == --software || $mode == --regression-check ]]; then
     node tsx/cli.mjs examples/book-grid.tsx "$run/rtnc" >"$run/book-grid.rshb"
+    node tsx/cli.mjs examples/session-grid.tsx "$run/rtnc" >"$run/session-grid.rshb"
     cmp "$run/book-grid.rshb" "$run/editable.rshb"
     runtime/rattle/paging/build.sh "$run/soft" --software
     cp "$run/soft/desktop" "$run/book-software"
     cp tests/conformance/book-demo.sh "$run/book-demo"
+    cp tests/conformance/book-demo.sh "$run/session-demo"
     if [[ -n ${RATTLE_FRAME:-} ]]; then
         cp "$RATTLE_FRAME" "$run/rattle-frame"
     else
@@ -70,9 +72,10 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
             --example rattle-frame -j 2 --target-dir "$run/target"
         cp "$run/target/debug/examples/rattle-frame" "$run/"
     fi
-    (cd "$run" && sha256sum soft/src/*.rt book-software book-demo book-grid.rshb rattle-frame &&
+    (cd "$run" && sha256sum soft/src/*.rt book-software book-demo book-grid.rshb session-demo session-grid.rshb rattle-frame &&
         readelf -d book-software rattle-frame) >>"$run/versions.txt"
     python3 -I tests/conformance/software_table.py "$run" | tee -a "$run/results.txt"
+    python3 -I tests/conformance/software_model.py "$run" | tee -a "$run/results.txt"
     if [[ $mode == --software ]]; then exit 0; fi
 fi
 if [[ $mode == --edit || $mode == --regression-check ]]; then

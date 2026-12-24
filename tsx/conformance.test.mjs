@@ -4,6 +4,7 @@ import { createTranslator, translate } from "./frontend.mjs";
 
 // Check the inputs to rtnc even on hosts without a bootstrapped compiler.
 for (const [file, fragments] of [
+  ["examples/session-grid.tsx", ["key schedule pagedTable sessions search|current 6", "minutes!min=1,max=1440"]],
   ["examples/book-grid.tsx", ["key catalog pagedTable books filter|selected 8", "pages!min=1,max=5000"]],
   ["examples/streams.tsx", ["style @all gap=8 overflow-y=auto", "style @results gap=8 overflow-y=auto",
     "key all list tasks", "key results list tasks query", "checkbox {item.text}"]],

@@ -13,14 +13,14 @@ unsafe extern "C" {
 }
 
 pub fn copy(source: &str, format: &str, root: &str) -> Checked<(Store, String)> {
-    copy_store(source, format, root, Schema::book()?, "books")
+    copy_store(source, format, root, Schema::book()?, "books", "table")
 }
 
-pub fn copy_store(source: &str, format: &str, root: &str, schema: Schema, collection: &str) -> Checked<(Store, String)> {
-    if !super::identifier(collection) { return Err("invalid: collection"); }
+pub fn copy_store(source: &str, format: &str, root: &str, schema: Schema, collection: &str, folder: &str) -> Checked<(Store, String)> {
+    if !super::identifier(folder) || !super::identifier(collection) { return Err("invalid: collection"); }
     let input = Store::open_schema(source, format, schema)?;
     std::fs::create_dir(root).map_err(|_| "expected a new edit directory")?;
-    let table = format!("{}/table", root);
+    let table = format!("{}/{}", root, folder);
     std::fs::create_dir(&table).map_err(|_| "cannot create test table directory")?;
     let path = format!("{}/{}.sqlite3", table, collection);
     let mut raw = null_mut();

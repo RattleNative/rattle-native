@@ -49,12 +49,12 @@ impl View {
 
     fn row(&self, i: usize) -> Rect {
         let body = self.body();
-        let edge = |n| TOP + n * body.3 / self.fixture.spec.visible;
+        let edge = |n| TOP + n * body.3 / self.model.spec.visible;
         Rect(LEFT, edge(i), body.2, edge(i + 1) - edge(i))
     }
 
     fn column(&self, row: Rect, i: usize) -> Rect {
-        let cols = &self.fixture.spec.columns;
+        let cols = &self.model.spec.columns;
         let total: usize = cols.iter().map(|c| c.weight as usize).sum();
         let start: usize = cols[..i].iter().map(|c| c.weight as usize).sum();
         let x = row.2 * start / total;
@@ -65,13 +65,13 @@ impl View {
     pub fn resize(&mut self, w: usize, h: usize) -> Checked<()> {
         // Reserve the field minimum and both insets even at the smallest
         // negotiated window size. The presenter scales the logical surface.
-        let cols = &self.fixture.spec.columns;
+        let cols = &self.model.spec.columns;
         let total: usize = cols.iter().map(|c| c.weight as usize).sum();
         let lightest = cols.iter().map(|c| c.weight as usize).min().ok_or("missing column")?;
         let minimum = (LEFT * 2 + 12 + (60 * total + lightest - 1) / lightest).max(640);
-        if minimum > 4096 { return Err("unsupported: narrow Book column"); }
+        if minimum > 4096 { return Err("unsupported: narrow table column"); }
         self.w = w.clamp(minimum, 4096);
-        self.h = h.clamp(TOP + 52 + self.fixture.spec.visible * 38, 4096);
+        self.h = h.clamp(TOP + 52 + self.model.spec.visible * 38, 4096);
         Ok(())
     }
 
@@ -88,7 +88,7 @@ impl View {
             for (i, row) in self.page.window().iter().enumerate() {
                 let r = self.row(i);
                 if !r.contains(x, y) { continue; }
-                for (j, col) in self.fixture.spec.columns.iter().enumerate() {
+                for (j, col) in self.model.spec.columns.iter().enumerate() {
                     if col.editable && self.column(r, j).contains(x, y) { return Ok(Hit::Cell(row.id, j)); }
                 }
                 return Ok(Hit::Row(row.id));
@@ -101,11 +101,11 @@ impl View {
     fn bands(&self) -> Vec<Band> {
         let mut bands = Vec::new();
         let mut title = Band::new(Rect(0, 0, self.w, 56));
-        title.label(Rect(LEFT, 4, self.w - 260, 52), "#15263A", "22 bold", &self.fixture.title);
-        title.label(Rect(self.w - 208, 4, 184, 52), "#11675D", "15 bold", &format!("Matches · {}", self.page.total()));
+        title.label(Rect(LEFT, 4, self.w - 260, 52), "#15263A", "22 bold", &self.model.title);
+        title.label(Rect(self.w - 208, 4, 184, 52), "#11675D", "15 bold", &format!("{}{}", self.model.summary, self.page.total()));
         bands.push(title);
         let mut search = Band::new(self.search());
-        search.field(self, self.search(), 1, &self.query, &self.fixture.placeholder);
+        search.field(self, self.search(), 1, &self.query, &self.model.placeholder);
         bands.push(search);
         for undo in [true, false] {
             let rect = self.button(undo);
@@ -117,7 +117,7 @@ impl View {
         let header = Rect(LEFT, 118, self.width(), TOP - 118);
         let mut head = Band::new(header);
         head.fill(header, "#213C53", 0);
-        for (j, col) in self.fixture.spec.columns.iter().enumerate() {
+        for (j, col) in self.model.spec.columns.iter().enumerate() {
             head.label(self.column(header, j), "#FFFFFF", "14 bold", &col.header);
         }
         bands.push(head);
@@ -134,7 +134,7 @@ impl View {
         let body = self.body();
         let mut rail = Band::new(Rect(self.w - 28, TOP, 6, body.3));
         rail.commands.push_str(&format!("clip {} {} {} {}\n", LEFT, TOP, body.2 + 16, body.3));
-        let visible = self.fixture.spec.visible;
+        let visible = self.model.spec.visible;
         let total = self.page.total();
         if total > visible {
             let h = (body.3 * visible / total).max(24);
@@ -148,7 +148,7 @@ impl View {
             if let Some(row) = self.page.window().get(i) {
                 let bg = if self.selected == row.id { "#D6F2EE" } else if i % 2 == 0 { "#FFFFFF" } else { "#E7EEF4" };
                 band.fill(area, bg, 0);
-                for (j, col) in self.fixture.spec.columns.iter().enumerate() {
+                for (j, col) in self.model.spec.columns.iter().enumerate() {
                     let value = &row.data[&col.key];
                     let r = self.column(area, j);
                     if self.cell == Some((row.id, j)) {
