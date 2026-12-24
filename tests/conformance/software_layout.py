@@ -148,3 +148,37 @@ frames, image = draw(data, *steps, f"{preview_click} {preview_click}", "theme to
 assert "Title • 你好" in frames[4] and "value 你好" in frames[-1]
 assert draw(data, "tab", "edit commit 你好", "clear", "theme dark", options=pair)[1] == image
 print("PASS responsive field, exact click edges, navigation and dark resize round trip")
+
+# A multiline label above a wrapped form must not change hit or tab order
+# when the draft is edited. The second line has an eight-pixel gap.
+wrap = (run / "wrap.pair").read_bytes()
+note = "山の旅 • A long afternoon in the mountains with wildflowers all along the trail to the river."
+typing = ["tab", f"edit commit {note}"]
+narrow = [*typing, "resize 320 420"]
+frames, _ = draw(wrap, *typing, "backtab", "resize 320 420", "backtab", "tab", "activate",
+                 "tab", "activate", options=pair)
+assert "field 64 196 264 40 " in frames[0] and "fill 424 196 112 40 " in frames[0]
+assert frames[2].count("dirty ") == 2 and "dirty 64 102 472 32" in frames[2]
+assert "field 43 196 234 40 " in frames[4] and "fill 167 246 108 36 " in frames[4]
+assert "dirty 77 244 80 40" in frames[5] and "dirty 165 244 112 40" in frames[5]
+assert "frame 1 " in frames[7] and "text-start:3 43 146 234 57 " in frames[7]
+assert f"Note • {note}" in frames[7] and f"value {note}" in frames[-1]
+for x, y in [(157, 244), (164, 283), (165, 243), (277, 244), (165, 284)]:
+    result = draw(wrap, *narrow, f"{x},{y} {x},{y}", options=pair)[0][-1]
+    assert f"value {note}" in result
+assert "hint Add a note" in draw(wrap, *narrow, "156,283 156,283", options=pair)[0][-1]
+assert "frame 1 " in draw(wrap, *narrow, "165,244 165,244", options=pair)[0][-1]
+cancelled = draw(wrap, *typing, "press 430,200", "resize 320 420", "release 170,250",
+                 "resize 600 420", options=pair)
+assert cancelled[1] == draw(wrap, *typing, options=pair)[1]
+print("PASS wrapped keyboard navigation, resize cancellation, gap edges and full draft retention")
+
+# The last control moves below the fold in a narrow viewport. Preserve
+# logical focus and scroll it into view, then recover the wide frame.
+many = row("flex-wrap=wrap gap=8", *(["width=148"] * 8)).replace(b"N T Label", b"N B Label")
+many = many.replace(b"RSH6 1 Row\n", b'RSH6 1 Row\nQ draft "Saved"\n')
+many += "".join(f"A 0 {slot} clear draft\n" for slot in range(1, 9)).encode()
+frames, restored = draw(many, "backtab", "resize 320 420", "tab", "backtab", "resize 600 420")
+assert "fill 25 366 144 40 " in frames[2] and "fill 25 84 144 40 " in frames[3]
+assert restored == draw(many, "backtab")[1]
+print("PASS offscreen wrapped focus reveal and wide frame restoration")

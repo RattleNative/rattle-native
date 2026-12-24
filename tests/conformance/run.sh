@@ -61,6 +61,8 @@ if (( ${#extra[@]} )); then
     python3 -I tests/conformance/software_theme.py "$run" | tee -a "$run/results.txt"
     node tsx/cli.mjs examples/layout.tsx "$run/rtnc" --theme-pair --measure="$run/rattle-frame" >"$run/layout.pair"
     sha256sum examples/layout.tsx "$run/layout.pair" >>"$run/versions.txt"
+    node tsx/cli.mjs examples/wrap.tsx "$run/rtnc" --theme-pair >"$run/wrap.pair"
+    sha256sum examples/wrap.tsx "$run/wrap.pair" >>"$run/versions.txt"
     python3 -I tests/conformance/software_layout.py "$run" | tee -a "$run/results.txt"
 fi
 if [[ ${1:-} == --window ]]; then
