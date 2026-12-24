@@ -156,6 +156,12 @@ impl Block {
     fn apply(&mut self, style: &crate::Style) {
         let s = &mut self.style;
         let p = &mut self.paint;
+        let columns = style.columns();
+        if columns > 0 {
+            s.display = Display::Grid;
+            s.grid_template_columns = evenly_sized_tracks(columns);
+            s.align_items = AlignItems::START;
+        }
         for (key, v) in &style.values {
             let n = || v.parse::<f32>().expect("validated length");
             match key.as_str() {
@@ -204,7 +210,7 @@ impl Block {
                     }
                 }
                 // Resolve sibling-dependent flex rules after all widths are known.
-                "flex" | "grow" | "shrink" => {}
+                "flex" | "grow" | "shrink" | "grid-cols" | "col-span" | "display" => {}
                 "flex-wrap" => {
                     s.flex_wrap = if v == "wrap" {
                         FlexWrap::Wrap
@@ -455,7 +461,16 @@ fn list_gap(style: &crate::Style) -> u32 {
     style.get("gap").map_or(8, |s| s.parse().unwrap())
 }
 
-fn branch(ui: &Runtime, parent: usize, row: bool, font: &Font, windows: &Windows) -> Vec<Block> {
+fn branch(
+    ui: &Runtime,
+    parent: usize,
+    row: bool,
+    columns: u16,
+    width: u32,
+    font: &Font,
+    windows: &Windows,
+) -> Vec<Block> {
+    let row = row && columns == 0;
     let mut primary = true;
     let form = row
         && ui
@@ -470,12 +485,16 @@ fn branch(ui: &Runtime, parent: usize, row: bool, font: &Font, windows: &Windows
     let mut blocks: Vec<_> = ui
         .children(parent)
         .map(|item| {
+            let resolved = item.style.resolved(width);
+            let style = resolved.as_ref().unwrap_or(item.style);
             let slot = item.slot;
             let key = item_key(&item);
             let mut b = Block::group(matches!(item.node, Node::Row), 12.);
             b.key = Some(format!("node:{key}"));
             b.paint.font = font.clone();
-            if row {
+            if columns > 0 {
+                b.style.grid_column = span(style.span(columns));
+            } else if row {
                 b.share();
             }
             match item.node {
@@ -483,11 +502,13 @@ fn branch(ui: &Runtime, parent: usize, row: bool, font: &Font, windows: &Windows
                     if matches!(item.node, Node::Column) {
                         b.card(if row { 0x283632 } else { 0x36453e }, 12., 8.);
                     }
-                    b.apply(item.style);
+                    b.apply(style);
                     b.children = branch(
                         ui,
                         item.key,
                         matches!(item.node, Node::Row),
+                        style.columns(),
+                        width,
                         &b.paint.font,
                         windows,
                     );
@@ -511,7 +532,7 @@ fn branch(ui: &Runtime, parent: usize, row: bool, font: &Font, windows: &Windows
                     b.paint.accent = Some(0x0f766e);
                     b.paint.radius = 5.;
                     b.style.min_size.height = length(30);
-                    b.apply(item.style);
+                    b.apply(style);
                     let inset = item
                         .style
                         .get("padding")
@@ -601,7 +622,7 @@ fn branch(ui: &Runtime, parent: usize, row: bool, font: &Font, windows: &Windows
                 }
                 Node::List { .. } | Node::Checklist { .. } => {
                     b.style.gap = length(8);
-                    b.apply(item.style);
+                    b.apply(style);
                     let rows = ui.list_view(slot).unwrap();
                     if rows.is_empty() {
                         let query = match item.node {
@@ -662,13 +683,14 @@ fn branch(ui: &Runtime, parent: usize, row: bool, font: &Font, windows: &Windows
                     return b;
                 }
             }
-            b.apply(item.style);
+            b.apply(style);
             b
         })
         .collect();
     if flex {
         for (block, item) in blocks.iter_mut().zip(ui.children(parent)) {
-            let rule = item.style;
+            let resolved = item.style.resolved(width);
+            let rule = resolved.as_ref().unwrap_or(item.style);
             let width = rule.get("width").and_then(|s| s.parse::<f32>().ok());
             let basis = if rule.get("flex").is_some() {
                 0.
@@ -702,6 +724,11 @@ fn describe(ui: &Runtime, width: f32, windows: &Windows) -> Block {
     panel.style.size.width = length((width - 48.).max(1.));
     panel.style.max_size.width = length(if ui.items().any(|i| matches!(i.node, Node::Table(_))) {
         800
+    } else if ui.items().any(|i| {
+        let resolved = i.style.resolved(width as u32);
+        resolved.as_ref().unwrap_or(i.style).columns() > 0 && ui.dialog_owner(i.slot).is_none()
+    }) {
+        760
     } else if ui
         .items()
         .any(|i| matches!(i.node, Node::Row) && ui.dialog_owner(i.slot).is_none())
@@ -729,9 +756,15 @@ fn describe(ui: &Runtime, width: f32, windows: &Windows) -> Block {
     heading.style.flex_shrink = 1.;
     title.children = vec![marker, heading];
     panel.children.push(title);
-    panel
-        .children
-        .extend(branch(ui, 0, false, &panel.paint.font, windows));
+    panel.children.extend(branch(
+        ui,
+        0,
+        false,
+        0,
+        width as u32,
+        &panel.paint.font,
+        windows,
+    ));
     panel
 }
 
@@ -1054,7 +1087,7 @@ impl Scene {
         work.reconciled = true;
         let mut panel = if let Some(slot) = self.dialog {
             let parent = ui.items().nth(slot).unwrap().key;
-            let mut panel = branch(ui, parent, false, &Font::default(), &self.windows)
+            let mut panel = branch(ui, parent, false, 0, width, &Font::default(), &self.windows)
                 .pop()
                 .unwrap();
             let available = (width as f32 - 40.).max(1.);

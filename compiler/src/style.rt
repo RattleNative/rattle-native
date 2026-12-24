@@ -18,7 +18,33 @@ pub fn color(value: &str) -> bool {
 }
 
 fn valid(name: &str, value: &str) -> bool {
+    let name = if let Some((prefix, prop)) = name.split_once(':') {
+        if !matches!(prefix, "sm" | "md")
+            || !matches!(
+                prop,
+                "display"
+                    | "grid-cols"
+                    | "col-span"
+                    | "gap"
+                    | "padding"
+                    | "align"
+                    | "justify"
+                    | "flex-wrap"
+                    | "width"
+                    | "min-w"
+                    | "max-w"
+            )
+        {
+            return false;
+        }
+        prop
+    } else {
+        name
+    };
     match name {
+        "display" => value == "grid",
+        "grid-cols" => bounded(value, 1, 12),
+        "col-span" => value == "full" || bounded(value, 1, 12),
         "bg" | "color" | "hover" | "border" | "accent" => color(value),
         "radius" | "padding" | "gap" => bounded(value, 0, 256),
         "size" => bounded(value, 8, 160),
@@ -47,9 +73,87 @@ impl Style {
         self.values.get(name).map(|s| s.as_str())
     }
 
+    // Resolve against the logical viewport, even for a deeply nested grid.
+    // Keep the original map for inspection and avoid cloning ordinary styles.
+    pub fn resolved(&self, width: u32) -> Option<Self> {
+        if !self.values.keys().any(|key| key.contains(':')) {
+            return None;
+        }
+        let mut out = Self::default();
+        for (name, value) in &self.values {
+            if !name.contains(':') {
+                out.values.insert(name.clone(), value.clone());
+            }
+        }
+        for (prefix, start) in [("sm:", 640), ("md:", 768)] {
+            if width < start {
+                break;
+            }
+            for (name, value) in &self.values {
+                if let Some(prop) = name.strip_prefix(prefix) {
+                    out.values.insert(prop.to_string(), value.clone());
+                }
+            }
+        }
+        Some(out)
+    }
+
+    pub fn columns(&self) -> u16 {
+        self.get("grid-cols")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(if self.get("display") == Some("grid") {
+                1
+            } else {
+                0
+            })
+    }
+
+    pub fn span(&self, columns: u16) -> u16 {
+        match self.get("col-span") {
+            Some("full") => columns,
+            Some(n) => n.parse::<u16>().unwrap_or(1).min(columns),
+            None => 1,
+        }
+    }
+
     fn check(&self, role: &str) -> Checked<()> {
+        if !self.values.keys().any(|key| key.contains(':')) {
+            return self.check_static(role);
+        }
+        for name in self.values.keys() {
+            if let Some((_, prop)) = name.split_once(':') {
+                let container = matches!(role, "row" | "column");
+                if !container
+                    && (!matches!(role, "button" | "input" | "text" | "value")
+                        || !matches!(prop, "col-span" | "width" | "min-w" | "max-w"))
+                {
+                    return Err("unsupported responsive style");
+                }
+            }
+        }
+        // Validate the cascade, including inherited constraints at each tier.
+        for width in [0, 640, 768] {
+            if let Some(rule) = self.resolved(width) {
+                rule.check_static(role)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_static(&self, role: &str) -> Checked<()> {
         for name in self.values.keys() {
             let prop = name.as_str();
+            if matches!(prop, "display" | "grid-cols") && !matches!(role, "row" | "column") {
+                return Err("grid requires a row or column");
+            }
+            if prop == "col-span"
+                && !matches!(
+                    role,
+                    "row" | "column" | "button" | "input" | "text" | "value"
+                )
+            {
+                return Err("unsupported grid item");
+            }
             if matches!(role, "canvas" | "marker") && prop != "bg" {
                 return Err("canvas and marker only support bg");
             }
@@ -86,7 +190,10 @@ impl Style {
                 return Err("line-clamp requires text");
             }
             if matches!(prop, "flex" | "grow" | "shrink")
-                && !matches!(role, "row" | "column" | "button" | "input" | "text" | "value")
+                && !matches!(
+                    role,
+                    "row" | "column" | "button" | "input" | "text" | "value"
+                )
             {
                 return Err("unsupported flex item");
             }

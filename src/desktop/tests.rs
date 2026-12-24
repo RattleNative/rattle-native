@@ -54,6 +54,57 @@ A 0 2 add n 10";
 }
 
 #[test]
+fn grid_uses_logical_breakpoints_and_repositions_the_same_hit_targets() {
+    let data = "RSH6 1 Grid
+G n 0
+Y column display=grid md:grid-cols=3 gap=8 sm:grid-cols=2 md:gap=12
+Y @last md:col-span=2
+K 2 first
+K 3 second
+K 4 third
+K 5 last
+N C
+N B A
+N B B
+N B C
+N B D
+S 1:0:0 2:1:1 3:1:2 4:1:3 5:1:4
+A 0 1 add n 1
+A 0 2 add n 1
+A 0 3 add n 1
+A 0 4 add n 1";
+    let mut v = View::new(Runtime::load(data).unwrap());
+    for width in [639, 640, 767, 768, 900, 640, 639] {
+        draw(&mut v, width, 620);
+        let a = v.hits[0].bounds;
+        let b = v.hits[1].bounds;
+        let c = v.hits[2].bounds;
+        let d = v.hits[3].bounds;
+        assert_eq!(a.y == b.y, width >= 640);
+        assert_eq!(a.y == c.y, width >= 768);
+        if width >= 768 {
+            assert!((d.w - a.w - b.w - 12.).abs() <= 1.);
+            assert_eq!(d.x, a.x);
+        }
+        v.mouse = (d.x + d.w - 2., d.y + 2.);
+        assert_eq!(v.hit().unwrap().target, Target::Button("last".into()));
+    }
+    for bad in [
+        "grid-cols=0",
+        "grid-cols=13",
+        "lg:grid-cols=3",
+        "sm:md:gap=2",
+        "width=150 md:max-w=120",
+        "sm:min-w=200 md:max-w=180",
+    ] {
+        assert!(
+            Runtime::load(&data.replace("md:grid-cols=3", bad)).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn flex_rows_share_surplus_and_keep_locked_widths() {
     let data = "RSH6 1 Flex
 G n 0
