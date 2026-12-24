@@ -367,6 +367,48 @@ assert "▲1" in frames[9] and "▼2" in frames[9] and "▲3" in frames[9]
 assert "▲2" in frames[22] and "▲2" not in frames[23] and "▲" in frames[23]
 assert [r[0] for r in rows(frames[23], 5)] == [r[0] for r in expected([(1, False)], 1)]
 
+def filter_on(x, value):
+    return [f"press {x},135", f"release-filter {x},135", "edit commit " + value, "edit submit"]
+
+
+frames, pages = replay("column-query", [
+    *click(420), *shift_click(580), *filter_on(260, "miNA"), *filter_on(420, "e"),
+    "tab", "edit commit Atlas", "edit submit", "clear-filters", "tab", "edit select",
+    "edit cut", "edit submit", *filter_on(260, "no matches"), *click(550, 80),
+], portfolio, projects)
+assert {r[0] for r in rows(frames[8], 5)} == {"Atlas", "Ember", "Indigo"}
+assert "Clear (2)" in frames[12] and frames[12].count("#F9C46B") == 2
+assert [r[0] for r in rows(frames[12], 5)] == ["Atlas", "Ember"]
+assert [p[1] for p in pages[15:17]] == [1, 1] and "Clear (" not in frames[16]
+assert pages[24][1] == 0 and rows(frames[-1], 5) == expected([(2, False), (3, False)])
+
+frames, pages = replay("numeric-filter", [
+    "nav down", "nav right", "filter-column", "edit commit >=95", "edit submit",
+    "nav down", "nav right", "filter-column", "edit commit >oops", "edit submit", "clear",
+    "activate", "edit commit 9", "edit submit", "history undo", "history redo",
+    "clear-filters", *filter_on(700, "<=404"), *filter_on(500, "!=96"),
+    *filter_on(500, ">96"), *filter_on(500, "=97"), *filter_on(500, "<0"),
+    *filter_on(500, "97"), "nav down", "nav right", "hide-column",
+])
+assert [p[1] for p in pages[5:6] + pages[10:11] + pages[14:18]] == [3, 3, 2, 3, 2, 73]
+assert "Use an integer" in frames[10] and "value >oops" in frames[10]
+assert rows(frames[14])[0][-1] == "404" and rows(frames[15]) == rows(frames[5])
+assert [pages[i][1] for i in (21, 25, 29, 33, 37, 41)] == [2, 1, 1, 1, 0, 1]
+assert "Clear (1)" in frames[-1] and pages[-1][1] == 2
+
+frames, pages = replay("indexed-filters", [
+    "tab", "edit commit Systems", "edit submit", *filter_on(500, ">=49"),
+    *click(500), "nav down", "extend pagedown", "copy", "home", "activate",
+    "edit commit 東京", "edit submit", "history undo", "history redo", "clear-filters",
+    "tab", "edit select", "edit commit Day 25", "edit submit", *filter_on(120, "東京"),
+    *filter_on(120, "%_"), *filter_on(120, " "), "tab", "edit select", "edit commit Sy", "edit submit",
+    *filter_on(500, ">=91"),
+], copies=["".join(f"Systems {i:02}\n" for i in range(25, 62, 6))])
+assert [pages[i][1] for i in (3, 7, 16, 17, 18, 19, 27, 31, 35, 43)] == [13, 9, 8, 9, 8, 12, 1, 0, 1, 2]
+assert all(pages[i][3] == 1 for i in (7, 16, 17, 27, 31)) and pages[43][3] == 0
+assert rows(frames[27]) == [["東京", "49", "733"]]
+assert [sha256(path.read_bytes()).digest() for path in (books, sessions)] == original
+
 # Incremental SDL size notifications must not round away the chosen ratios.
 frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",
                                         *[f"resize {w} 600" for w in (841, 842, 843, 844, 840)]])

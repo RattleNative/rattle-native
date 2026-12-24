@@ -15,7 +15,8 @@ impl View {
             Some(i) if next[i].1 => { next.remove(i); }
             Some(i) => next[i].1 = true,
         }
-        match crate::sqlite::reorder(&mut self.page, &next, self.selected) {
+        let filters = self.page.source().filters().to_vec();
+        match crate::sqlite::configure(&mut self.page, &next, filters, self.selected) {
             Ok(()) => self.order = next,
             Err(reason) => self.notice = reason,
         }
@@ -84,10 +85,13 @@ impl View {
                 self.rejected = Some("Keep at least one column visible".into());
                 return Ok(());
             }
-            if let Some(i) = self.order.iter().position(|(key, _)| *key == spec.columns[j].key) {
-                let mut next = self.order.clone();
-                next.remove(i);
-                if let Err(reason) = crate::sqlite::reorder(&mut self.page, &next, self.selected) {
+            let key = &spec.columns[j].key;
+            let mut next = self.order.clone();
+            next.retain(|(field, _)| field != key);
+            let mut filters = self.page.source().filters().to_vec();
+            filters.retain(|f| &f.key != key);
+            if next.len() != self.order.len() || filters.len() != self.page.source().filters().len() {
+                if let Err(reason) = crate::sqlite::configure(&mut self.page, &next, filters, self.selected) {
                     self.rejected = Some(reason.into());
                     return Ok(());
                 }

@@ -102,6 +102,7 @@ fn table_key(enabled: bool, key: Key, mods: Mod, repeat: bool) -> Option<&'stati
             Key::C if !shift && !repeat => Some("copy"),
             Key::V if !shift && !repeat => Some("paste"),
             Key::A if !shift && !repeat => Some("select-all"),
+            Key::F if !repeat && !shift => Some("filter-column"),
             Key::S if shift && !repeat => Some("add-sort"),
             Key::P if !shift && !repeat => Some("pin-column"),
             Key::Left if !shift => Some("column-left"),
@@ -285,6 +286,17 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
             } => {
                 let request = match editor {
                     Some(e) if key != Key::F6 => editing::key(e, key, keymod, repeat, &clipboard),
+                    None if frames.table
+                        && key == Key::F
+                        && !repeat
+                        && keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD)
+                        && keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)
+                        && !keymod.intersects(
+                            Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD,
+                        ) =>
+                    {
+                        Some("clear-filters".into())
+                    }
                     None => match table_key(frames.paste_target, key, keymod, repeat) {
                         Some("paste") => clipboard.clipboard_text().ok().map(|s| table_paste(&s)),
                         Some(other) => Some(other.to_owned()),
@@ -348,8 +360,9 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                 };
                 if let Some((x, y)) = point(x, y, logical, vp.size) {
                     let mods = sdl.keyboard().mod_state();
-                    let action = if frames.table && mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)
-                    {
+                    let action = if frames.table && mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD) {
+                        "release-filter"
+                    } else if frames.table && mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) {
                         "release-shift"
                     } else {
                         "release"

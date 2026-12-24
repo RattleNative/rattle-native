@@ -178,6 +178,55 @@ impl Schema {
     }
 }
 
+// Text predicates use the same Unicode case mapping as literal search.
+// Parse numeric operators once, never interpolate user input into SQL.
+#[derive(Clone)]
+enum Predicate {
+    Contains(String),
+    Integer(&'static str, i64),
+}
+
+#[derive(Clone)]
+pub struct Filter {
+    pub key: String,
+    pub text: String,
+    test: Predicate,
+}
+
+impl Filter {
+    pub fn parse(key: &str, numeric: bool, text: &str) -> Checked<Self> {
+        let text = text.trim();
+        let test = if numeric {
+            let mut op = "=";
+            let mut raw = text;
+            for prefix in ["<=", ">=", "!=", "<", ">", "="] {
+                if let Some(value) = text.strip_prefix(prefix) {
+                    op = prefix;
+                    raw = value.trim();
+                    break;
+                }
+            }
+            let value = raw.parse::<i64>().map_err(|_| "Use an integer with =, !=, <, <=, > or >=")?;
+            Predicate::Integer(op, value)
+        } else { Predicate::Contains(text.to_lowercase()) };
+        Ok(Self { key: key.to_string(), text: text.to_string(), test })
+    }
+
+    fn matches(&self, data: &Record) -> Checked<bool> {
+        let value = data.get(&self.key).ok_or("unknown filter field")?;
+        match &self.test {
+            Predicate::Contains(term) => Ok(value.to_lowercase().contains(term.as_str())),
+            Predicate::Integer(op, limit) => {
+                let n = value.parse::<i64>().map_err(|_| INVALID)?;
+                Ok(match *op {
+                    "<=" => n <= *limit, ">=" => n >= *limit, "!=" => n != *limit,
+                    "<" => n < *limit, ">" => n > *limit, _ => n == *limit,
+                })
+            }
+        }
+    }
+}
+
 pub struct Store {
     db: Connection,
     version: usize,
@@ -185,6 +234,7 @@ pub struct Store {
     writer_format: Option<String>,
     schema: Schema,
     order: String,
+    filters: Vec<Filter>,
 }
 
 const MATCH: &str = "SELECT rowid FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1";
@@ -223,8 +273,10 @@ impl Store {
         }
         let indexed = db.scalar("SELECT EXISTS(SELECT 1 FROM rsh_fts_ready WHERE source='records' AND format=?1)", Some(format)).unwrap_or(0) == 1
             && db.prepare(MATCH, None).is_ok();
-        Ok(Self { db, version, indexed, schema, order: "position".to_string(), writer_format: if editing { Some(format.to_string()) } else { None } })
+        Ok(Self { db, version, indexed, schema, filters: Vec::new(), order: "position".to_string(), writer_format: if editing { Some(format.to_string()) } else { None } })
     }
+
+    pub fn filters(&self) -> &[Filter] { &self.filters }
 
     // Only validated physical column names can enter ORDER BY. Ties always
     // retain the original position, even when the primary key is descending.
@@ -248,6 +300,7 @@ impl Store {
     pub fn rank(&self, text: &str, id: u64) -> Checked<Option<usize>> {
         if id == 0 { return Ok(None); }
         let query = text.trim().to_lowercase();
+        if !self.filters.is_empty() { return Ok(self.scan(&query, 0, 0, id)?.2); }
         if query.is_empty() && self.order == "position" {
             return Ok(Some(self.db.scalar("SELECT position FROM records WHERE id=?1", Some(&id.to_string()))?));
         }
@@ -271,12 +324,21 @@ impl Store {
     // Stream the literal fallback one record at a time. SQLite lower() only
     // handles ASCII. Use Rattle's Unicode mapping for the full text body.
     fn scan(&self, query: &str, start: usize, size: usize, target: u64) -> Checked<(usize, Vec<Row<Record>>, Option<usize>)> {
-        let stmt = self.db.prepare(&format!("{} ORDER BY {}", self.schema.select, self.order), None)?;
+        let indexed = use_index(self.indexed, query);
+        let term = phrase(query);
+        let stmt = if indexed {
+            self.db.prepare(&format!("{} WHERE id IN ({}) ORDER BY {}", self.schema.select, MATCH, self.order), Some(&term))?
+        } else {
+            self.db.prepare(&format!("{} ORDER BY {}", self.schema.select, self.order), None)?
+        };
         let mut total = 0;
         let mut rows = Vec::new();
-        while stmt.next()? {
+        'records: while stmt.next()? {
             let row = stmt.row(&self.schema)?;
-            if self.schema.body(&row.data).contains(query) {
+            for filter in &self.filters {
+                if !filter.matches(&row.data)? { continue 'records; }
+            }
+            if indexed || query.is_empty() || self.schema.body(&row.data).contains(query) {
                 if row.id == target { return Ok((total, rows, Some(total))); }
                 total += 1;
                 if total > start && size > 0 {
@@ -289,17 +351,22 @@ impl Store {
     }
 }
 
-// Reordering must bypass the old cached window even if the query and
-// offset are unchanged. Publish the new order and its page together.
-pub fn reorder(page: &mut Cache<Store>, sort: &[(String, bool)], selected: u64) -> Checked<()> {
+// Rebuild even on a cache hit. Publish the predicate, ordering and page
+// together, retaining the previous snapshot if rank or refill fails.
+pub fn configure(page: &mut Cache<Store>, sort: &[(String, bool)], filters: Vec<Filter>, selected: u64) -> Checked<()> {
     page.source().check()?;
     let previous = page.source().order.clone();
     page.source_mut().order_by(sort)?;
+    let old_filters = std::mem::replace(&mut page.source_mut().filters, filters);
     let result = page.source().rank(page.query(), selected)
         .and_then(|rank| page.refresh_from(0, rank));
     match result {
         Ok(block) => { page.publish(block); Ok(()) }
-        Err(reason) => { page.source_mut().order = previous; Err(reason) }
+        Err(reason) => {
+            page.source_mut().order = previous;
+            page.source_mut().filters = old_filters;
+            Err(reason)
+        }
     }
 }
 
@@ -311,7 +378,9 @@ impl Source for Store {
     }
     fn count(&self, query: &str) -> Checked<Count> {
         let indexed = use_index(self.indexed, query);
-        let total = if query.is_empty() {
+        let total = if !self.filters.is_empty() {
+            self.scan(query, 0, 0, 0)?.0
+        } else if query.is_empty() {
             self.db.scalar("SELECT count(*) FROM records", None)?
         } else if indexed {
             self.db.scalar("SELECT count(*) FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1", Some(&phrase(query)))?
@@ -322,6 +391,7 @@ impl Source for Store {
     }
     fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Record>>> {
         let term = phrase(query);
+        if !self.filters.is_empty() { return Ok(self.scan(query, start, size, 0)?.1); }
         let stmt = if query.is_empty() && self.order != "position" {
             self.db.prepare(&format!("{} ORDER BY {} LIMIT ?2 OFFSET ?1", self.schema.select, self.order), None)?
         } else if query.is_empty() {

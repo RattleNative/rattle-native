@@ -237,6 +237,18 @@ def portfolio():
     compare("multi-sort", "clear", "press 441,135", "release 441,135", "press 595,135", "release-shift 595,135")
 
 
+    key("Down")
+    key("Right")
+    key("f", True)
+    for letter in "mina":
+        key(letter)
+    compare("filter-draft", "nav down", "nav right", "filter-column", *["edit commit " + c for c in "mina"])
+    key("Return")
+    compare("filtered", "edit submit")
+    send(run / "click", "392", "56")
+    compare("clear-filters", "press 548,80", "release 548,80")
+
+
 # Keep input devices connected across individual key and pointer injections.
 keyboard = subprocess.Popen(["wtype", "-s", "120000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)

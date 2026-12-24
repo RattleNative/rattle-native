@@ -11,6 +11,7 @@ mod text;
 mod paint;
 mod actions;
 mod columns;
+mod filters;
 
 use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
@@ -18,7 +19,7 @@ type Checked<T> = Result<T, &'static str>;
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
     Header(usize), Reorder(usize, Option<usize>), Scroll(usize), Pin, Hide(usize), ShowAll, Divider(usize, isize), Search, History(bool),
-    Cell(u64, usize), Dragging(u64, usize), Row(u64), Body, Outside,
+    FilterButton, Cell(u64, usize), Dragging(u64, usize), Row(u64), Body, Outside,
 }
 
 const READY: &str = "Arrow keys to move  ·  Enter to edit";
@@ -32,6 +33,7 @@ struct View {
     history: sqlite::write::History,
     editor: text::Editor,
     query: String,
+    filter: Option<usize>,
     selected: u64,
     column: Option<usize>,
     anchor: Option<actions::Anchor>,
@@ -56,6 +58,8 @@ impl View {
         self.rejected = None;
         self.cell = None;
         self.editor.forget("cell");
+        self.editor.forget("filter");
+        self.filter = None;
         self.editor.focus(None, "", false);
         self.draft.clear();
         self.notice = notice;
@@ -65,6 +69,12 @@ impl View {
         // An unfinished draft stays mounted until explicitly saved or cancelled.
         if self.cell.is_some() { return Ok(()); }
         match hit {
+            Hit::FilterButton => {
+                if self.page.source().filters().is_empty() {
+                    if let Some(j) = self.column { self.start_filter(j); }
+                } else { self.clear_filters(); }
+                return Ok(());
+            }
             Hit::Pin => return self.pin(),
             Hit::Hide(j) => return self.columns(Some(j)),
             Hit::ShowAll => return self.columns(None),
@@ -107,6 +117,7 @@ impl View {
 
     fn edit(&mut self, op: &str) -> Checked<()> {
         if self.editor.slot.is_none() { return Ok(()); }
+        if let Some(j) = self.filter { return self.edit_filter(j, op); }
         if op == "submit" {
             if self.editor.composing() { return Ok(()); }
             if let Some((id, j)) = self.cell {
@@ -164,6 +175,14 @@ impl View {
     }
 
     fn event(&mut self, line: &str) -> Checked<()> {
+        // A filter draft owns the search field until applied or cancelled.
+        if self.filter.is_some() {
+            match line.split_once(' ').map_or(line, |(op, _)| op) {
+                "clear" | "tab" | "backtab" => { self.finish(READY); return Ok(()); }
+                "edit" | "resize" | "place" | "blur" | "copy" => {}
+                _ => return Ok(()),
+            }
+        }
         if let Some(point) = line.strip_prefix("move ") {
             let hit = self.hit(point)?;
             match self.held {
@@ -190,7 +209,7 @@ impl View {
                 if let Some(Hit::Scroll(grab)) = self.held { self.scroll_drag(grab, arg)?; }
             }
             "horizontal" => self.horizontal(arg)?,
-            "release" | "release-shift" => {
+            "release" | "release-shift" | "release-filter" => {
                 let hit = self.hit(arg)?;
                 if let Some(Hit::Scroll(grab)) = held {
                     self.scroll_drag(grab, arg)?;
@@ -200,7 +219,10 @@ impl View {
                     if let Some(to) = self.drop_target(j, hit) { self.move_column(j, to)?; }
                 } else if let Some(Hit::Header(j)) = held {
                     // SDL may coalesce all drag samples into the release.
-                    if hit == Hit::Header(j) { self.sort_column(j, op == "release-shift"); }
+                    if hit == Hit::Header(j) {
+                        if op == "release-filter" { self.start_filter(j); }
+                        else { self.sort_column(j, op == "release-shift"); }
+                    }
                     else if let Some(to) = self.drop_target(j, hit) { self.move_column(j, to)?; }
                 } else if let Some(down) = held {
                     if !self.drag_cells(down, hit) && down == hit { self.click(hit)?; }
@@ -209,6 +231,7 @@ impl View {
             "place" => {
                 let (point, range) = arg.split_once(' ').ok_or("invalid: placement")?;
                 match self.hit(point)? {
+                    Hit::Search if self.filter.is_some() => {}
                     Hit::Search if self.cell.is_none() => self.click(Hit::Search)?,
                     Hit::Cell(id, j) if self.cell == Some((id, j)) => {}
                     _ => return Ok(()),
@@ -218,9 +241,13 @@ impl View {
             "edit" => self.edit(arg)?,
             "clear" if self.cell.is_some() => self.finish(READY),
             "clear" => { self.column = None; self.selected = 0; self.finish(READY); }
-            "blur" if self.cell.is_some() => self.edit("cancel")?,
+            "blur" if self.cell.is_some() || self.filter.is_some() => self.edit("cancel")?,
             "blur" if self.editor.slot.is_some() => self.finish(READY),
             "blur" => {}
+            "filter-column" => {
+                if let Some(j) = self.column { self.start_filter(j); }
+            }
+            "clear-filters" => self.clear_filters(),
             "add-sort" => {
                 if let Some(j) = self.column { self.sort_column(j, true); }
             }
@@ -328,7 +355,7 @@ fn draw() -> Checked<()> {
     let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
     let mut view = View { order, declared: model.spec.columns.clone(), model, page, history: sqlite::write::History::new(),
-        editor: text::Editor::default(), query: String::new(), selected: 0, column: None, anchor: None, rejected: None, cell: None,
+        editor: text::Editor::default(), query: String::new(), filter: None, selected: 0, column: None, anchor: None, rejected: None, cell: None,
         draft: String::new(), notice: READY, held: None, frozen: 0, offset: 0, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
     loop {

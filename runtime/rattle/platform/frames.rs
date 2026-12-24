@@ -283,7 +283,7 @@ impl<R: BufRead> Frames<R> {
                 self.horizontal_table = line == "table scroll";
                 // At most 32 rows of 16 labels plus backgrounds, 16 headers
                 // with controls and 32 commands for the toolbar and rails.
-                limit = limit.max(32 * 17 + 16 * 4 + 32);
+                limit = limit.max(32 * 17 + 16 * 6 + 32);
                 continue;
             }
             if line == "paste-target" {

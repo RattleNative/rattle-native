@@ -56,7 +56,14 @@ impl View {
     fn restore(&self) -> Option<Rect> {
         (self.model.spec.columns.len() < self.declared.len()).then_some(Rect(self.w - 348, 12, 124, 36))
     }
-    fn search(&self) -> Rect { Rect(LEFT, 62, self.w - 244, 40) }
+    fn filter_button(&self) -> Option<Rect> {
+        (self.filter.is_none() && self.cell.is_none() &&
+            (self.column.is_some() || !self.page.source().filters().is_empty()))
+            .then_some(Rect(self.w - 312, 62, 92, 40))
+    }
+    fn search(&self) -> Rect {
+        Rect(LEFT, 62, self.w - 244 - if self.filter_button().is_some() { 104 } else { 0 }, 40)
+    }
     fn button(&self, undo: bool) -> Rect { Rect(self.w - if undo { 208 } else { 112 }, 62, 88, 40) }
 
     fn row(&self, i: usize) -> Rect {
@@ -215,6 +222,7 @@ impl View {
         }
         if self.pin_button().is_some_and(|r| r.contains(x, y)) { return Ok(Hit::Pin); }
         if self.restore().is_some_and(|rect| rect.contains(x, y)) { return Ok(Hit::ShowAll); }
+        if self.filter_button().is_some_and(|r| r.contains(x, y)) { return Ok(Hit::FilterButton); }
         if self.search().contains(x, y) { return Ok(Hit::Search); }
         for undo in [true, false] {
             if self.button(undo).contains(x, y) { return Ok(Hit::History(undo)); }
@@ -265,8 +273,19 @@ impl View {
         title.label(Rect(LEFT, 4, available, 52), "#15263A", "22 bold", &self.model.title);
         title.label(Rect(self.w - 208, 4, 184, 52), "#11675D", "15 bold", &format!("{}{}", self.model.summary, self.page.total()));
         bands.push(title);
-        let mut search = Band::new(self.search());
-        search.field(self, self.search(), 1, &self.query, &self.model.placeholder);
+        let mut search = Band::new(Rect(LEFT, 62, self.w - 244, 40));
+        let rules = self.page.source().filters();
+        if let Some(j) = self.filter {
+            let hint = if self.model.spec.columns[j].numeric { "Number, e.g. >=10" } else { "Contains text" };
+            search.field(self, self.search(), 1, &self.draft, hint);
+        } else {
+            search.field(self, self.search(), 1, &self.query, &self.model.placeholder);
+        }
+        if let Some(rect) = self.filter_button() {
+            let label = if rules.is_empty() { "Filter".to_string() } else { format!("Clear ({})", rules.len()) };
+            search.fill(rect, "#D6F2EE", 7);
+            search.commands.push_str(&format!("text {} #155C61 14 bold {}\n", rect.coords(), label));
+        }
         bands.push(search);
         for undo in [true, false] {
             let rect = self.button(undo);
@@ -300,6 +319,9 @@ impl View {
                 r.2 -= size;
                 head.label(Rect(r.0 + r.2, r.1, size, r.3), "#89E8DB", "14 bold", &label);
             }
+            if rules.iter().any(|f| f.key == col.key) || self.filter == Some(self.logical(j)) {
+                head.fill(Rect(LEFT + self.edges[j] + 4, TOP - 4, self.edges[j + 1] - self.edges[j] - 8, 4), "#F9C46B", 0);
+            }
             head.label(r, "#FFFFFF", "14 bold", &col.header);
         }
         if let Some(Hit::Reorder(from, Some(to))) = self.held {
@@ -332,6 +354,11 @@ impl View {
                 };
                 summary.as_str()
             } else { e.reason }
+        } else if let Some(j) = self.filter {
+            let col = &self.model.spec.columns[j];
+            let name = if col.header.len() <= 40 { &col.header } else { &col.key };
+            summary = format!("Filter {}  ·  Enter applies  ·  Esc cancels", name);
+            self.editor.error.unwrap_or(summary.as_str())
         } else if let Some(area) = range {
             summary = format!("{} × {} selected  ·  Ctrl+C copy  ·  Ctrl+V paste", area.bottom - area.top + 1, area.right - area.left + 1);
             summary.as_str()

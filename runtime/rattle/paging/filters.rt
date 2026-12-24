@@ -1,0 +1,47 @@
+// A column filter is an explicit draft. It never changes the global query
+// or its undo history, and only a successful refill publishes the new rule.
+use crate::{Checked, READY, View, sqlite::{self, Filter}};
+
+impl View {
+    pub fn start_filter(&mut self, j: usize) {
+        if self.cell.is_some() { return; }
+        self.finish(READY);
+        let key = &self.model.spec.columns[j].key;
+        if let Some(rule) = self.page.source().filters().iter().find(|f| &f.key == key) {
+            self.draft = rule.text.clone();
+        }
+        self.filter = Some(j);
+        self.editor.focus(Some(1), &self.draft, true);
+    }
+
+    pub fn edit_filter(&mut self, j: usize, op: &str) -> Checked<()> {
+        if op != "submit" {
+            if let Some(value) = self.editor.edit_text("filter", &self.draft, op)? { self.draft = value; }
+            return Ok(());
+        }
+        if self.editor.composing() { return Ok(()); }
+        let col = &self.model.spec.columns[j];
+        let mut next = self.page.source().filters().to_vec();
+        next.retain(|f| f.key != col.key);
+        if !self.draft.trim().is_empty() {
+            match Filter::parse(&col.key, col.numeric, &self.draft) {
+                Ok(rule) => next.push(rule),
+                Err(reason) => { self.editor.error = Some(reason); return Ok(()); }
+            }
+        }
+        match sqlite::configure(&mut self.page, &self.order, next, self.selected) {
+            Ok(()) => self.finish(READY),
+            Err(reason) => self.editor.error = Some(reason),
+        }
+        Ok(())
+    }
+
+    pub fn clear_filters(&mut self) {
+        if self.cell.is_some() || self.page.source().filters().is_empty() { return; }
+        self.finish(READY);
+        match sqlite::configure(&mut self.page, &self.order, Vec::new(), self.selected) {
+            Ok(()) => self.notice = "Column filters cleared",
+            Err(reason) => self.notice = reason,
+        }
+    }
+}
