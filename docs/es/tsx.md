@@ -47,6 +47,8 @@ Abre [Studio notes](../../README.md#styled-controls-in-the-software-window) para
 
 Cambia el tamaño de la ventana del [ejemplo de diseño](../../README.md#responsive-rows-and-measured-labels). El campo ocupa el espacio que deja el botón de ancho fijo. Usa `items-center` para centrar los controles de una fila en vertical y `justify-end` para alinearlos a la derecha. Con `--measure`, `w-fit` mide las etiquetas literales al compilar. Deja que el ancho del texto dinámico sea flexible.
 
+En [Notas de campo](../../examples/wrap.tsx), `flex-wrap` pasa los botones a la línea siguiente cuando falta espacio. Pulsa Mayús+Tab antes de cambiar el tamaño de la ventana para seguir el botón que tiene el foco. En Text, usa `truncate` para una sola línea o de `line-clamp-1` a `line-clamp-6` para limitar el número de líneas. La ventana con renderizado por software reserva esas líneas y conserva el texto completo.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

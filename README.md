@@ -257,6 +257,21 @@ Try resizing while editing, press F6, then click **Preview note** and **Edit**. 
 
 The optional `--measure` argument uses the same text shaper as the software window at build time. Both themes reuse the measurements. The bundle stores numeric widths, so rebuild on the target system when its fonts change. Leave dynamic labels flexible. Using `w-fit` on a binding or without a measurement tool fails the build. If a narrow window cannot accommodate the minimum widths, the software window retries at its original logical width. An impossible layout reports an error.
 
+#### Wrapping rows and long labels
+
+The [Field notes example](examples/wrap.tsx) uses a 192-pixel minimum input width and two fixed buttons. At 600 pixels wide all three fit on one line. At 320 the buttons move together to a second line. Press Tab, enter a long note, then press Shift+Tab to focus **Preview**. Resize the window and press Enter. **Edit** restores the complete draft.
+
+```sh
+node tsx/cli.mjs examples/wrap.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair
+```
+
+- Add `flex-wrap` to a Row to break before the next child's minimum width and gap would exceed the available space. In the software window, each line shares its remaining width and applies `items-*` and `justify-*` independently. `gap-*` sets both gaps. The default is `flex-nowrap`.
+- Use `truncate` on Text for one line or `line-clamp-1` through `line-clamp-6` for a bounded paragraph. The last visible line ends in an ellipsis when necessary. Both literal and bound labels retain their full values.
+- The software window reserves the requested line count even for short labels, keeping nearby controls in place as you type. The Rust desktop uses the actual Pango line height up to the same limit. Inputs remain single-line.
+
+These utilities use the existing style records. Rebuild the compiler and runtime together before using them. Older readers reject the new properties.
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.

@@ -47,6 +47,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [레이아웃 예제](../../README.md#responsive-rows-and-measured-labels)의 창 크기를 바꿔 보세요. 너비가 고정된 버튼 옆에서 입력란이 남은 공간을 채웁니다. 행 안에서 세로로 가운데 정렬하려면 `items-center`를, 오른쪽으로 정렬하려면 `justify-end`를 사용하세요. `--measure`를 지정하면 `w-fit`이 빌드 시 고정된 레이블의 너비를 측정합니다. 동적 텍스트는 너비를 유연하게 유지하세요.
 
+[현장 노트](../../examples/wrap.tsx)에서는 너비가 부족하면 `flex-wrap`이 버튼을 다음 줄로 옮깁니다. 창 크기를 바꾸기 전에 Shift+Tab을 눌러 포커스가 버튼을 따라가는지 확인하세요. Text를 한 줄로 표시하려면 `truncate`를, 줄 수를 제한하려면 `line-clamp-1`부터 `line-clamp-6`까지 사용하세요. 소프트웨어 렌더링 창은 지정한 줄 수만큼 공간을 확보하고 원문을 유지합니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

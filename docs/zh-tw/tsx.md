@@ -47,6 +47,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 調整[排版範例](../../README.md#responsive-rows-and-measured-labels)的視窗大小，輸入框會填滿固定寬度按鈕旁的剩餘空間。用 `items-center` 讓列內元件垂直置中，用 `justify-end` 靠右排列。加上 `--measure` 後，`w-fit` 會在建置時量測靜態標籤。動態文字請保留彈性寬度。
 
+[田野筆記](../../examples/wrap.tsx)用 `flex-wrap` 在寬度不足時把按鈕移到下一行。縮放前按 Shift+Tab，可以看到焦點跟著按鈕移動。Text 可用 `truncate` 顯示單行，或用 `line-clamp-1` 到 `line-clamp-6` 限制行數。軟體繪圖視窗會預留指定行數，超出部分以省略號顯示，原文完整保留。
+
 ## 用鍵盤操作元件
 
 用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。

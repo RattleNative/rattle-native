@@ -47,6 +47,8 @@ Open [Studio notes](../../README.md#styled-controls-in-the-software-window) to t
 
 Resize the [layout example](../../README.md#responsive-rows-and-measured-labels). The input takes the remaining width beside a fixed button. Use `items-center` for vertical alignment in a row and `justify-end` to move controls to the right. With `--measure`, `w-fit` sizes literal labels at build time. Leave dynamic text flexible.
 
+In [Field notes](../../examples/wrap.tsx), `flex-wrap` moves buttons to the next line when the row runs out of space. Try Shift+Tab before resizing to follow the focused button. On Text, use `truncate` for a single line or `line-clamp-1` through `line-clamp-6` to limit the number of lines. The software window reserves those lines and keeps the full value.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.
