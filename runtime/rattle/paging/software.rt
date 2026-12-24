@@ -14,7 +14,7 @@ use std::io::{self, BufRead, Read};
 type Checked<T> = Result<T, &'static str>;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hit { Search, History(bool), Cell(u64, usize), Row(u64), Body, Outside }
+enum Hit { Header(usize), Search, History(bool), Cell(u64, usize), Row(u64), Body, Outside }
 
 const READY: &str = "Arrow keys to move  ·  Enter to edit";
 const EDIT: &str = "Enter to save  ·  Esc to cancel";
@@ -50,6 +50,20 @@ impl View {
         // An unfinished draft stays mounted until explicitly saved or cancelled.
         if self.cell.is_some() { return Ok(()); }
         self.finish(READY);
+        if let Hit::Header(j) = hit {
+            let spec = &mut self.model.spec;
+            let key = &spec.columns[j].key;
+            let next = match &spec.sort {
+                Some((old, true)) if old == key => None,
+                Some((old, false)) if old == key => Some((key.clone(), true)),
+                _ => Some((key.clone(), false)),
+            };
+            match sqlite::reorder(&mut self.page, next.as_ref(), self.selected) {
+                Ok(()) => spec.sort = next,
+                Err(reason) => self.notice = reason,
+            }
+            return Ok(());
+        }
         self.column = None;
         match hit {
             Hit::Search => self.editor.focus(Some(1), &self.query, false),
@@ -228,7 +242,8 @@ fn draw() -> Checked<()> {
         return Err("invalid: table bundle");
     }
     let (model, schema, source, folder) = model::parse(&bundle)?;
-    let db = sqlite::write::copy_store(&path, &format, &dest, schema, &source, &folder)?.0;
+    let mut db = sqlite::write::copy_store(&path, &format, &dest, schema, &source, &folder)?.0;
+    db.order_by(model.spec.sort.as_ref())?;
     let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
     let mut view = View { model, page, history: sqlite::write::History::new(),

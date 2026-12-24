@@ -76,6 +76,7 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
         readelf -d book-software rattle-frame) >>"$run/versions.txt"
     python3 -I tests/conformance/software_table.py "$run" | tee -a "$run/results.txt"
     python3 -I tests/conformance/software_model.py "$run" | tee -a "$run/results.txt"
+    python3 -I tests/conformance/software_grid.py "$run" | tee -a "$run/results.txt"
     if [[ $mode == --software ]]; then exit 0; fi
 fi
 if [[ $mode == --edit || $mode == --regression-check ]]; then

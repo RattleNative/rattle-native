@@ -1,7 +1,7 @@
 // SQLite C ABI. Writers are restricted to a fresh test copy. Only validated schema fields enter SQL identifiers.
 // The caller supplies the index format from the matching Rust fixture writer.
 pub mod write;
-use crate::{Checked, cache::{Count, Row, Source}};
+use crate::{Checked, cache::{Cache, Count, Row, Source}};
 use std::collections::BTreeMap;
 use std::ptr::{null, null_mut};
 type Handle = *mut std::ffi::c_void;
@@ -184,6 +184,7 @@ pub struct Store {
     indexed: bool,
     writer_format: Option<String>,
     schema: Schema,
+    order: String,
 }
 
 const MATCH: &str = "SELECT rowid FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1";
@@ -222,7 +223,17 @@ impl Store {
         }
         let indexed = db.scalar("SELECT EXISTS(SELECT 1 FROM rsh_fts_ready WHERE source='records' AND format=?1)", Some(format)).unwrap_or(0) == 1
             && db.prepare(MATCH, None).is_ok();
-        Ok(Self { db, version, indexed, schema, writer_format: if editing { Some(format.to_string()) } else { None } })
+        Ok(Self { db, version, indexed, schema, order: "position".to_string(), writer_format: if editing { Some(format.to_string()) } else { None } })
+    }
+
+    // Only validated physical column names can enter ORDER BY. Ties always
+    // retain the original position, even when the primary key is descending.
+    pub fn order_by(&mut self, sort: Option<&(String, bool)>) -> Checked<()> {
+        self.order = if let Some((key, descending)) = sort {
+            let field = if key == "id" { "id" } else { self.schema.field(key)?.sql.as_str() };
+            format!("{} {},position", field, if *descending { "DESC" } else { "ASC" })
+        } else { "position".to_string() };
+        Ok(())
     }
 
     // Borrowed for synchronous progress-handler registration on the owning thread.
@@ -233,12 +244,16 @@ impl Store {
     pub fn rank(&self, text: &str, id: u64) -> Checked<Option<usize>> {
         if id == 0 { return Ok(None); }
         let query = text.trim().to_lowercase();
-        if query.is_empty() {
+        if query.is_empty() && self.order == "position" {
             return Ok(Some(self.db.scalar("SELECT position FROM records WHERE id=?1", Some(&id.to_string()))?));
         }
-        if use_index(self.indexed, &query) {
+        if query.is_empty() || use_index(self.indexed, &query) {
             let term = phrase(&query);
-            let stmt = self.db.prepare(&format!("SELECT id FROM records WHERE id IN ({}) ORDER BY position", MATCH), Some(&term))?;
+            let stmt = if query.is_empty() {
+                self.db.prepare(&format!("SELECT id FROM records ORDER BY {}", self.order), None)?
+            } else {
+                self.db.prepare(&format!("SELECT id FROM records WHERE id IN ({}) ORDER BY {}", MATCH, self.order), Some(&term))?
+            };
             let mut index = 0;
             while stmt.next()? {
                 if stmt.integer(0)? as u64 == id { return Ok(Some(index)); }
@@ -252,7 +267,7 @@ impl Store {
     // Stream the literal fallback one record at a time. SQLite lower() only
     // handles ASCII. Use Rattle's Unicode mapping for the full text body.
     fn scan(&self, query: &str, start: usize, size: usize, target: u64) -> Checked<(usize, Vec<Row<Record>>, Option<usize>)> {
-        let stmt = self.db.prepare(&format!("{} ORDER BY position", self.schema.select), None)?;
+        let stmt = self.db.prepare(&format!("{} ORDER BY {}", self.schema.select, self.order), None)?;
         let mut total = 0;
         let mut rows = Vec::new();
         while stmt.next()? {
@@ -267,6 +282,20 @@ impl Store {
             }
         }
         Ok((total, rows, None))
+    }
+}
+
+// Reordering must bypass the old cached window even if the query and
+// offset are unchanged. Publish the new order and its page together.
+pub fn reorder(page: &mut Cache<Store>, sort: Option<&(String, bool)>, selected: u64) -> Checked<()> {
+    page.source().check()?;
+    let previous = page.source().order.clone();
+    page.source_mut().order_by(sort)?;
+    let result = page.source().rank(page.query(), selected)
+        .and_then(|rank| page.refresh_from(0, rank));
+    match result {
+        Ok(block) => { page.publish(block); Ok(()) }
+        Err(reason) => { page.source_mut().order = previous; Err(reason) }
     }
 }
 
@@ -289,11 +318,13 @@ impl Source for Store {
     }
     fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Record>>> {
         let term = phrase(query);
-        let stmt = if query.is_empty() {
+        let stmt = if query.is_empty() && self.order != "position" {
+            self.db.prepare(&format!("{} ORDER BY {} LIMIT ?2 OFFSET ?1", self.schema.select, self.order), None)?
+        } else if query.is_empty() {
             // Dense source positions permit a direct seek, even at the tail.
             self.db.prepare(&format!("{} WHERE position>=?1 ORDER BY position LIMIT ?2", self.schema.select), None)?
         } else if use_index(self.indexed, query) {
-            self.db.prepare(&format!("{} WHERE id IN ({}) ORDER BY position LIMIT ?2 OFFSET ?3", self.schema.select, MATCH), Some(&term))?
+            self.db.prepare(&format!("{} WHERE id IN ({}) ORDER BY {} LIMIT ?2 OFFSET ?3", self.schema.select, MATCH, self.order), Some(&term))?
         } else {
             return Ok(self.scan(query, start, size, 0)?.1);
         };

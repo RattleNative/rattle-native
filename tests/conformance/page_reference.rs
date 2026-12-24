@@ -55,8 +55,13 @@ fn main() {
     // Inspect a schema-driven test copy in its declared display order.
     if args.next_if(|arg| arg == "--inspect").is_some() {
         let mut ui = Runtime::load_in(&bundle, &root).unwrap();
-        if let Some(key) = args.next() {
-            ui.set_text(&key, &args.next().unwrap()).unwrap();
+        while let Some(key) = args.next() {
+            let arg = args.next().unwrap();
+            if key == "--sort" {
+                ui.sort_table(1, &arg).unwrap();
+            } else {
+                ui.set_text(&key, &arg).unwrap();
+            }
         }
         let (table, rows) = ui.table(1).unwrap();
         println!("{}\t{}", rows.len(), u8::from(rows.uses_fts5()));

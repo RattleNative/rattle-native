@@ -1,5 +1,5 @@
 // One persisted collection, a search input, a paged table and its count.
-// No commands, projections, joins or sorting can run on a partial page.
+// No commands, projections or joins can run on a partial page.
 use crate::{Checked, sqlite::{Schema, identifier}, table};
 
 pub struct Model {
@@ -57,7 +57,10 @@ pub fn parse(bundle: &str) -> Checked<(Model, Schema, String, String)> {
         || summary.contains('{') || summary.contains('}') { return Err(OTHER); }
     table::check_paging(bundle)?;
     let mut spec = table::Table::parse(nodes[1].strip_prefix("N G ").ok_or(OTHER)?)?;
-    if spec.source != format!("{} {}", source, query) || spec.signal != selected
+    let expected = if let Some((key, desc)) = &spec.sort {
+        format!("{} {} - {} {}", source, query, key, if *desc { "desc" } else { "asc" })
+    } else { format!("{} {}", source, query) };
+    if spec.source != expected || spec.signal != selected
         || !spec.columns.iter().any(|c| c.editable) { return Err(OTHER); }
     for col in &mut spec.columns {
         col.numeric = schema.numeric(&col.key)?;

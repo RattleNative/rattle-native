@@ -51,6 +51,7 @@ impl<S: Source> Cache<S> {
     }
 
     pub fn source(&self) -> &S { &self.source }
+    pub(crate) fn source_mut(&mut self) -> &mut S { &mut self.source }
     pub fn first(&self) -> usize { self.first }
     pub fn total(&self) -> usize { self.count.as_ref().map_or(0, |c| c.total) }
     pub fn indexed(&self) -> bool { self.count.as_ref().is_some_and(|c| c.indexed) }
@@ -114,9 +115,13 @@ impl<S: Source> Cache<S> {
 
     // A transaction must re-read even when the old window was a cache hit.
     pub(crate) fn refresh(&self, reveal: Option<usize>) -> Checked<Block<S::Item>> {
+        self.refresh_from(self.first, reveal)
+    }
+
+    pub(crate) fn refresh_from(&self, origin: usize, reveal: Option<usize>) -> Checked<Block<S::Item>> {
         let term = self.query.trim().to_lowercase();
         let count = self.source.count(&term)?;
-        let mut first = self.first.min(count.total.saturating_sub(self.visible));
+        let mut first = origin.min(count.total.saturating_sub(self.visible));
         if let Some(i) = reveal {
             if i >= count.total { return Err("invalid: selection rank"); }
             first = first.clamp((i + 1).saturating_sub(self.visible), i);

@@ -44,6 +44,7 @@ impl Band {
 impl View {
     fn width(&self) -> usize { self.w - LEFT * 2 - 12 }
     fn body(&self) -> Rect { Rect(LEFT, TOP, self.width(), self.h - TOP - 52) }
+    fn header(&self) -> Rect { Rect(LEFT, 118, self.width(), TOP - 118) }
     fn search(&self) -> Rect { Rect(LEFT, 62, self.w - 244, 40) }
     fn button(&self, undo: bool) -> Rect { Rect(self.w - if undo { 208 } else { 112 }, 62, 88, 40) }
 
@@ -84,6 +85,12 @@ impl View {
         for undo in [true, false] {
             if self.button(undo).contains(x, y) { return Ok(Hit::History(undo)); }
         }
+        if self.header().contains(x, y) {
+            for j in 0..self.model.spec.columns.len() {
+                let r = self.column(self.header(), j);
+                if x < r.0 + r.2 + 10 { return Ok(Hit::Header(j)); }
+            }
+        }
         if self.body().contains(x, y) {
             for (i, row) in self.page.window().iter().enumerate() {
                 let r = self.row(i);
@@ -114,11 +121,18 @@ impl View {
             button.commands.push_str(&format!("text {} #FFFFFF 14 bold {}\n", rect.coords(), if undo { "Undo" } else { "Redo" }));
             bands.push(button);
         }
-        let header = Rect(LEFT, 118, self.width(), TOP - 118);
+        let header = self.header();
         let mut head = Band::new(header);
         head.fill(header, "#213C53", 0);
         for (j, col) in self.model.spec.columns.iter().enumerate() {
-            head.label(self.column(header, j), "#FFFFFF", "14 bold", &col.header);
+            let mut r = self.column(header, j);
+            if let Some((key, desc)) = &self.model.spec.sort {
+                if key == &col.key {
+                    r.2 -= 18;
+                    head.label(Rect(r.0 + r.2, r.1, 18, r.3), "#89E8DB", "14 bold", if *desc { "▼" } else { "▲" });
+                }
+            }
+            head.label(r, "#FFFFFF", "14 bold", &col.header);
         }
         bands.push(head);
         let mut status = Band::new(Rect(0, self.h - 52, self.w, 52));
