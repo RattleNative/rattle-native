@@ -63,6 +63,8 @@ In [Task explorer](../../examples/streams.tsx), wrap each task list in [ScrollAr
 
 In [Library explorer](../../examples/book-grid.tsx), a `ScrollArea` wraps one `DataTable` with `paging="sqlite"`. Set `visibleRows` to keep eight rows below the fixed header. Try the [software window](../../README.md#paged-books-with-scrollarea) on a separate copy of 100,000 sample books. Click a title or page count, press Enter to save or Esc to cancel, then use **Undo** and **Redo** to revisit saved edits.
 
+In [Study log](../../examples/session-grid.tsx), use the [arrow keys](../../README.md#keyboard-navigation-in-a-paged-table) to move between cells. Press Enter to edit **Minutes** and Enter again to save. **Session ID** is read-only. Press Tab and search for `Day 07` to find a session by its hidden day field.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.

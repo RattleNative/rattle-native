@@ -63,6 +63,8 @@ En el [explorador de tareas](../../examples/streams.tsx), envuelve cada lista en
 
 En el [explorador de libros](../../examples/book-grid.tsx), un `ScrollArea` contiene un único `DataTable` con `paging="sqlite"`. La propiedad `visibleRows` permite mostrar ocho filas bajo el encabezado fijo. La [ventana con renderizado por software](../../README.md#paged-books-with-scrollarea) abre una copia nueva de 100 000 libros de prueba. Haz clic en el título o el número de páginas y pulsa Enter para guardar o Esc para cancelar. Usa **Undo** y **Redo** para deshacer y rehacer los cambios guardados.
 
+En el [registro de estudio](../../examples/session-grid.tsx), usa las [teclas de flecha](../../README.md#keyboard-navigation-in-a-paged-table) para moverte entre celdas. Pulsa Enter para editar **Minutes** y otra vez para guardar. **Session ID** es de solo lectura. Pulsa Tab y busca `Day 07` para encontrar una sesión por el campo de fecha oculto.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

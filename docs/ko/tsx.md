@@ -63,6 +63,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [도서 탐색기](../../examples/book-grid.tsx)에서는 `paging="sqlite"`를 설정한 `DataTable` 하나를 `ScrollArea`로 감쌉니다. `visibleRows`로 고정 헤더 아래에 여덟 행을 표시합니다. [소프트웨어 렌더링 창](../../README.md#paged-books-with-scrollarea)을 열 때마다 테스트용 도서 10만 건을 복사합니다. 제목이나 페이지 수를 클릭한 뒤 Enter로 저장하거나 Esc로 취소하세요. 저장한 변경은 **Undo**로 실행 취소하고 **Redo**로 다시 실행할 수 있습니다.
 
+[학습 기록](../../examples/session-grid.tsx)에서 [방향키](../../README.md#keyboard-navigation-in-a-paged-table)로 셀 사이를 이동하세요. Enter로 **Minutes** 편집을 시작하고 다시 Enter를 눌러 저장합니다. **Session ID**는 읽기 전용입니다. Tab으로 검색창에 이동한 뒤 `Day 07`을 입력하면 숨겨진 날짜 필드로 검색할 수 있습니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

@@ -397,6 +397,18 @@ target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
 
 Press End to visit the last page, then search for `Book 000001`. Click its title, type a new name and press Enter. The row leaves the filtered view. Click **Undo** to bring it back. Esc cancels a draft. Each launch edits a fresh copy under `run`. See the [test procedure and limits](format/README.md#software-book-table).
 
+#### Keyboard navigation in a paged table
+
+The same build also creates [Study log](examples/session-grid.tsx). Launch it from the repository root with the same `run` directory.
+
+```sh
+target/debug/examples/rattle-window "$run/session-demo" < "$run/session-grid.rshb"
+```
+
+Press Down to focus the first subject. Move right to **Minutes**, press Enter, type `45`, then press Enter again. Press Ctrl+Z to undo or Ctrl+Y to redo. Move right once more to visit the read-only **Session ID**. Tab switches between the table and search when no cell is being edited. Search for `Day 07` to find a session by a field omitted from the displayed columns.
+
+Both examples use the same Rattle executable. The `columns` array controls order, labels, widths, editability and validation. The [schema and test notes](format/README.md#software-book-table) describe which RSH24 layouts the experiment accepts.
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.

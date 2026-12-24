@@ -63,6 +63,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [蔵書ブラウザー](../../examples/book-grid.tsx)では、`paging="sqlite"` を設定した 1 つの `DataTable` を `ScrollArea` で囲みます。`visibleRows` で固定ヘッダーの下に 8 行を表示します。[ソフトウェア描画のウィンドウ](../../README.md#paged-books-with-scrollarea)を開くたびに、テスト用の書誌データ 10 万件をコピーします。書名またはページ数をクリックし、Enter で保存、Esc でキャンセルします。保存した変更は **Undo** で取り消し、**Redo** でやり直せます。
 
+[学習記録](../../examples/session-grid.tsx)では[矢印キー](../../README.md#keyboard-navigation-in-a-paged-table)でセル間を移動します。Enter で **Minutes** を編集し、もう一度 Enter を押して保存します。**Session ID** は読み取り専用です。Tab で検索欄に移り、`Day 07` と入力すると、非表示の日付フィールドを検索できます。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

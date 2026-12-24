@@ -63,6 +63,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [图书浏览器](../../examples/book-grid.tsx)用 `ScrollArea` 包裹一个设置了 `paging="sqlite"` 的 `DataTable`。示例通过 `visibleRows` 在固定表头下显示八行。[软件渲染窗口](../../README.md#paged-books-with-scrollarea)每次都会复制十万条测试书目。点击书名或页数后，按 Enter 保存或 Esc 取消。用 **Undo** 和 **Redo** 撤销或重做已保存的更改。
 
+在[学习记录](../../examples/session-grid.tsx)中，用[方向键](../../README.md#keyboard-navigation-in-a-paged-table)移动单元格焦点。按 Enter 编辑 **Minutes**，再按 Enter 保存。**Session ID** 为只读列。按 Tab 切换到搜索框，输入 `Day 07` 即可按隐藏的日期字段搜索。
+
 ## 用键盘操作组件
 
 在[多层菜单示例](../../examples/layers.tsx)中体验对话框内的菜单，或在[搜索示例](../../examples/search.tsx)中按 Ctrl+K 打开命令面板。这些带有预设样式的组件来自 `@rattlenative/ui`。
