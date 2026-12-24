@@ -57,6 +57,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [プロジェクトの受信トレイ](../../examples/inbox.tsx)を開くには、[ソフトウェア描画のウィンドウ](../../README.md#styled-task-inbox)の起動時に `--demo-rows=10000` を指定します。`10000` を検索して該当するタスクを削除し、**New task** に `Review 10000` と入力して Enter を押します。F6 でテーマを切り替えられます。行間は `gap-3`、行の内側の余白と角の丸みは `item` で設定します。ウィンドウを閉じると変更は破棄されます。
 
+フォームを表示したままにするには、`rattle-window` コマンドに `--scroll-area=queue` を追加します。入力欄を選ぶ前に End を押すと、10,000 件目のタスクが表示されます。先頭に戻らずに検索できます。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

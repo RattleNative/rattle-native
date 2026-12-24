@@ -342,6 +342,20 @@ Search for `10000`, remove the matching task, then type `Review 10000` in **New 
 
 The list uses `gap-3` for 12 logical pixels between rows. The `item` theme rule sets the row background, padding, and corner radius. Below 480 logical pixels of inner width, actions move below the checkbox. Resize while scrolling to see the list keep its place as the sidebar appears and the actions wrap.
 
+#### Keep the task form in view
+
+Use `--scroll-area=queue` on the software window to scroll the list independently. The name matches `<List key="queue">` in the [project inbox](examples/inbox.tsx). The same bundle scrolls the entire page when you omit the option.
+
+```sh
+node tsx/cli.mjs examples/inbox.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software \
+    --theme-pair --demo-rows=10000 --scroll-area=queue
+```
+
+Press End before focusing a field. The last task appears while navigation, search, the draft, and counts stay in view. Roll the wheel over the list to move it. Rolling over the sidebar or form leaves the list in place. Home, End, Page Up, and Page Down use the list viewport when a text field is not handling the key. Tab and Shift+Tab reveal the focused task.
+
+This preview supports one named task list on the initial screen. Place it last in its column and leave room for at least one complete row, including stacked actions at narrow widths. The list fills the remaining height and reserves a scrollbar gutter even when the filter matches no tasks.
+
 #### Text input and live search
 
 After building the interactive example and running `npm ci`, try the two fields in [Mirror](examples/mirror.rsh) or search the [TSX checklist](tests/conformance/tasks.tsx). Close the first window to start the second.

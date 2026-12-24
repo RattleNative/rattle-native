@@ -57,6 +57,8 @@ En el [espacio de trabajo del equipo](../../examples/shell.tsx), escribe una act
 
 Abre la [bandeja del proyecto](../../examples/inbox.tsx) en la [ventana con renderizado por software](../../README.md#styled-task-inbox) con `--demo-rows=10000`. Busca `10000`, elimina la tarea que aparece, escribe `Review 10000` en **New task** y pulsa Enter. Pulsa F6 para cambiar de tema. La lista usa `gap-3` para separar las filas e `item` para definir el relleno y las esquinas redondeadas. Al cerrar la ventana se descartan los cambios.
 
+Añade `--scroll-area=queue` al comando `rattle-window` para mantener el formulario a la vista. Pulsa Fin antes de seleccionar un campo. La lista muestra la tarea 10 000 y puedes buscar sin volver al principio.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.
