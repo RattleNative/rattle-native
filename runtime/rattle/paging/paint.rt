@@ -292,11 +292,13 @@ impl View {
                 head.commands.push_str(&format!("text {} #D6F2EE 16 bold −\n", rect.coords()));
                 r.2 -= 24;
             }
-            if let Some((key, desc)) = &self.model.spec.sort {
-                if key == &col.key {
-                    r.2 -= 18;
-                    head.label(Rect(r.0 + r.2, r.1, 18, r.3), "#89E8DB", "14 bold", if *desc { "▼" } else { "▲" });
-                }
+            if let Some(i) = self.order.iter().position(|(key, _)| *key == col.key) {
+                let arrow = if self.order[i].1 { "▼" } else { "▲" };
+                let (size, label) = if self.order.len() > 1 {
+                    (33, format!("{}{}", arrow, i + 1))
+                } else { (18, arrow.to_string()) };
+                r.2 -= size;
+                head.label(Rect(r.0 + r.2, r.1, size, r.3), "#89E8DB", "14 bold", &label);
             }
             head.label(r, "#FFFFFF", "14 bold", &col.header);
         }

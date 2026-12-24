@@ -180,6 +180,7 @@ pub struct Frames<R> {
     pub editing: Option<Editing>,
     pub paste_target: bool,
     pub horizontal_table: bool,
+    pub table: bool,
     pub fields: Vec<Field>,
     initial: bool,
     theme: Theme,
@@ -197,6 +198,7 @@ impl<R: BufRead> Frames<R> {
             editing: None,
             paste_target: false,
             horizontal_table: false,
+            table: false,
             fields: Vec::new(),
         })
     }
@@ -265,7 +267,7 @@ impl<R: BufRead> Frames<R> {
         // including font fallback. Wrapped text also depends on geometry.
         let mut labels = std::collections::HashMap::new();
         self.paste_target = false;
-        let mut table = false;
+        self.table = false;
         self.horizontal_table = false;
         self.fields.clear();
         loop {
@@ -274,10 +276,10 @@ impl<R: BufRead> Frames<R> {
                 break;
             }
             if matches!(line.as_str(), "table scroll" | "table fit") {
-                if slot != 0 || table || self.paste_target || self.editing.is_some() {
+                if slot != 0 || self.table || self.paste_target || self.editing.is_some() {
                     return Err("unexpected table layout".into());
                 }
-                table = true;
+                self.table = true;
                 self.horizontal_table = line == "table scroll";
                 // At most 32 rows of 16 labels plus backgrounds, 16 headers
                 // with controls and 32 commands for the toolbar and rails.

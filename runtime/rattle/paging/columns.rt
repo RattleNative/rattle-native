@@ -3,6 +3,24 @@
 use crate::{Checked, Hit, View, READY};
 
 impl View {
+    pub fn sort_column(&mut self, j: usize, append: bool) {
+        if self.cell.is_some() { return; }
+        self.finish(READY);
+        let key = &self.model.spec.columns[j].key;
+        let mut next = if append || self.order.len() == 1 && &self.order[0].0 == key {
+            self.order.clone()
+        } else { Vec::new() };
+        match next.iter().position(|(field, _)| field == key) {
+            None => next.push((key.clone(), false)),
+            Some(i) if next[i].1 => { next.remove(i); }
+            Some(i) => next[i].1 = true,
+        }
+        match crate::sqlite::reorder(&mut self.page, &next, self.selected) {
+            Ok(()) => self.order = next,
+            Err(reason) => self.notice = reason,
+        }
+    }
+
     pub fn drop_target(&self, from: usize, hit: Hit) -> Option<usize> {
         let Hit::Header(to) = hit else { return None; };
         (to != from && to < self.model.spec.columns.len()
@@ -66,12 +84,14 @@ impl View {
                 self.rejected = Some("Keep at least one column visible".into());
                 return Ok(());
             }
-            if spec.sort.as_ref().is_some_and(|(key, _)| *key == spec.columns[j].key) {
-                if let Err(reason) = crate::sqlite::reorder(&mut self.page, None, self.selected) {
+            if let Some(i) = self.order.iter().position(|(key, _)| *key == spec.columns[j].key) {
+                let mut next = self.order.clone();
+                next.remove(i);
+                if let Err(reason) = crate::sqlite::reorder(&mut self.page, &next, self.selected) {
                     self.rejected = Some(reason.into());
                     return Ok(());
                 }
-                spec.sort = None;
+                self.order = next;
             }
             spec.columns.remove(j);
             if j < self.frozen { self.frozen -= 1; }

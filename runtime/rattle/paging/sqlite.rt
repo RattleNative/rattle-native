@@ -228,11 +228,15 @@ impl Store {
 
     // Only validated physical column names can enter ORDER BY. Ties always
     // retain the original position, even when the primary key is descending.
-    pub fn order_by(&mut self, sort: Option<&(String, bool)>) -> Checked<()> {
-        self.order = if let Some((key, descending)) = sort {
+    pub fn order_by(&mut self, sort: &[(String, bool)]) -> Checked<()> {
+        let mut order = String::new();
+        for (key, descending) in sort {
             let field = if key == "id" { "id" } else { self.schema.field(key)?.sql.as_str() };
-            format!("{} {},position", field, if *descending { "DESC" } else { "ASC" })
-        } else { "position".to_string() };
+            order.push_str(field);
+            order.push_str(if *descending { " DESC," } else { " ASC," });
+        }
+        order.push_str("position");
+        self.order = order;
         Ok(())
     }
 
@@ -287,7 +291,7 @@ impl Store {
 
 // Reordering must bypass the old cached window even if the query and
 // offset are unchanged. Publish the new order and its page together.
-pub fn reorder(page: &mut Cache<Store>, sort: Option<&(String, bool)>, selected: u64) -> Checked<()> {
+pub fn reorder(page: &mut Cache<Store>, sort: &[(String, bool)], selected: u64) -> Checked<()> {
     page.source().check()?;
     let previous = page.source().order.clone();
     page.source_mut().order_by(sort)?;

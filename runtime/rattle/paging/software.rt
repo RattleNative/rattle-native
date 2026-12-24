@@ -26,6 +26,7 @@ const EDIT: &str = "Enter to save  ·  Esc to cancel";
 
 struct View {
     declared: Vec<table::Column>,
+    order: Vec<(String, bool)>,
     model: model::Model,
     page: cache::Cache<sqlite::Store>,
     history: sqlite::write::History,
@@ -70,20 +71,6 @@ impl View {
             _ => {}
         }
         self.finish(READY);
-        if let Hit::Header(j) = hit {
-            let spec = &mut self.model.spec;
-            let key = &spec.columns[j].key;
-            let next = match &spec.sort {
-                Some((old, true)) if old == key => None,
-                Some((old, false)) if old == key => Some((key.clone(), true)),
-                _ => Some((key.clone(), false)),
-            };
-            match sqlite::reorder(&mut self.page, next.as_ref(), self.selected) {
-                Ok(()) => spec.sort = next,
-                Err(reason) => self.notice = reason,
-            }
-            return Ok(());
-        }
         self.column = None;
         match hit {
             Hit::Search => self.editor.focus(Some(1), &self.query, false),
@@ -203,7 +190,7 @@ impl View {
                 if let Some(Hit::Scroll(grab)) = self.held { self.scroll_drag(grab, arg)?; }
             }
             "horizontal" => self.horizontal(arg)?,
-            "release" => {
+            "release" | "release-shift" => {
                 let hit = self.hit(arg)?;
                 if let Some(Hit::Scroll(grab)) = held {
                     self.scroll_drag(grab, arg)?;
@@ -213,7 +200,7 @@ impl View {
                     if let Some(to) = self.drop_target(j, hit) { self.move_column(j, to)?; }
                 } else if let Some(Hit::Header(j)) = held {
                     // SDL may coalesce all drag samples into the release.
-                    if hit == Hit::Header(j) { self.click(hit)?; }
+                    if hit == Hit::Header(j) { self.sort_column(j, op == "release-shift"); }
                     else if let Some(to) = self.drop_target(j, hit) { self.move_column(j, to)?; }
                 } else if let Some(down) = held {
                     if !self.drag_cells(down, hit) && down == hit { self.click(hit)?; }
@@ -234,6 +221,9 @@ impl View {
             "blur" if self.cell.is_some() => self.edit("cancel")?,
             "blur" if self.editor.slot.is_some() => self.finish(READY),
             "blur" => {}
+            "add-sort" => {
+                if let Some(j) = self.column { self.sort_column(j, true); }
+            }
             "pin-column" => self.pin()?,
             "column-left" | "column-right" => {
                 if let Some(j) = self.column {
@@ -333,10 +323,11 @@ fn draw() -> Checked<()> {
     }
     let (model, schema, source, folder) = model::parse(&bundle)?;
     let mut db = sqlite::write::copy_store(&path, &format, &dest, schema, &source, &folder)?.0;
-    db.order_by(model.spec.sort.as_ref())?;
+    let order: Vec<_> = model.spec.sort.iter().cloned().collect();
+    db.order_by(&order)?;
     let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
-    let mut view = View { declared: model.spec.columns.clone(), model, page, history: sqlite::write::History::new(),
+    let mut view = View { order, declared: model.spec.columns.clone(), model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), selected: 0, column: None, anchor: None, rejected: None, cell: None,
         draft: String::new(), notice: READY, held: None, frozen: 0, offset: 0, edges: Vec::new(), proportions: Vec::new(), w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;

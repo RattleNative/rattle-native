@@ -102,6 +102,7 @@ fn table_key(enabled: bool, key: Key, mods: Mod, repeat: bool) -> Option<&'stati
             Key::C if !shift && !repeat => Some("copy"),
             Key::V if !shift && !repeat => Some("paste"),
             Key::A if !shift && !repeat => Some("select-all"),
+            Key::S if shift && !repeat => Some("add-sort"),
             Key::P if !shift && !repeat => Some("pin-column"),
             Key::Left if !shift => Some("column-left"),
             Key::Right if !shift => Some("column-right"),
@@ -346,9 +347,15 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                     continue;
                 };
                 if let Some((x, y)) = point(x, y, logical, vp.size) {
-                    let request =
-                        editing::place(&frames.fields, editor, down, x, sdl.keyboard().mod_state())
-                            .unwrap_or_else(|| format!("release {x},{y}"));
+                    let mods = sdl.keyboard().mod_state();
+                    let action = if frames.table && mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)
+                    {
+                        "release-shift"
+                    } else {
+                        "release"
+                    };
+                    let request = editing::place(&frames.fields, editor, down, x, mods)
+                        .unwrap_or_else(|| format!("{action} {x},{y}"));
                     ("gesture", request)
                 } else {
                     ("pointer", "leave".to_owned())

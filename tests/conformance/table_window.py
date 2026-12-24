@@ -226,6 +226,15 @@ def portfolio():
     key("Down")
     key("Right")
     compare("reveal", "nav down", "nav right")
+    key("Escape")
+    send(run / "click", "315", "95")
+    modifier = subprocess.Popen(["wtype", "-M", "Shift", "-s", "1200", "-m", "Shift"])
+    try:
+        time.sleep(.2)
+        send(run / "click", "425", "95")
+    finally:
+        assert modifier.wait(timeout=4) == 0
+    compare("multi-sort", "clear", "press 441,135", "release 441,135", "press 595,135", "release-shift 595,135")
 
 
 # Keep input devices connected across individual key and pointer injections.

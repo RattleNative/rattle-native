@@ -337,6 +337,36 @@ assert rows(frames[12], 4) == rows(frames[10], 4) and "▲" not in frames[12]
 assert "▼" in frames[16] and rows(frames[16], 4)[-1][-1] == "201"
 assert sha256(projects.read_bytes()).digest() == digest
 
+# View tests use independent expected rows from the original source.
+def shift_click(x):
+    return [f"press {x},135", f"release-shift {x},135"]
+
+
+with closing(sqlite3.connect(projects.as_uri() + "?mode=ro", uri=True)) as db:
+    records = db.execute("SELECT f7_title,f1_lead,f2_phase,f3_priority,f5_sprint FROM records ORDER BY position").fetchall()
+
+
+def expected(order, start=0):
+    result = list(records)
+    for j, desc in reversed(order):
+        result.sort(key=lambda row: row[j], reverse=desc)
+    return [list(r) for r in result[start:start + 6]]
+
+
+frames, _ = replay("multi-sort", [
+    *click(420), *shift_click(580), *shift_click(580), "end", *shift_click(260),
+    *shift_click(580), *click(420), *click(420), *click(420),
+    "nav down", "nav right", "add-sort", "nav right", "add-sort", "hide-column",
+], portfolio, projects)
+for i, keys in [(2, [(2, False)]), (4, [(2, False), (3, False)]),
+                (6, [(2, False), (3, True)]), (9, [(2, False), (3, True), (1, False)]),
+                (11, [(2, False), (1, False)]), (13, [(2, False)]), (15, [(2, True)]), (17, [])]:
+    assert rows(frames[i], 5) == expected(keys), i
+assert rows(frames[7], 5) == expected([(2, False), (3, True)], 6)
+assert "▲1" in frames[9] and "▼2" in frames[9] and "▲3" in frames[9]
+assert "▲2" in frames[22] and "▲2" not in frames[23] and "▲" in frames[23]
+assert [r[0] for r in rows(frames[23], 5)] == [r[0] for r in expected([(1, False)], 1)]
+
 # Incremental SDL size notifications must not round away the chosen ratios.
 frames, _ = replay("resize-roundtrip", ["press 414,136", "release 474,136",
                                         *[f"resize {w} 600" for w in (841, 842, 843, 844, 840)]])
