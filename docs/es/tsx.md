@@ -55,6 +55,8 @@ En el [resumen del sprint](../../examples/grid.tsx), `grid-cols-1 sm:grid-cols-2
 
 En el [espacio de trabajo del equipo](../../examples/shell.tsx), escribe una actualización y amplía la ventana hasta los 768 píxeles lógicos. La barra de herramientas (`md:hidden`) se oculta y aparece la barra lateral (`hidden md:flex`). Selecciona **Preview**, reduce el ancho y elige **Draft** para seguir editando el texto. La insignia usa `hidden sm:block` para aparecer a partir de los 640 píxeles. Los controles ocultos no ocupan espacio y la tecla Tab los omite.
 
+Abre la [bandeja del proyecto](../../examples/inbox.tsx) en la [ventana con renderizado por software](../../README.md#styled-task-inbox) con `--demo-rows=10000`. Busca `10000`, elimina la tarea que aparece, escribe `Review 10000` en **New task** y pulsa Enter. Pulsa F6 para cambiar de tema. La lista usa `gap-3` para separar las filas e `item` para definir el relleno y las esquinas redondeadas. Al cerrar la ventana se descartan los cambios.
+
 ## Navegar con el teclado
 
 Prueba el menú dentro del cuadro de diálogo en el [ejemplo de capas](../../examples/layers.tsx). En el [ejemplo de búsqueda](../../examples/search.tsx), pulsa Ctrl+K para abrir la paleta de comandos. Los componentes con estilos predefinidos se importan de `@rattlenative/ui`.

@@ -55,6 +55,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 在[團隊工作區](../../examples/shell.tsx)輸入近況，將視窗加寬到 768 邏輯像素。工具列（`md:hidden`）會收起，側欄（`hidden md:flex`）會出現。點選 **Preview**，縮窄視窗後再點選 **Draft**，即可接續編輯。徽章使用 `hidden sm:block`，寬度達到 640 時才會顯示。隱藏的控制項不占空間，Tab 也會略過。
 
+執行[專案收件匣](../../examples/inbox.tsx)範例時，在[軟體繪製視窗](../../README.md#styled-task-inbox)的啟動指令加上 `--demo-rows=10000`。搜尋 `10000`，移除符合的任務，接著在 **New task** 輸入 `Review 10000` 並按 Enter。按 F6 切換主題。清單用 `gap-3` 設定列距，用 `item` 設定內距和圓角。關閉視窗後不會保留變更。
+
 ## 用鍵盤操作元件
 
 用[多層選單](../../examples/layers.tsx)試試對話框內的選單，或在[搜尋範例](../../examples/search.tsx)按 Ctrl+K 開啟指令面板。這些預設樣式的元件來自 `@rattlenative/ui`。

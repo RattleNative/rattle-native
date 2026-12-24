@@ -12,18 +12,18 @@ UTF-8 input is limited to 4 MiB. The compiler emits one record per line, with on
 | --- | --- |
 | `version count title` | RSH2, RSH4, RSH5, RSH6 or RSH16. Each version supports only the records listed here. The state count is 1–128. |
 | `Q name "text"`, `G name 0` or `G name 1` | RSH4, RSH5, RSH6 and RSH16. Up to 128 unique signals, before names and styles. A definition occupies at most 512 bytes. |
-| `J name` | RSH5 empty task list. Shares the signal namespace and the 128-signal limit. |
+| `J name` | RSH5 or RSH6 (software adapter only for RSH6) empty task list. Shares the signal namespace and the 128-signal limit. |
 | `Y selector property=value …` | RSH6 and RSH16, before names and nodes. The shared [style validator](../compiler/src/style.rt) checks the rule and resolves named overrides. |
 | `K key name` | Optional names before the node pool. Each key must appear in a snapshot. Both names and named keys are unique. Names are up to 512 bytes, with nonempty dot-separated ASCII segments containing letters, digits, underscores or hyphens. |
 | `N R`, `N C`, `N T text`, `N V number`, `N B label` | Row, column, text, state value or button. Pool indices start at 0 in declaration order. At most 64 × count nodes. |
 | `N I name placeholder`, `N L template` | Single-line input bound to a text signal and a label containing one or more `{name}` references. Available from RSH4 within the supported versions. |
 | `N X name label` | RSH16 checkbox bound to a numeric flag. Toggling changes 0 to 1 or 1 to 0. |
-| `N U name filter` | RSH5 view of a list. The filter is a text signal or a dash for no filter. |
+| `N U name filter` | RSH5 or RSH6 (software adapter only for RSH6) view of a list. The filter is a text signal or a dash for no filter. |
 | `W …` | Row template immediately after its list node. R opens the row, C opens a label column, and E closes a group. T is literal text, L is a binding, X is a checkbox, and B declares a row button. |
 | `S key:parent:index …` | Exactly one snapshot per state in order, each with 1–64 nodes in preorder. Parent 0 is the root. Other parents must be open containers, with at most 16 nested containers. Keys are nonzero, unique in a snapshot and stable in kind across states. Every index must exist. Each visible V must equal the state number. |
 | `E from slot to op …` | Every visible button has exactly one navigation edge or action (clear or push) per state. Both states must exist. No other slot may have an edge. Edge order is immaterial. |
 | `A from slot clear name` | A button clears the text signal and updates all its bindings. Checkboxes toggle directly without an edge. |
-| `A from slot push name draft` | RSH5 button that appends the trimmed draft to the named list. |
+| `A from slot push name draft` | RSH5 or RSH6 (software adapter only for RSH6) button that appends the trimmed draft to the named list. |
 
 A patch contains one operation per destination slot. A dot keeps the original row at that slot. `Pkey:parent:index` writes a row. `Mkey:parent` moves the original keyed row and preserves its payload. Every move reads the same old tree. An unchanged row at the same slot requires a dot. The new length equals the operation count, so a shorter patch drops the old suffix. Replay must match the destination snapshot exactly, including keys and pool indices. A Put cannot replace a Keep or a Move that would reuse the same key and payload. All edges are checked before the initial frame. Each subsequent click replays the validated patch against the mounted rows.
 
@@ -35,6 +35,7 @@ A patch contains one operation per destination slot. A dot keeps the original ro
 | Desktop | Production layout and rendering paths | Resizable, pointer clicks, keyboard focus and vertical scrolling |
 | Forms | Existing controls | Text, composition, checkboxes, labels and clear actions |
 | Plain lists | Existing task API | RSH5 push, filter, toggle, move, remove, counts, stable IDs and virtualized layout |
+| Styled lists | Existing task API | RSH6 in the software adapter only. Headless replay and the Cairo window still require RSH5 for lists. |
 | RSH24 Book table | SQLite paging and editing | Separate [headless test](#read-only-sqlite-paging-experiment), [native viewer](#optional-native-book-table), and [editing](#single-cell-edits-on-a-test-copy) with [batch history](#paste-undo-and-redo) |
 | Other versions, derived expressions, typed collections, host commands and storage | Existing application paths | Unsupported |
 
@@ -241,13 +242,15 @@ Install `wtype` for keyboard input. The test covers Tab and Shift+Tab, Enter and
 
 The [virtual list demo](../README.md#virtual-list-demo) uses `--demo-rows=10000` to create synthetic tasks in memory. Scroll with the wheel, Page Up, Page Down, Home or End. Only visible cells are laid out. Focus follows the task ID, including offscreen. Closing the window discards changes.
 
-In the software window, [responsive rows and control states](../README.md#responsive-rows-and-control-states) are easiest to see at 320 × 420. Below 480 logical pixels of list width, actions move under the task. Buttons and checkboxes respond to hovering and pressing. The first filtered task cannot move up and the last cannot move down. These dimmed controls keep their place in the Tab order. A red outline marks an invalid field.
+The [styled task inbox](../README.md#styled-task-inbox) uses the same `J`, `N U`, `W` and `push` records in RSH6. The software adapter accepts `gap` on the list and `bg`, `padding` and `radius` on `item`. Row pitch includes both vertical insets and the gap. There is no trailing gap. Padding and gaps are outside the hit targets. Row controls keep their own palette and spacing. The virtual range, keyboard focus and resize anchor use the same row pitch.
+
+In the software window, [responsive rows and control states](../README.md#responsive-rows-and-control-states) are easiest to see at 320 × 420. Below 480 logical pixels of inner list width, actions move under the task. Buttons and checkboxes respond to hovering and pressing. The first filtered task cannot move up and the last cannot move down. These dimmed controls keep their place in the Tab order. A red outline marks an invalid field.
 
 To try [light and dark themes](../README.md#light-and-dark-themes), start the software window with `--theme=dark` or press F6 while editing. Switching keeps the selection, composition, undo history and scroll position. Explicit colors in the bundle take precedence. Each window defaults to light.
 
 Try [text input and live search](../README.md#text-input-and-live-search) in Mirror and the TSX checklist. Each field accepts one line of up to 512 UTF-8 bytes. Drag or hold Shift with the arrow keys to select text. Ctrl+A/C/X/V selects all, copies, cuts or pastes. Only committed text updates other fields or filters tasks. The private Wayland test uses a test input method and `wl-clipboard`.
 
-In **New task**, press Enter to submit a draft when exactly one `push` button uses it. During composition, Enter stays with the IME. A blank draft or a full list triggers a message and preserves the draft. Ctrl+Z undoes text edits. Ctrl+Y or Ctrl+Shift+Z redoes them. Each binding keeps up to 100 edits. A successful submission or a Clear action resets that history. Submitted rows stay in the list.
+In **New task**, press Enter to submit a draft when exactly one visible, enabled `push` button uses it. During composition, Enter stays with the IME. A blank draft or a full list triggers a message and preserves the draft. Ctrl+Z undoes text edits. Ctrl+Y or Ctrl+Shift+Z redoes them. Each binding keeps up to 100 edits. A successful submission or a Clear action resets that history. Submitted rows stay in the list.
 
 On pushes and pull requests, [GitHub Actions](../.github/workflows/headless.yml) runs the source checks and the full headless regression in separate jobs. The regression job verifies the SHA-256 of the [preview toolchain](https://github.com/RattleNative/rattle-native/releases/tag/ci-rattle-3237c1496bb7-1) before extraction, then runs the suite above, the compiler-dependent Rust tests and the TSX integration tests. Benchmarks stay manual. Bazel can reuse build outputs from a successful push to `main`. Pull requests only read this cache. All tests run even on a cache hit.
 

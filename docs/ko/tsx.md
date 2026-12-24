@@ -55,6 +55,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [팀 작업 공간](../../examples/shell.tsx)에서 소식을 입력하고 창 너비를 768 논리 픽셀까지 늘리세요. 도구 모음(`md:hidden`)이 사라지고 사이드바(`hidden md:flex`)가 나타납니다. **Preview**를 선택한 다음 창을 좁히고 **Draft**를 선택하면 입력한 내용을 이어서 편집할 수 있습니다. 배지는 `hidden sm:block`으로 너비가 640 이상일 때 표시됩니다. 숨겨진 항목은 공간을 차지하지 않으며 Tab 키로 이동할 때도 건너뜁니다.
 
+[프로젝트 받은 편지함](../../examples/inbox.tsx)을 열 때 [소프트웨어 렌더링 창](../../README.md#styled-task-inbox) 실행 명령에 `--demo-rows=10000` 옵션을 추가하세요. `10000`을 검색해 일치하는 작업을 삭제한 다음 **New task**에 `Review 10000`을 입력하고 Enter를 누르세요. F6을 누르면 테마가 바뀝니다. 행 간격은 `gap-3`으로, 행 안쪽 여백과 모서리의 둥글기는 `item`으로 지정합니다. 창을 닫으면 변경 사항이 사라집니다.
+
 ## 키보드 탐색
 
 [레이어 예제](../../examples/layers.tsx)에서 대화 상자 안의 메뉴를 사용해 보세요. [검색 예제](../../examples/search.tsx)에서는 Ctrl+K로 명령 팔레트를 엽니다. 기본 스타일이 적용된 컴포넌트는 `@rattlenative/ui`에서 가져옵니다.

@@ -327,7 +327,20 @@ node tsx/cli.mjs examples/shell.tsx bazel-bin/compiler/rtnc --theme-pair |
 
 `hidden` removes a subtree from layout, text measurement, painting, pointer hits, and Tab order. To show it again, set an explicit display utility at a breakpoint. Use `flex` for the natural direction of a Row or Column, `grid` for a grid, and `block` to restore the native layout of a control. A child cannot override a hidden ancestor.
 
-Committed text and undo history survive a visibility change. A focused field that stays visible keeps focus. Hiding it ends composition and releases focus. Tab then starts at the first visible control, and Shift+Tab starts at the last. On the Rust desktop, Enter considers only visible submit actions. The software window still uses separate bundle versions for lists and styled screens.
+Committed text and undo history survive a visibility change. A focused field that stays visible keeps focus. Hiding it ends composition and releases focus. Tab then starts at the first visible control, and Shift+Tab starts at the last. On the Rust desktop, Enter considers only visible submit actions. The software window also skips disabled submit actions.
+
+#### Styled task inbox
+
+The [project inbox](examples/inbox.tsx) combines a responsive toolbar and sidebar, search, a task form, and a virtual list in the [interactive software window](#interactive-software-window).
+
+```sh
+node tsx/cli.mjs examples/inbox.tsx bazel-bin/compiler/rtnc --theme-pair |
+  target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --theme-pair --demo-rows=10000
+```
+
+Search for `10000`, remove the matching task, then type `Review 10000` in **New task** and press Enter. At the 10,000-task limit, a failed submission keeps your draft. **Reset** clears the search. **Summary** counts all tasks, including those outside the filter. Press F6 to switch themes. Omit `--demo-rows=10000` to start empty. Closing the window discards edits.
+
+The list uses `gap-3` for 12 logical pixels between rows. The `item` theme rule sets the row background, padding, and corner radius. Below 480 logical pixels of inner width, actions move below the checkbox. Resize while scrolling to see the list keep its place as the sidebar appears and the actions wrap.
 
 #### Text input and live search
 
@@ -344,7 +357,7 @@ In Mirror, start composing text in the first field. Only that field shows the un
 
 Click to place the caret or drag to select. Shift extends a selection with a click, Left, Right, Home or End. Use Backspace or Delete to remove text and Ctrl+A/C/X/V to select all, copy, cut or paste. A field accepts up to 512 UTF-8 bytes on one line. Pasting control characters or exceeding the limit leaves the value unchanged. Tab switches fields and discards uncommitted composition.
 
-With an empty checklist, focus **New task** and press Enter. The message above the field explains why the draft was rejected. Type a task, then press Enter or keypad Enter to add it and keep typing in the same field. Enter works only when exactly one mounted `push` button reads that field. It leaves search fields and active IME composition alone. Blank drafts and full lists preserve the draft and its selection.
+With an empty checklist, focus **New task** and press Enter. The message above the field explains why the draft was rejected. Type a task, then press Enter or keypad Enter to add it and keep typing in the same field. Enter works only when exactly one visible, enabled `push` button reads that field. It leaves search fields and active IME composition alone. Blank drafts and full lists preserve the draft and its selection.
 
 Use Ctrl+Z to undo a text edit and Ctrl+Y or Ctrl+Shift+Z to redo it. Mirror's two fields share one history. The draft and search fields have separate histories. Each binding keeps up to 100 edits in memory, including the selection. A new edit drops the redo branch. Rejected edits and unconfirmed composition leave it intact. A successful submission or an explicit Clear action resets that binding's history. These shortcuts affect field text only. Submitted tasks stay in the list.
 
@@ -359,7 +372,7 @@ node tsx/cli.mjs examples/virtual-list.tsx bazel-bin/compiler/rtnc |
   target/debug/examples/rattle-window bazel-bin/runtime/rattle/software --demo-rows=10000
 ```
 
-The optional `--demo-rows=N` argument seeds one list with 1 to 10,000 rows in memory. Closing the example discards edits. This path supports RSH5 row templates and single-line input fields. It keeps the full data set in memory and lays out only visible cells, including partially visible rows. The scroll indicator shows the current position. Scrolling redraws the content below the title. Toggling a task updates its checkbox and any visible count label.
+The optional `--demo-rows=N` argument seeds one list with 1 to 10,000 rows in memory. Closing the example discards edits. This path supports plain RSH5 and styled RSH6 row templates with single-line inputs. It keeps the full data set in memory and lays out only visible cells, including partially visible rows. The scroll indicator shows the current position. Scrolling redraws the content below the title. Toggling a task updates its checkbox and any visible count label.
 
 Press Shift+Tab to focus the last row's Remove button. Scroll back with Page Up. Focus stays on that task even when it leaves the viewport. Tab or Shift+Tab reveals the next focus target. Enter or Space acts on the focused task by ID. Escape clears focus. Removing a task clears its focus so a second activation cannot delete the next row.
 

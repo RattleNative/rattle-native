@@ -55,6 +55,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [チームのワークスペース](../../examples/shell.tsx)で近況を入力し、ウィンドウ幅を 768 論理ピクセルまで広げます。ツールバー（`md:hidden`）が隠れ、サイドバー（`hidden md:flex`）が表示されます。**Preview** を選び、幅を狭めて **Draft** に戻ると、入力した内容を引き続き編集できます。バッジは `hidden sm:block` で幅が 640 以上のときに表示されます。非表示の項目は場所を取らず、Tab キーの移動先からも外れます。
 
+[プロジェクトの受信トレイ](../../examples/inbox.tsx)を開くには、[ソフトウェア描画のウィンドウ](../../README.md#styled-task-inbox)の起動時に `--demo-rows=10000` を指定します。`10000` を検索して該当するタスクを削除し、**New task** に `Review 10000` と入力して Enter を押します。F6 でテーマを切り替えられます。行間は `gap-3`、行の内側の余白と角の丸みは `item` で設定します。ウィンドウを閉じると変更は破棄されます。
+
 ## キーボードで操作する
 
 [レイヤーの例](../../examples/layers.tsx)でダイアログ内のメニューを試せます。[検索の例](../../examples/search.tsx)では Ctrl+K でコマンドパレットが開きます。スタイル設定済みのコンポーネントは `@rattlenative/ui` から読み込みます。

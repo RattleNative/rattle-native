@@ -55,6 +55,8 @@ In the [sprint overview](../../examples/grid.tsx), `grid-cols-1 sm:grid-cols-2 m
 
 In the [team workspace](../../examples/shell.tsx), type an update and widen the window to 768 logical pixels. The toolbar (`md:hidden`) gives way to the sidebar (`hidden md:flex`). Choose **Preview**, narrow the window, and choose **Draft**. The same editor keeps your text. The badge uses `hidden sm:block` to appear at 640. Hidden controls take no space and are skipped by Tab.
 
+Run the [project inbox](../../examples/inbox.tsx) in the [software window](../../README.md#styled-task-inbox) with `--demo-rows=10000`. Search for `10000`, remove the matching task, then enter `Review 10000` in **New task** and press Enter. Press F6 to switch themes. The list uses `gap-3` between rows and `item` for padding and rounded corners. Closing the window discards changes.
+
 ## Navigate with the keyboard
 
 Use [layers](../../examples/layers.tsx) to try a menu inside a dialog and [search](../../examples/search.tsx) to open a command palette with Ctrl+K. The styled controls come from `@rattlenative/ui`.
