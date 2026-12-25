@@ -1,19 +1,26 @@
 // One replaceable request, one active query and one replaceable reply.
 // Never run a query or wait for the worker while holding the mailbox lock.
-use crate::{Checked, cache::{Block, Cache}, sqlite::{Record, Store}};
+use crate::{Checked, cache::{Block, Cache, Source}, sqlite::{Filter, Record, Schema, Store}};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 unsafe extern "C" {
-    fn paged_watch(db: crate::ffi::Handle, generation: u64);
-    fn paged_unwatch(db: crate::ffi::Handle, generation: u64);
+    fn paged_watch(db: *mut std::ffi::c_void, generation: u64);
+    fn paged_unwatch(db: *mut std::ffi::c_void, generation: u64);
     fn paged_invalidate(generation: u64);
 }
 
+#[derive(Clone)]
+pub struct Query {
+    pub text: String,
+    pub selected: u64,
+    pub sort: Vec<(String, bool)>,
+    pub filters: Vec<Filter>,
+}
+
 struct Request {
-    text: String,
-    selected: u64,
-    edited: Instant,
+    query: Query,
+    edited: Option<Instant>,
 }
 
 type Reply = Checked<Block<Record>>;
@@ -40,12 +47,16 @@ impl Search {
     }
 
     pub fn submit(&self, text: Option<&str>, selected: u64) -> u64 {
+        self.replace(text.map(|s| Query { text: s.to_string(), selected, sort: Vec::new(), filters: Vec::new() }), true)
+    }
+
+    pub fn replace(&self, query: Option<Query>, debounce: bool) -> u64 {
         let mut state = self.state.lock().unwrap();
         state.generation += 1;
         let generation = state.generation;
         unsafe { paged_invalidate(generation); }
         state.reply = None;
-        state.next = text.map(|s| Request { text: s.to_string(), selected, edited: Instant::now() });
+        state.next = query.map(|query| Request { query, edited: if debounce { Some(Instant::now()) } else { None } });
         self.changed.notify_one();
         generation
     }
@@ -76,7 +87,7 @@ impl Search {
             if state.closed { return None; }
             if let Some(job) = &state.next {
                 // Match the Rust viewer's trailing-edge debounce.
-                if let Some(left) = Duration::from_millis(120).checked_sub(job.edited.elapsed()) {
+                if let Some(left) = job.edited.as_ref().and_then(|t| Duration::from_millis(120).checked_sub(t.elapsed())) {
                     state = self.changed.wait_timeout(state, left).unwrap().0;
                 } else {
                     let reopen = state.reopen;
@@ -90,30 +101,46 @@ impl Search {
     }
 
     pub fn run(&self, path: &str, format: &str, visible: usize) {
-        let mut reader = None;
+        self.serve(path, format, visible, None);
+    }
+
+    pub fn serve(&self, path: &str, format: &str, visible: usize, schema: Option<Schema>) {
+        let mut reader: Option<Cache<Store>> = None;
         while let Some((generation, job, reopen)) = self.next() {
             if reopen { reader = None; }
-            println!("filter start {}", generation);
-            let result = load(&mut reader, path, format, visible, generation, &job);
+            // A software table writes only while settled. The next request
+            // observes those commits through this reader's own data_version.
+            if schema.is_some() {
+                if reader.as_ref().is_some_and(|p| p.source().check().is_err()) { reader = None; }
+                eprintln!("query start {}", generation);
+            } else { println!("filter start {}", generation); }
+            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job.query);
             let mut state = self.state.lock().unwrap();
             if !state.closed && generation == state.generation {
                 state.reply = Some((generation, result));
+                drop(state);
+                if schema.is_some() { eprintln!("query ready {}", generation); }
             } else {
                 drop(state);
                 let reason = match result {
                     Ok(_) => "completed",
                     Err(message) => message,
                 };
-                println!("filter discarded {} {}", generation, reason);
+                if schema.is_some() { eprintln!("query discarded {} {}", generation, reason); }
+                else { println!("filter discarded {} {}", generation, reason); }
             }
         }
     }
 }
 
 fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: usize,
-        generation: u64, job: &Request) -> Reply {
+        schema: Option<&Schema>, generation: u64, job: &Query) -> Reply {
     if reader.is_none() {
-        *reader = Some(Cache::new(Store::open(path, format)?, visible)?);
+        let store = match schema {
+            Some(fields) => Store::open_schema(path, format, fields.clone())?,
+            None => Store::open(path, format)?,
+        };
+        *reader = Some(Cache::new(store, visible)?);
     }
     let page = reader.as_mut().unwrap();
     unsafe { paged_watch(page.source().handle(), generation); }
@@ -122,7 +149,9 @@ fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: us
     result
 }
 
-fn prepare(page: &mut Cache<Store>, job: &Request, visible: usize) -> Reply {
+fn prepare(page: &mut Cache<Store>, job: &Query, visible: usize) -> Reply {
+    page.source_mut().order_by(&job.sort)?;
+    page.source_mut().set_filters(job.filters.clone());
     let rank = page.source().rank(&job.text, job.selected)?;
     let first = rank.map_or(0, |i| (i + 1).saturating_sub(visible));
     page.update(&job.text, first as isize)?;

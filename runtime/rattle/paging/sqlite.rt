@@ -45,6 +45,7 @@ impl Connection {
         unsafe {
             let result = sqlite3_prepare_v2(self.0, sql.as_ptr(), sql.len() as i32, &mut raw, null_mut());
             if result == 5 || result == 6 { return Err(BUSY); }
+            if result == 9 { return Err("SQLite interrupted"); }
             if result != 0 || raw.is_null() { return Err(INVALID); }
             let stmt = Statement { raw, _db: self, _parameter: parameter.unwrap_or("") };
             if let Some(text) = parameter {
@@ -114,6 +115,7 @@ impl Statement<'_> {
 // validation and binding, independently of the table's display order.
 pub type Record = BTreeMap<String, String>;
 
+#[derive(Clone)]
 struct Field {
     key: String,
     sql: String,
@@ -125,6 +127,7 @@ pub fn identifier(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+#[derive(Clone)]
 pub struct Schema {
     fields: Vec<Field>,
     signature: String,
@@ -252,7 +255,7 @@ impl Store {
         Self::open_schema(path, format, Schema::book()?)
     }
 
-    fn open_schema(path: &str, format: &str, schema: Schema) -> Checked<Self> {
+    pub(crate) fn open_schema(path: &str, format: &str, schema: Schema) -> Checked<Self> {
         let name = format!("{}\0", path);
         let mut raw = null_mut();
         let status = unsafe { sqlite3_open_v2(name.as_ptr(), &mut raw, 1, null()) }; // SQLITE_OPEN_READONLY
@@ -281,6 +284,11 @@ impl Store {
     // Only validated physical column names can enter ORDER BY. Ties always
     // retain the original position, even when the primary key is descending.
     pub fn order_by(&mut self, sort: &[(String, bool)]) -> Checked<()> {
+        self.order = self.ordering(sort)?;
+        Ok(())
+    }
+
+    fn ordering(&self, sort: &[(String, bool)]) -> Checked<String> {
         let mut order = String::new();
         for (key, descending) in sort {
             let field = if key == "id" { "id" } else { self.schema.field(key)?.sql.as_str() };
@@ -288,7 +296,20 @@ impl Store {
             order.push_str(if *descending { " DESC," } else { " ASC," });
         }
         order.push_str("position");
-        self.order = order;
+        Ok(order)
+    }
+
+    pub fn set_filters(&mut self, filters: Vec<Filter>) {
+        self.filters = filters;
+    }
+
+    // Validate everything before publishing either the rows or their SQL view.
+    pub fn install(page: &mut Cache<Self>, query: &str, sort: &[(String, bool)],
+                   filters: Vec<Filter>, block: crate::cache::Block<Record>) -> Checked<()> {
+        let order = page.source().ordering(sort)?;
+        page.install(query, block)?;
+        page.source_mut().order = order;
+        page.source_mut().filters = filters;
         Ok(())
     }
 
