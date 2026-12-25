@@ -93,6 +93,8 @@ For one- and two-character searches in source order, the worker checks every row
 
 The [policy comparison](../../format/README.md#comparing-cache-policies) tests building on the first or second search and enabling the cache by row count.
 
+The [short-search stress test](../../format/README.md#stress-testing-short-searches) checks long text, hidden columns, repeated edits and fallback at the cache limit.
+
 On Linux, the window can wake as soon as a page is ready. The [input latency test](../../format/README.md#measuring-input-to-presentation) compares this with 16 ms polling and measures when the compositor presents the page after a key press or mouse wheel event.
 
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.

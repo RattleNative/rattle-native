@@ -243,6 +243,31 @@ The driver creates private copies of the synthetic books at 1,000, 10,000, 16,38
 
 In `events.csv`, `action` identifies a scan, build, hit or FTS5 request. `frame_ms` starts at the final text input and ends at the settled producer frame. The first search and the first search after the edit include opening a reader. The edit itself and window presentation are excluded. Compare the sum of the first two or three searches within each session for repeated use. Compare `growth_kib` across policies for process memory and `reserved` for the current cache capacity in bytes. The allocator may retain freed memory after an edit.
 
+#### Stress testing short searches
+
+Use the [stress driver](../tests/conformance/cache_stress.py) with the same synthetic books and timing observer. It changes only disposable copies of the bundle and database. The default four rounds rotate the order of all four policies. Run on a quiet Linux host.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/cache_stress.py "$run" "$run/filter-timing/desktop" --rounds 4
+```
+
+Each fixture keeps the four visible columns. The hidden byte counts below include the spaces between hidden fields. The `long` and `split` fixtures have identical searchable text.
+
+| Fixture | Rows | Hidden text fields | Hidden UTF-8 bytes per row | Expected `auto` behavior |
+| --- | ---: | ---: | ---: | --- |
+| `compact` | 16,384 | 1 | 6 | Build and reuse |
+| `small` | 8,192 | 1 | 383 | Scan below the row cutoff |
+| `long` | 16,384 | 1 | 383 | Build and reuse |
+| `split` | 16,384 | 12 | 383 | Build and reuse |
+| `overflow` | 16,384 | 1 | 512 | Discard the partial cache |
+| `expanded` | 16,384 | 1 | 383 before lowercasing, 533 after | Discard the partial cache |
+
+The `expanded` fixture uses 150 occurrences of U+0130. Lowercasing each one adds a UTF-8 byte. Cache capacity includes the normalized text of all string fields, IDs, offsets and spare space. A `limit` event disables further builds on that snapshot. Committing an edit resets the policy, so a later lookup can reach the limit again.
+
+Each session searches hidden text three times, then changes the first title four times with one immediate lookup after each save. Two more searches check reuse. FTS5 checks the previous and current titles and a phrase spanning the current title and a hidden field. Use `--check` instead of `--rounds` to repeat the headless regression's single `auto` pass. It checks results and cache decisions without a timing threshold.
+
+In `summary.json`, `workloads` reports the sum within each session before summarizing across rounds. Compare `reads_ms` for the first three searches and `rechecks_ms` for the four lookups following saves. `edits_ms` measures those four submissions separately. All timings end at the settled producer frame. In `events.csv`, `reserved` records retained cache capacity in bytes. A zero value after a failed build does not imply that the allocator returned the memory to the OS. Check `growth_kib` for the change in process private memory since the initial frame.
+
 ### Profiling sorted SQLite pages
 
 Use the same synthetic `run` directory. Build the [test observer](../tests/conformance/table_sql.c) separately from the normal producer. The object comparison checks that instrumentation is confined to the C host. The [driver](../tests/conformance/table_sql.py) runs in private session copies and verifies each destination against an independent SQL result.

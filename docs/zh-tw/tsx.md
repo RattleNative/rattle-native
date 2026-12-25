@@ -93,6 +93,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [快取策略比較](../../format/README.md#comparing-cache-policies)會測試首次搜尋就建立、第二次搜尋才建立，以及依資料列數決定是否建立快取。
 
+[短字串搜尋壓力測試](../../format/README.md#stress-testing-short-searches)涵蓋長文字、隱藏欄位、連續編輯，以及快取超出上限後的逐列掃描。
+
 在 Linux 上，分頁就緒時會立即通知視窗。[輸入延遲測試](../../format/README.md#measuring-input-to-presentation)會與每 16 毫秒輪詢一次的方式比較，量測從收到按鍵或滑鼠滾輪事件到合成器呈現該頁的時間。
 
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
