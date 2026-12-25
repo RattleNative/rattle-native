@@ -11,6 +11,9 @@ pub struct Row<T> {
 pub struct Count {
     pub total: usize,
     pub indexed: bool,
+    // Only streaming counts already know this ID. It belongs to the same
+    // snapshot and order as the count and never leaves the process.
+    pub last_id: Option<u64>,
 }
 
 pub trait Source {
@@ -38,13 +41,25 @@ pub struct Plan {
     count: Count,
     visible: usize,
     first: usize,
+    edge: Option<(u64, bool)>,
 }
 
 impl Plan {
-    fn bounds(&self) -> (usize, usize) {
+    pub fn bounds(&self) -> (usize, usize) {
         let size = (3 * self.visible).min(self.count.total);
         let start = self.first.saturating_sub(self.visible).min(self.count.total - size);
         (start, size)
+    }
+
+    // For adjacent blocks the cached endpoint is inclusive. A distant
+    // jump skips from the closer end of the result. A filtered tail may
+    // have a known endpoint even when the destination is not cached.
+    pub fn read_from(&self) -> (Option<u64>, bool, usize) {
+        if let Some((id, reverse)) = self.edge { return (Some(id), reverse, 0); }
+        let (start, size) = self.bounds();
+        let tail = self.count.total - size - start;
+        if tail < start { (self.count.last_id, true, tail) }
+        else { (None, false, start) }
     }
 
     pub fn same_span(&self, other: Plan) -> bool { self.bounds() == other.bounds() }
@@ -100,7 +115,13 @@ impl<S: Source> Cache<S> {
     pub fn plan(&self, first: usize) -> Checked<Plan> {
         let count = self.count.ok_or("empty cache")?;
         if first > count.total.saturating_sub(self.visible) { return Err("invalid: page offset"); }
-        Ok(Plan { count, first, visible: self.visible })
+        let mut plan = Plan { count, first, visible: self.visible, edge: None };
+        let (start, size) = plan.bounds();
+        if size > 0 {
+            plan.edge = self.cached_id(start).map(|id| (id, false))
+                .or_else(|| self.cached_id(start + size - 1).map(|id| (id, true)));
+        }
+        Ok(plan)
     }
 
     // Once at most one viewport of travel remains, stage the adjacent
@@ -117,6 +138,8 @@ impl<S: Source> Cache<S> {
         self.plan(first).ok()
     }
 
+    // The worker may invert its SQL order to read from the nearer edge.
+    // The block handed to the UI always uses forward positions and row order.
     pub fn prepare(&self, query: &str, plan: Plan) -> Checked<Block<S::Item>> {
         if plan.visible != self.visible { return Err("unexpected viewport"); }
         self.source.check()?;
@@ -125,6 +148,7 @@ impl<S: Source> Cache<S> {
 
     pub fn install_page(&mut self, first: usize, mut block: Block<S::Item>) -> Checked<()> {
         if block.visible != self.visible || block.query != self.query || block.count.total != self.total()
+            || self.count.is_none_or(|count| count.last_id != block.count.last_id)
             || block.count.indexed != self.indexed() || first < block.start
             || first > block.start + block.rows.len().saturating_sub(self.visible) {
             return Err("unexpected page");
@@ -206,9 +230,17 @@ impl<S: Source> Cache<S> {
     fn stage(&self, query: &str, term: &str, count: Count, first: usize) -> Checked<Block<S::Item>> {
         // Stage at most one additional block. Commit only after every read
         // succeeds and the source confirms it still owns the same snapshot.
-        let (start, size) = Plan { count, first, visible: self.visible }.bounds();
+        let plan = Plan { count, first, visible: self.visible, edge: None };
+        let (start, size) = plan.bounds();
         let rows = if size == 0 { Vec::new() } else { self.source.read(term, start, size)? };
-        if rows.len() != size { return Err("invalid: incomplete page"); }
+        self.validate_rows(query, plan, rows)
+    }
+
+    pub fn validate_rows(&self, query: &str, plan: Plan, rows: Vec<Row<S::Item>>) -> Checked<Block<S::Item>> {
+        let (start, size) = plan.bounds();
+        let first = plan.first;
+        let count = plan.count;
+        if plan.visible != self.visible || rows.len() != size { return Err("invalid: incomplete page"); }
         for (i, row) in rows.iter().enumerate() {
             if row.id == 0 || rows[..i].iter().any(|previous| previous.id == row.id) {
                 return Err("invalid: row identity");

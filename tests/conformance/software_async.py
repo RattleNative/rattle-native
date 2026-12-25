@@ -189,6 +189,60 @@ with table("replace-page", "reply") as v:
 with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as db:
     records = db.execute("SELECT f2_subject,f1_minutes,id FROM records ORDER BY position").fetchall()
 
+def moved(view, command, expected, first):
+    if "query-pending" in view.send(command):
+        view.settle()
+    width = len(expected[0])
+    visible = 8 if width == 4 else 6
+    assert view.rows(width) == [tuple(map(str, row)) for row in expected[first:first + visible]]
+    assert f"{first + 1}–{first + visible} of {len(expected)}" in view.frame
+
+
+with table("keyset-ties") as v:
+    # Repeated pages and author names leave thousands of equal keys.
+    # The physical order, ID order and source position are all different.
+    v.send(*header(730), *header(730), *header(560, "-shift"), *rule(730, ">=95"), *rule(560, "Ada"))
+    v.settle()
+    with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
+        tied = db.execute("""SELECT id,f2_title,f0_author,f1_pages FROM records
+            WHERE f1_pages>=95 AND f0_author='Ada' ORDER BY f1_pages DESC,f0_author,position""").fetchall()
+    assert len(tied) == 5000
+    for first in [8, 16, 24]:
+        moved(v, "pagedown", tied, first)
+    moved(v, "end", tied, 4992)
+    for first in [4984, 4976, 4968]:
+        moved(v, "pageup", tied, first)
+    # Jump outside either block, with no cached boundary. Skip matches
+    # from the known last ID before reversing back into display order.
+    moved(v, "wheel 196,180 -3840", tied, 4888)
+    assert v.log.read_text().count("prefetch used ") >= 2
+
+for term in ["Da", "Day"]:
+    with table("keyset-" + term, session=True) as v:
+        # Both queries match a hidden field. Only the longer one uses FTS5.
+        v.send("tab", "edit commit " + term, "edit submit", *header(700))
+        v.settle()
+        ordered = sorted(records, key=lambda row: row[2])
+        moved(v, "end", ordered, 67)
+        assert (" · FTS5" in v.frame) == (term == "Day")
+        for first in [61, 55, 49]:
+            moved(v, "pageup", ordered, first)
+        moved(v, "home", ordered, 0)
+        moved(v, "wheel 196,180 1968", ordered, 41)
+
+with table("keyset-edits", session=True) as v:
+    v.send(*rule(500, "<=90"))
+    v.settle()
+    v.send("nav down")
+    moved(v, "end", records[:66], 60)
+    v.send("nav right", "activate", "edit commit 123", "edit submit")
+    for action, total in [(None, 65), ("history undo", 66), ("history redo", 65)]:
+        if action:
+            v.send(action)
+        moved(v, "home", records[:total], 0)
+        moved(v, "end", records[:total], total - 6)
+
+
 with table("page-selection", session=True) as v:
     v.send("nav down", "end", "extend pageup", "extend pageup", "extend left", "extend right")
     v.settle()

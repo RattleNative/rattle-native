@@ -24,7 +24,7 @@ impl Source for Synthetic<'_> {
             "small" => 2,
             _ => 100000,
         };
-        Ok(Count { total, indexed: false })
+        Ok(Count { total, indexed: false, last_id: (total > 0).then_some(total as u64 * 3) })
     }
     fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<String>>> {
         self.reads.set(self.reads.get() + 1);
@@ -87,6 +87,10 @@ fn test() -> Checked<()> {
     }
     let next = cache.ahead(true).ok_or("missing forward plan")?;
     if !next.covers(508) || !next.covers(524) || next.covers(525) { return Err("plan bounds"); }
+    if next.read_from() != (Some(1527), false, 0)
+        || cache.plan(99992)?.read_from() != (Some(300000), true, 0)
+        || cache.plan(99950)?.read_from() != (Some(300000), true, 34)
+        || cache.plan(0)?.read_from() != (None, false, 0) { return Err("read boundaries"); }
     let before = reads.get();
     if cache.install_page(507, other.prepare("next", next)?).is_ok() || cache.first() != 508 {
         return Err("outside plan");
@@ -96,6 +100,7 @@ fn test() -> Checked<()> {
         return Err("prefetch reuse");
     }
     let back = cache.ahead(false).ok_or("missing reverse plan")?;
+    if back.read_from() != (Some(1548), true, 0) { return Err("backward boundary"); }
     let block = other.prepare("next", back)?;
     changed.set(true);
     if cache.install_page(500, block).is_ok() || cache.first() != 511 { return Err("stale page"); }

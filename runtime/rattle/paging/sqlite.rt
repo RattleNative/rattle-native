@@ -1,7 +1,7 @@
 // SQLite C ABI. Writers are restricted to a fresh test copy. Only validated schema fields enter SQL identifiers.
 // The caller supplies the index format from the matching Rust fixture writer.
 pub mod write;
-use crate::{Checked, cache::{Cache, Count, Row, Source}};
+use crate::{Checked, cache::{Block, Cache, Count, Plan, Row, Source}};
 use std::collections::BTreeMap;
 use std::ptr::{null, null_mut};
 type Handle = *mut std::ffi::c_void;
@@ -230,6 +230,13 @@ impl Filter {
     }
 }
 
+struct Scan {
+    total: usize,
+    rows: Vec<Row<Record>>,
+    rank: Option<usize>,
+    last_id: Option<u64>,
+}
+
 pub struct Store {
     db: Connection,
     version: usize,
@@ -284,18 +291,18 @@ impl Store {
     // Only validated physical column names can enter ORDER BY. Ties always
     // retain the original position, even when the primary key is descending.
     pub fn order_by(&mut self, sort: &[(String, bool)]) -> Checked<()> {
-        self.order = self.ordering(sort)?;
+        self.order = self.ordering(sort, false)?;
         Ok(())
     }
 
-    fn ordering(&self, sort: &[(String, bool)]) -> Checked<String> {
+    fn ordering(&self, sort: &[(String, bool)], reverse: bool) -> Checked<String> {
         let mut order = String::new();
         for (key, descending) in sort {
             let field = if key == "id" { "id" } else { self.schema.field(key)?.sql.as_str() };
             order.push_str(field);
-            order.push_str(if *descending { " DESC," } else { " ASC," });
+            order.push_str(if *descending != reverse { " DESC," } else { " ASC," });
         }
-        order.push_str("position");
+        order.push_str(if reverse { "position DESC" } else { "position" });
         Ok(order)
     }
 
@@ -306,7 +313,7 @@ impl Store {
     // Validate everything before publishing either the rows or their SQL view.
     pub fn install(page: &mut Cache<Self>, query: &str, sort: &[(String, bool)],
                    filters: Vec<Filter>, block: crate::cache::Block<Record>) -> Checked<()> {
-        let order = page.source().ordering(sort)?;
+        let order = page.source().ordering(sort, false)?;
         page.install(query, block)?;
         page.source_mut().order = order;
         page.source_mut().filters = filters;
@@ -321,7 +328,7 @@ impl Store {
     pub fn rank(&self, text: &str, id: u64) -> Checked<Option<usize>> {
         if id == 0 { return Ok(None); }
         let query = text.trim().to_lowercase();
-        if !self.filters.is_empty() { return Ok(self.scan(&query, 0, 0, id)?.2); }
+        if !self.filters.is_empty() { return Ok(self.scan(&query, 0, 0, id)?.rank); }
         if query.is_empty() && self.order == "position" {
             return Ok(Some(self.db.scalar("SELECT position FROM records WHERE id=?1", Some(&id.to_string()))?));
         }
@@ -339,12 +346,58 @@ impl Store {
             }
             return Ok(None);
         }
-        Ok(self.scan(&query, 0, 0, id)?.2)
+        Ok(self.scan(&query, 0, 0, id)?.rank)
+    }
+
+    // Seek from an existing row in this result. Compare each key in its
+    // own direction, then use the unique position for an inclusive tie.
+    // Keep the anchor in SQLite so text and integer comparisons use the
+    // same types and collation as ORDER BY. Only schema names enter SQL.
+    fn boundary(&self, sort: &[(String, bool)], reverse: bool) -> Checked<String> {
+        let mut bound = format!("position {} (SELECT position FROM records WHERE id=?2)", if reverse { "<=" } else { ">=" });
+        for (key, desc) in sort.iter().rev() {
+            let col = if key == "id" { "id" } else { self.schema.field(key)?.sql.as_str() };
+            let edge = format!("(SELECT {} FROM records WHERE id=?2)", col);
+            let op = if *desc != reverse { "<" } else { ">" };
+            bound = format!("({} {} {} OR ({}={} AND {}))", col, op, edge, col, edge, bound);
+        }
+        Ok(bound)
+    }
+
+    pub fn refill(page: &Cache<Store>, text: &str, sort: &[(String, bool)], plan: Plan) -> Checked<Block<Record>> {
+        let store = page.source();
+        let query = text.trim().to_lowercase();
+        let (edge, reverse, skip) = plan.read_from();
+        // Dense positions already seek directly. Keep ordinary forward
+        // jumps on the same path as the synchronous reference.
+        if (sort.is_empty() && store.filters.is_empty() && query.is_empty()) || (!reverse && edge.is_none()) {
+            return page.prepare(text, plan);
+        }
+        store.check()?;
+        let size = plan.bounds().1;
+        let indexed = use_index(store.indexed, &query);
+        let mut conditions = Vec::new();
+        if edge.is_some() { conditions.push(store.boundary(sort, reverse)?); }
+        if indexed { conditions.push(format!("id IN ({})", MATCH)); }
+        let mut sql = store.schema.select.clone();
+        if !conditions.is_empty() { sql.push_str(&format!(" WHERE {}", conditions.join(" AND "))); }
+        sql.push_str(&format!(" ORDER BY {}", store.ordering(sort, reverse)?));
+        let stream = !store.filters.is_empty() || (!query.is_empty() && !indexed);
+        if !stream { sql.push_str(&format!(" LIMIT {} OFFSET {}", size, skip)); }
+        let term = phrase(&query);
+        let stmt = store.db.prepare(&sql, if indexed { Some(term.as_str()) } else { None })?;
+        if let Some(id) = edge {
+            if unsafe { sqlite3_bind_int64(stmt.raw, 2, id as i64) } != 0 { return Err(INVALID); }
+        }
+        let mut rows = store.collect(stmt, &query, indexed, if stream { skip } else { 0 }, size, 0)?.rows;
+        if skip == 0 && edge.is_some() && rows.first().map(|r| r.id) != edge { return Err("invalid: page boundary"); }
+        if reverse { rows.reverse(); }
+        page.validate_rows(text, plan, rows)
     }
 
     // Stream the literal fallback one record at a time. SQLite lower() only
     // handles ASCII. Use Rattle's Unicode mapping for the full text body.
-    fn scan(&self, query: &str, start: usize, size: usize, target: u64) -> Checked<(usize, Vec<Row<Record>>, Option<usize>)> {
+    fn scan(&self, query: &str, start: usize, size: usize, target: u64) -> Checked<Scan> {
         let indexed = use_index(self.indexed, query);
         let term = phrase(query);
         let stmt = if indexed {
@@ -352,7 +405,12 @@ impl Store {
         } else {
             self.db.prepare(&format!("{} ORDER BY {}", self.schema.select, self.order), None)?
         };
+        self.collect(stmt, query, indexed, start, size, target)
+    }
+
+    fn collect(&self, stmt: Statement, query: &str, indexed: bool, start: usize, size: usize, target: u64) -> Checked<Scan> {
         let mut total = 0;
+        let mut last_id = None;
         let mut rows = Vec::new();
         'records: while stmt.next()? {
             let row = stmt.row(&self.schema)?;
@@ -360,7 +418,8 @@ impl Store {
                 if !filter.matches(&row.data)? { continue 'records; }
             }
             if indexed || query.is_empty() || self.schema.body(&row.data).contains(query) {
-                if row.id == target { return Ok((total, rows, Some(total))); }
+                if row.id == target { return Ok(Scan { total, rows, rank: Some(total), last_id }); }
+                last_id = Some(row.id);
                 total += 1;
                 if total > start && size > 0 {
                     rows.push(row);
@@ -368,7 +427,7 @@ impl Store {
                 }
             }
         }
-        Ok((total, rows, None))
+        Ok(Scan { total, rows, rank: None, last_id })
     }
 }
 
@@ -399,20 +458,20 @@ impl Source for Store {
     }
     fn count(&self, query: &str) -> Checked<Count> {
         let indexed = use_index(self.indexed, query);
-        let total = if !self.filters.is_empty() {
-            self.scan(query, 0, 0, 0)?.0
-        } else if query.is_empty() {
+        if !self.filters.is_empty() || (!query.is_empty() && !indexed) {
+            let result = self.scan(query, 0, 0, 0)?;
+            return Ok(Count { total: result.total, indexed, last_id: result.last_id });
+        }
+        let total = if query.is_empty() {
             self.db.scalar("SELECT count(*) FROM records", None)?
-        } else if indexed {
-            self.db.scalar("SELECT count(*) FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1", Some(&phrase(query)))?
         } else {
-            self.scan(query, 0, 0, 0)?.0
+            self.db.scalar("SELECT count(*) FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1", Some(&phrase(query)))?
         };
-        Ok(Count { total, indexed })
+        Ok(Count { total, indexed, last_id: None })
     }
     fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Record>>> {
         let term = phrase(query);
-        if !self.filters.is_empty() { return Ok(self.scan(query, start, size, 0)?.1); }
+        if !self.filters.is_empty() { return Ok(self.scan(query, start, size, 0)?.rows); }
         let stmt = if query.is_empty() && self.order != "position" {
             self.db.prepare(&format!("{} ORDER BY {} LIMIT ?2 OFFSET ?1", self.schema.select, self.order), None)?
         } else if query.is_empty() {
@@ -421,7 +480,7 @@ impl Source for Store {
         } else if use_index(self.indexed, query) {
             self.db.prepare(&format!("{} WHERE id IN ({}) ORDER BY {} LIMIT ?2 OFFSET ?3", self.schema.select, MATCH, self.order), Some(&term))?
         } else {
-            return Ok(self.scan(query, start, size, 0)?.1);
+            return Ok(self.scan(query, start, size, 0)?.rows);
         };
         unsafe {
             if sqlite3_bind_int64(stmt.raw, if query.is_empty() { 1 } else { 3 }, start as i64) != 0
