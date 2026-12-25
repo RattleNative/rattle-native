@@ -92,6 +92,9 @@ def exercise(proc):
         portfolio()
     send("swaymsg", "-q", f"[pid={proc.pid}] kill")
     assert proc.wait(timeout=5) == 0 and not exe.exists(), log.read_text()
+    trace = log.read_text()
+    assert "query applied " in trace and "query state " in trace and "query joined" in trace, trace
+    assert "query failed " not in trace, trace
     print(f"PASS {name} table, {len(events) + copies} events, matching pixels and clean child exit")
 
 
