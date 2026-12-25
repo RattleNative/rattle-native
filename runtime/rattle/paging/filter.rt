@@ -9,6 +9,7 @@ unsafe extern "C" {
     fn paged_unwatch(db: *mut std::ffi::c_void, generation: u64);
     fn paged_invalidate(generation: u64);
     fn paged_wake();
+    fn paged_cancelled(generation: u64) -> i32;
 }
 
 #[derive(Clone)]
@@ -186,20 +187,23 @@ impl Search {
 fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: usize,
         schema: Option<&Schema>, generation: u64, job: &Request) -> Reply {
     if reader.is_none() {
-        let store = match schema {
+        let mut store = match schema {
             Some(fields) => Store::open_schema(path, format, fields.clone())?,
             None => Store::open(path, format)?,
         };
+        if schema.is_some() && std::env::var("RTN_TABLE_TEXT_CACHE").ok().as_deref() == Some("1") {
+            store.enable_text_cache();
+        }
         *reader = Some(Cache::new(store, visible)?);
     }
     let page = reader.as_mut().unwrap();
     unsafe { paged_watch(page.source().handle(), generation); }
-    let result = prepare(page, &job.query, job.fetch, visible);
+    let result = prepare(page, &job.query, job.fetch, visible, generation);
     unsafe { paged_unwatch(page.source().handle(), generation); }
     result
 }
 
-fn prepare(page: &mut Cache<Store>, job: &Query, fetch: Option<Fetch>, visible: usize) -> Reply {
+fn prepare(page: &mut Cache<Store>, job: &Query, fetch: Option<Fetch>, visible: usize, generation: u64) -> Reply {
     page.source_mut().order_by(&job.sort)?;
     page.source_mut().set_filters(job.filters.clone());
     if let Some(fetch) = fetch {
@@ -212,7 +216,7 @@ fn prepare(page: &mut Cache<Store>, job: &Query, fetch: Option<Fetch>, visible: 
         return Ok((Store::refill(page, &job.text, &job.sort, fetch.plan)?, anchor));
     }
     if job.selected == 0 {
-        if let Some(block) = Store::initial_matches(page, &job.text, visible)? {
+        if let Some(block) = Store::initial_matches(page, &job.text, visible, || unsafe { paged_cancelled(generation) != 0 })? {
             return Ok((block, None));
         }
     }

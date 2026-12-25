@@ -1,0 +1,115 @@
+// Optional storage for one read-only worker snapshot. Only normalized text,
+// IDs and UTF-8 boundaries survive between queries. Display rows stay in SQLite.
+use super::{Checked, INVALID, Scan, ScanUntil, Source, Store, sqlite3_column_type};
+
+const LIMIT: usize = 8 * 1024 * 1024;
+const ENTRY: usize = std::mem::size_of::<(usize, usize)>();
+
+pub(super) enum TextCache {
+    Off,
+    Cold,
+    Ready(Bodies),
+}
+
+#[derive(Default)]
+pub(super) struct Bodies {
+    text: String,
+    ends: Vec<(usize, usize)>,
+}
+
+impl Bodies {
+    fn bytes(&self) -> usize { self.text.capacity() + ENTRY * self.ends.capacity() }
+
+    fn append(&mut self, id: usize, body: &str) -> bool {
+        // Grow in bounded chunks. Charge spare capacity to the same budget.
+        if self.ends.len() == self.ends.capacity() {
+            if self.bytes() + ENTRY * 4096 > LIMIT { return false; }
+            self.ends.reserve_exact(4096);
+        }
+        if self.text.len() + body.len() > self.text.capacity() {
+            let extra = body.len().max(65536);
+            if self.ends.capacity() * ENTRY + self.text.len() + extra > LIMIT { return false; }
+            self.text.reserve_exact(extra);
+        }
+        if self.bytes() > LIMIT { return false; }
+        self.text.push_str(body);
+        self.ends.push((id, self.text.len()));
+        true
+    }
+}
+
+impl Store {
+    pub(crate) fn enable_text_cache(&mut self) {
+        if self.writer_format.is_none() { self.text_cache = TextCache::Cold; }
+    }
+
+    pub(super) fn short_search(&mut self, query: &str, capacity: usize,
+                               cancelled: impl Fn() -> bool) -> Checked<Scan> {
+        let mut result = Scan::default();
+        let mut stride = 0;
+        if let TextCache::Ready(bodies) = &self.text_cache {
+            let mut ids = Vec::new();
+            let mut start = 0;
+            for (i, &(id, end)) in bodies.ends.iter().enumerate() {
+                if i % 256 == 0 && cancelled() { return Err("SQLite interrupted"); }
+                stride += 1;
+                if bodies.text[start..end].contains(query) {
+                    result.accept(id as u64, ScanUntil::End, stride);
+                    stride = 0;
+                    if ids.len() < capacity { ids.push(id); }
+                }
+                start = end;
+            }
+            if !ids.is_empty() {
+                let stmt = self.rows_by_id(&ids, " ORDER BY position")?;
+                result.rows = self.collect(stmt, query, true, 0, ids.len(), ScanUntil::Page)?.rows;
+            }
+            eprintln!("text cache hit {}", bodies.ends.len());
+            return Ok(result);
+        }
+
+        // Validate every field, including hidden and nonmatching values,
+        // before retaining anything. Only materialize rows for the first block.
+        let stmt = self.db.prepare(&format!("{} ORDER BY position", self.schema.select), None)?;
+        let mut pending = Some(Bodies::default());
+        let mut text = String::new();
+        while stmt.next()? {
+            let id = stmt.integer(0)?;
+            text.clear();
+            let mut first = true;
+            for (i, field) in self.schema.fields.iter().enumerate() {
+                let column = (i + 1) as i32;
+                if field.numeric {
+                    if unsafe { sqlite3_column_type(stmt.raw, column) } != 1 { return Err(INVALID); }
+                } else {
+                    if !first { text.push(' '); }
+                    first = false;
+                    text.push_str(&stmt.text(column)?);
+                }
+            }
+            let body = text.to_lowercase();
+            if let Some(cache) = &mut pending {
+                if !cache.append(id, &body) { pending = None; }
+            }
+            stride += 1;
+            if body.contains(query) {
+                result.accept(id as u64, ScanUntil::End, stride);
+                stride = 0;
+                if result.rows.len() < capacity { result.rows.push(stmt.row(&self.schema)?); }
+            }
+        }
+        self.check()?;
+        if cancelled() { return Err("SQLite interrupted"); }
+        self.text_cache = match pending {
+            Some(cache) => {
+                eprintln!("text cache built {} {}", cache.ends.len(), cache.bytes());
+                TextCache::Ready(cache)
+            }
+            None => {
+                eprintln!("text cache limit {}", LIMIT);
+                TextCache::Off
+            }
+        };
+        Ok(result)
+    }
+}

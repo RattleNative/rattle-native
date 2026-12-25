@@ -30,7 +30,7 @@ signal.signal(signal.SIGALRM, timeout)
 
 
 @contextmanager
-def table(label, probe=None, session=False, sorted_minutes=False, wake=None, source=None):
+def table(label, probe=None, session=False, sorted_minutes=False, wake=None, source=None, cache=False):
     bundle = (run / ("session-grid.rshb" if session else "book-grid.rshb")).read_bytes()
     if sorted_minutes:
         bundle = bundle.replace(b"sessions search|", b"sessions search - minutes asc|")
@@ -40,6 +40,9 @@ def table(label, probe=None, session=False, sorted_minutes=False, wake=None, sou
             "--async-queries", "--live", str(len(bundle))]
     env = dict(os.environ, PAGED_PROBE=probe or "")
     env.pop("RTN_QUERY_FD", None)
+    env.pop("RTN_TABLE_TEXT_CACHE", None)
+    if cache:
+        env["RTN_TABLE_TEXT_CACHE"] = "1"
     if wake:
         env["RTN_QUERY_FD"] = str(wake.fileno())
     with log.open("wb") as trace:
@@ -60,6 +63,8 @@ def table(label, probe=None, session=False, sorted_minutes=False, wake=None, sou
                 proc.wait(timeout=5)
     lines = log.read_text().splitlines()
     assert lines[-1] == "query joined", lines[-5:]
+    if not cache:
+        assert not any(s.startswith("text cache ") for s in lines)
     assert all(int(line.split()[3]) <= (18 if session else 24) for line in lines if line.startswith("page "))
     (out / (label + ".frames")).write_bytes(view.frames)
     draw = subprocess.run([run / "rattle-frame", "--check"], input=view.frames, capture_output=True, timeout=45)
@@ -326,6 +331,105 @@ with table("first-literal", session=True, source=literal_db) as v:
             moved(v, action, expected, first)
 
 
+def search(view, term):
+    view.send("tab", "edit select", "edit commit " + term, "edit submit")
+    return view.settle()
+
+
+# Normalized strings include hidden fields. A warm count must carry the
+# same end boundary as the streaming reader for reverse navigation.
+with table("text-hidden", session=True, source=literal_db, cache=True) as v:
+    for term in ["ÉT", "地", "地圖"]:
+        assert " · FTS5" not in search(v, term)
+        moved(v, "home", records[::3], 0)
+        moved(v, "end", records[::3], len(records[::3]) - 6)
+    search(v, "1D")  # Adjacent bodies must not match across a row boundary.
+    assert not v.rows(3)
+    assert v.log.read_text().count("text cache built 73 ") == 1
+    assert v.log.read_text().count("text cache hit 73") == 3
+
+
+with table("text-history", session=True, cache=True) as v:
+    search(v, "Sy")
+    v.send("nav down", "activate", "edit commit 地圖", "edit submit")
+    assert "Saved" in v.frame
+    for action, term, present in [(None, "地", True), ("undo", "地圖", False), ("redo", "圖", True)]:
+        if action:
+            v.send("history " + action)
+        search(v, term)
+        assert v.rows(3) == ([("地圖", "25", "901")] if present else [])
+        assert " · FTS5" in search(v, "Day 01 地圖")
+        assert bool(v.rows(3)) == present
+    assert v.log.read_text().count("text cache built 73 ") == 4
+
+
+# Fail the fourth update after both text edits. A rollback leaves the
+# original reader intact and must never expose the tentative postings.
+fault = out / "cache-fault.sqlite3"
+with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(fault)) as db:
+    src.backup(db)
+    db.execute("""CREATE TRIGGER inject BEFORE UPDATE OF f1_minutes ON records
+                  WHEN NEW.id=894 BEGIN SELECT RAISE(ABORT,'stop'); END""")
+with table("text-rollback", session=True, source=fault, cache=True) as v:
+    search(v, "Da")
+    before = v.rows(3)
+    values = "星圖\t12\nOcean\t11"
+    v.send("press 500,260", "release 150,180", f"paste {len(values.encode())}\n{values}")
+    assert "invalid: SQLite store" in v.frame and v.rows(3) == before
+    assert "Nothing to undo" in v.send("history undo")
+    search(v, "星圖")
+    assert not v.rows(3) and "text cache hit 73" in v.log.read_text()
+    assert " · FTS5" in search(v, "Ocean") and not v.rows(3)
+
+
+with table("text-cancel-build", "scan", cache=True) as v:
+    v.send("tab", "edit commit a")
+    v.wait("paused scan")
+    v.send("edit select", "edit commit 地圖", "edit submit")
+    v.settle()
+    assert "query discarded 1 SQLite interrupted" in v.log.read_text()
+    assert "text cache built 100000 " in v.log.read_text() and "text cache hit" not in v.log.read_text()
+    assert "1–8 of 100" in v.frame
+
+
+with table("text-cancel-hit", "text", cache=True) as v:
+    search(v, "地圖")
+    before = v.rows()
+    v.send("tab", "edit select", "edit commit a", "edit submit")
+    v.wait("paused text")
+    v.send("clear")
+    v.wait("query discarded 2")
+    assert v.rows() == before and "query-pending" not in v.frame
+    search(v, "ÉT")
+    assert v.rows() == before and "text cache hit 100000" in v.log.read_text()
+
+
+with table("text-stale", session=True, cache=True) as v:
+    search(v, "Sy")
+    before = v.rows(3)
+    v.send("tab", "edit select", "edit commit Da", "edit submit")
+    v.wait("query ready 2")
+    with closing(sqlite3.connect(out / "text-stale/table/sessions.sqlite3")) as writer:
+        writer.execute("UPDATE records SET f2_subject='External' WHERE position=0")
+        writer.commit()
+    assert "SQLite snapshot changed" in v.settle() and v.rows(3) == before
+    assert "text cache hit 73" in v.log.read_text()
+
+
+wide = out / "wide-text.sqlite3"
+with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(wide)) as db:
+    src.backup(db)
+    db.execute("UPDATE records SET f0_author=printf('%0500d',id) WHERE position<20000")
+    db.commit()
+with table("text-limit", source=wide, cache=True) as v:
+    for term in ["地", "地圖"]:
+        assert "1–8 of 80" in search(v, term)
+        assert v.rows()[0][1] == "Book 021000"
+    trace = v.log.read_text()
+    assert trace.count("text cache limit 8388608") == 1
+    assert "text cache built" not in trace and "text cache hit" not in trace
+
+
 # Exercise the query worker with signed values outside the editor's range.
 # Direct writes invalidate index readiness even for numeric-only changes.
 signed = out / "signed.sqlite3"
@@ -362,6 +466,11 @@ with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, clo
     db.execute("UPDATE records SET f2_subject=char(10) WHERE position=72")
     assert not db.execute("SELECT 1 FROM rsh_fts_ready WHERE source='records'").fetchone()
     db.commit()
+with table("text-malformed", session=True, source=broken, cache=True) as v:
+    before = v.rows(3)
+    assert "invalid: SQLite store" in search(v, "Da") and v.rows(3) == before
+    assert "text cache built" not in v.log.read_text()
+
 with table("malformed", session=True, source=broken) as v:
     before = v.rows(3)
     v.send(*rule(500, "<30"))

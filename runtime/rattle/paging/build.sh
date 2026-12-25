@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(realpath -m "${1:?expected a staging directory}")
 mkdir -p "$out/src/sqlite"
-cp paging/sqlite/write.rt "$out/src/sqlite/"
+cp paging/sqlite/{write,short}.rt "$out/src/sqlite/"
 cp paging/src/cache.rt paging/{sqlite,fixture}.rt ../../compiler/src/table.rt "$out/src/"
 case ${2:-} in
     --software)

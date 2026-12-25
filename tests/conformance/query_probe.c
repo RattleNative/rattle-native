@@ -1,4 +1,4 @@
-// Built only into the private test image. Pause generation 1 at a known
+// Built only into the private test image. Pause a request at a known
 // point, until a newer request or shutdown invalidates it. A deadline
 // turns a missing cancellation into a test failure instead of a hung build.
 #include <poll.h>
@@ -15,7 +15,9 @@ static void checkpoint(const char *stage, uint64_t generation, _Atomic uint64_t 
     // Keep the worker on the first scan while the UI confirms a queued
     // replacement. The next cancellation releases both generations.
     int hold = mode && !strcmp(mode, "queued");
-    if (generation != 1 || !mode || strcmp(stage, hold ? "scan" : mode) || paused) return;
+    // Warm text scans need one completed request to populate the cache.
+    uint64_t target = !strcmp(stage, "text") ? 2 : 1;
+    if (generation != target || !mode || strcmp(stage, hold ? "scan" : mode) || paused) return;
     paused = 1;
     fprintf(stderr, "paused %s\n", stage);
     if (getenv("PAGED_RELEASE_ON_INPUT")) {

@@ -33,6 +33,14 @@ void paged_invalidate(uint64_t generation) {
     atomic_store(&latest, generation);
 }
 
+// A warm text scan can run entirely outside SQLite's progress handler.
+int paged_cancelled(uint64_t generation) {
+#ifdef PAGED_PROBE
+    checkpoint("text", generation, &latest);
+#endif
+    return atomic_load(&latest) != generation;
+}
+
 static int obsolete(void *request) {
 #ifdef PAGED_PROBE
     checkpoint("scan", (uintptr_t)request, &latest);
