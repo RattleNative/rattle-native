@@ -81,7 +81,29 @@ fn test() -> Checked<()> {
     cache.install("next", other.take_block()?)?;
     if cache.first() != 500 || cache.window()[0].data != "next"
         || !cache.update("next", 1)? { return Err("handoff"); }
+    // Reposition inside a prefetched block, including the shared boundary.
+    if !cache.seek(508)? || cache.seek(509)? || cache.cached_id(515) != Some(1548) {
+        return Err("seek bounds");
+    }
+    let next = cache.ahead(true).ok_or("missing forward plan")?;
+    if !next.covers(508) || !next.covers(524) || next.covers(525) { return Err("plan bounds"); }
+    let before = reads.get();
+    if cache.install_page(507, other.prepare("next", next)?).is_ok() || cache.first() != 508 {
+        return Err("outside plan");
+    }
+    cache.install_page(520, other.prepare("next", next)?)?;
+    if cache.window()[0].id != 1563 || !cache.seek(511)? || reads.get() != before + 2 {
+        return Err("prefetch reuse");
+    }
+    let back = cache.ahead(false).ok_or("missing reverse plan")?;
+    let block = other.prepare("next", back)?;
+    changed.set(true);
+    if cache.install_page(500, block).is_ok() || cache.first() != 511 { return Err("stale page"); }
+    changed.set(false);
+    cache.install_page(500, other.prepare("next", back)?)?;
+    if cache.plan(99993).is_ok() || cache.resident() != 24 { return Err("oversized plan"); }
     cache.update("small", 99)?;
+    if cache.ahead(true).is_some() || cache.seek(1)? { return Err("short plan"); }
     if cache.window().len() != 2 || cache.first() != 0 { return Err("small"); }
     cache.update("empty", 0)?;
     if !cache.window().is_empty() || cache.resident() != 0 { return Err("empty"); }

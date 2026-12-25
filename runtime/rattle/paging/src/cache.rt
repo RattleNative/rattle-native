@@ -31,6 +31,28 @@ pub struct Block<T> {
     rows: Vec<Row<T>>,
 }
 
+// Positions in one committed result set. The worker can refill rows at
+// a new offset without counting or ranking the entire result again.
+#[derive(Clone, Copy)]
+pub struct Plan {
+    count: Count,
+    visible: usize,
+    first: usize,
+}
+
+impl Plan {
+    fn bounds(&self) -> (usize, usize) {
+        let size = (3 * self.visible).min(self.count.total);
+        let start = self.first.saturating_sub(self.visible).min(self.count.total - size);
+        (start, size)
+    }
+
+    pub fn covers(&self, first: usize) -> bool {
+        let (start, size) = self.bounds();
+        first >= start && first <= start + size.saturating_sub(self.visible)
+    }
+}
+
 pub struct Cache<S: Source> {
     source: S,
     visible: usize,
@@ -59,6 +81,56 @@ impl<S: Source> Cache<S> {
     pub fn window(&self) -> &[Row<S::Item>] {
         let offset = self.first - self.start;
         &self.rows[offset..(offset + self.visible).min(self.rows.len())]
+    }
+
+    pub fn cached_id(&self, index: usize) -> Option<u64> {
+        self.rows.get(index.checked_sub(self.start)?).map(|row| row.id)
+    }
+
+    pub fn seek(&mut self, first: usize) -> Checked<bool> {
+        if self.count.is_none() || first < self.start
+            || first > self.start + self.rows.len().saturating_sub(self.visible) { return Ok(false); }
+        self.source.check()?;
+        self.first = first;
+        Ok(true)
+    }
+
+    pub fn plan(&self, first: usize) -> Checked<Plan> {
+        let count = self.count.ok_or("empty cache")?;
+        if first > count.total.saturating_sub(self.visible) { return Err("invalid: page offset"); }
+        Ok(Plan { count, first, visible: self.visible })
+    }
+
+    // Once at most one viewport of travel remains, stage the adjacent
+    // block. The last possible viewport in one block fits in both.
+    pub fn ahead(&self, forward: bool) -> Option<Plan> {
+        let end = self.start + self.rows.len();
+        let first = if forward {
+            if end == self.total() || self.first + 2 * self.visible < end { return None; }
+            end.min(self.total().saturating_sub(self.visible))
+        } else {
+            if self.start == 0 || self.first > self.start + self.visible { return None; }
+            self.start.saturating_sub(self.visible)
+        };
+        self.plan(first).ok()
+    }
+
+    pub fn prepare(&self, query: &str, plan: Plan) -> Checked<Block<S::Item>> {
+        if plan.visible != self.visible { return Err("unexpected viewport"); }
+        self.source.check()?;
+        self.stage(query, &query.trim().to_lowercase(), plan.count, plan.first)
+    }
+
+    pub fn install_page(&mut self, first: usize, mut block: Block<S::Item>) -> Checked<()> {
+        if block.visible != self.visible || block.query != self.query || block.count.total != self.total()
+            || block.count.indexed != self.indexed() || first < block.start
+            || first > block.start + block.rows.len().saturating_sub(self.visible) {
+            return Err("unexpected page");
+        }
+        self.source.check()?;
+        block.first = first;
+        self.publish(block);
+        Ok(())
     }
 
     pub fn take_block(&mut self) -> Checked<Block<S::Item>> {
@@ -130,11 +202,9 @@ impl<S: Source> Cache<S> {
     }
 
     fn stage(&self, query: &str, term: &str, count: Count, first: usize) -> Checked<Block<S::Item>> {
-        let total = count.total;
         // Stage at most one additional block. Commit only after every read
         // succeeds and the source confirms it still owns the same snapshot.
-        let size = (3 * self.visible).min(total);
-        let start = first.saturating_sub(self.visible).min(total - size);
+        let (start, size) = Plan { count, first, visible: self.visible }.bounds();
         let rows = if size == 0 { Vec::new() } else { self.source.read(term, start, size)? };
         if rows.len() != size { return Err("invalid: incomplete page"); }
         for (i, row) in rows.iter().enumerate() {
