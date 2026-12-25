@@ -138,15 +138,17 @@ def books():
         key(letter)
     compare("filtered", "place 84,80 0 0", "edit commit a", "edit commit d", "edit commit a")
 
+    # Let both short searches settle and compare with synchronous replay.
+    key("a", True)
+    send("wtype", "-s", "70", "地", "-s", "60")
+    compare("short", "edit select", "edit commit 地")
+    offset = log.stat().st_size
+    send("wtype", "-s", "70", "圖", "-s", "60")
+    compare("pair", "edit commit 圖")
     if os.environ.get("RTN_TABLE_TEXT_CACHE") == "1":
-        # Let each search finish so the second one can reuse a complete snapshot.
-        key("a", True)
-        send("wtype", "-s", "70", "地", "-s", "60")
-        compare("short", "edit select", "edit commit 地")
-        offset = log.stat().st_size
-        send("wtype", "-s", "70", "圖", "-s", "60")
-        compare("pair", "edit commit 圖")
         assert "text cache hit 100000" in log.read_bytes()[offset:].decode()
+    else:
+        assert "text cache " not in log.read_text()
 
 
 def sessions():
