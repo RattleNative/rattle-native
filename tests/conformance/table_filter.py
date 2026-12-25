@@ -1,6 +1,6 @@
 """Compare cold and repeated filter queries on synthetic Book session copies."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import csv
 import json
 import os
@@ -70,17 +70,17 @@ def private_kib(pid):
     return sum(int(s.split()[1]) for s in lines if s.startswith(("Private_Clean:", "Private_Dirty:")))
 
 
-def exercise(run, exe, log, steps, profile=False, cache=None):
+@contextmanager
+def producer(run, source, exe, log, policy=None, profile=False):
     bundle = (run / "book-grid.rshb").read_bytes()
     reader, writer = socket.socketpair()
-    samples = []
     with reader, writer, tempfile.TemporaryDirectory(dir=log.parent) as work, log.open("wb") as trace:
-        cmd = [exe, run / "viewer/table/books.sqlite3", (run / "index-format.txt").read_text().strip(),
+        cmd = [exe, source, (run / "index-format.txt").read_text().strip(),
                Path(work) / "edit", "--async-queries", "--live", str(len(bundle))]
         env = dict(os.environ, RTN_QUERY_FD=str(writer.fileno()))
         env.pop("RTN_TABLE_TEXT_CACHE", None)
-        if cache:
-            env["RTN_TABLE_TEXT_CACHE"] = "1"
+        if policy:
+            env["RTN_TABLE_TEXT_CACHE"] = policy
         if profile:
             env["PAGED_TRACE_QUERY"] = "1"
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=trace,
@@ -92,52 +92,7 @@ def exercise(run, exe, log, steps, profile=False, cache=None):
             proc.stdin.flush()
             view = Table(proc, log)
             assert reader.recv(1) == b"!"
-            if cache is not None:
-                initial = private_kib(proc.pid)
-                reserved = 0
-            for name, events, count, expected in steps:
-                if name == "sorted":
-                    for _ in range(2):
-                        view.send(*header(730))
-                        settle(view, reader)
-                # Start both search timings at the final text edit, including
-                # the extra Enter command only for explicit confirmation.
-                split = -2 if profile or cache is not None or name == "submit" else -1
-                view.send(*events[:split])
-                offset = log.stat().st_size
-                start = time.perf_counter_ns()
-                view.send(*events[split:])
-                settle(view, reader)
-                elapsed = time.perf_counter_ns() - start
-                assert view.rows() == expected, (name, view.rows(), expected)
-                lines = log.read_bytes()[offset:].decode().splitlines()
-                page = [s for s in lines if s.startswith("page ")][-1]
-                indexed = int(name == "fts" if cache is not None else name != "short")
-                assert page == f"page 0 {count} {min(count, 24)} {indexed}", lines
-                applied, = [s.split()[2] for s in lines if s.startswith("query applied ")]
-                ns, = [int(s.split()[3]) for s in lines if s.startswith(f"worker ns {applied} ")]
-                if profile or cache is not None or name in ("search", "submit"):
-                    assert [s for s in lines if s.startswith("query start ")] == ["query start " + applied]
-                samples.append(dict(case=name, matches=count, frame_ms=elapsed/1e6, cpu_ms=ns/1e6))
-                if profile:
-                    statements = [s.split() for s in lines if s.startswith("statement ")]
-                    assert statements, "Rebuild the observer with statement tracing"
-                    samples[-1].update(statements=len(statements), fts_statements=sum(int(s[2]) for s in statements),
-                                       vm_steps=sum(int(s[4]) for s in statements))
-                if cache is not None:
-                    tags = [s.split() for s in lines if s.startswith("text cache ")]
-                    if cache and not indexed:
-                        tag, = tags
-                        assert tag[3] == "100000" and tag[2] == ("built" if name == "cold" else "hit")
-                        if name == "cold":
-                            reserved = int(tag[4])
-                            assert 0 < reserved <= 8 * 1024 * 1024
-                    else:
-                        assert not tags
-                    private = private_kib(proc.pid)
-                    samples[-1].update(private_kib=private, growth_kib=private - initial, reserved=reserved)
-                if name == "search":
-                    view.send("edit submit")
+            yield view, reader
             proc.stdin.close()
             assert proc.wait(timeout=5) == 0 and "query joined" in log.read_text()
         finally:
@@ -145,6 +100,63 @@ def exercise(run, exe, log, steps, profile=False, cache=None):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
+
+
+def measure(view, reader, name, events, count, expected, indexed, single=True):
+    offset = view.log.stat().st_size
+    start = time.perf_counter_ns()
+    view.send(*events)
+    settle(view, reader)
+    elapsed = time.perf_counter_ns() - start
+    assert view.rows() == expected, (name, view.rows(), expected)
+    lines = view.log.read_bytes()[offset:].decode().splitlines()
+    page = [s for s in lines if s.startswith("page ")][-1]
+    assert page == f"page 0 {count} {min(count, 24)} {int(indexed)}", lines
+    applied, = [s.split()[2] for s in lines if s.startswith("query applied ")]
+    ns, = [int(s.split()[3]) for s in lines if s.startswith(f"worker ns {applied} ")]
+    if single:
+        assert [s for s in lines if s.startswith("query start ")] == ["query start " + applied]
+    return dict(case=name, matches=count, frame_ms=elapsed/1e6, cpu_ms=ns/1e6), lines
+
+
+def exercise(run, exe, log, steps, profile=False, cache=None):
+    samples = []
+    with producer(run, run / "viewer/table/books.sqlite3", exe, log, "1" if cache else None, profile) as (view, reader):
+        if cache is not None:
+            initial = private_kib(view.proc.pid)
+            reserved = 0
+        for name, events, count, expected in steps:
+            if name == "sorted":
+                for _ in range(2):
+                    view.send(*header(730))
+                    settle(view, reader)
+            # Start both search timings at the final text edit, including
+            # the extra Enter command only for explicit confirmation.
+            split = -2 if profile or cache is not None or name == "submit" else -1
+            view.send(*events[:split])
+            indexed = name == "fts" if cache is not None else name != "short"
+            single = profile or cache is not None or name in ("search", "submit")
+            sample, lines = measure(view, reader, name, events[split:], count, expected, indexed, single)
+            samples.append(sample)
+            if profile:
+                statements = [s.split() for s in lines if s.startswith("statement ")]
+                assert statements, "Rebuild the observer with statement tracing"
+                samples[-1].update(statements=len(statements), fts_statements=sum(int(s[2]) for s in statements),
+                                   vm_steps=sum(int(s[4]) for s in statements))
+            if cache is not None:
+                tags = [s.split() for s in lines if s.startswith("text cache ")]
+                if cache and not indexed:
+                    tag, = tags
+                    assert tag[3] == "100000" and tag[2] == ("built" if name == "cold" else "hit")
+                    if name == "cold":
+                        reserved = int(tag[4])
+                        assert 0 < reserved <= 8 * 1024 * 1024
+                else:
+                    assert not tags
+                private = private_kib(view.proc.pid)
+                samples[-1].update(private_kib=private, growth_kib=private - initial, reserved=reserved)
+            if name == "search":
+                view.send("edit submit")
     return samples
 
 
