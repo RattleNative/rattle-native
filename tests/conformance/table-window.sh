@@ -16,6 +16,7 @@ cp "$fixtures/target/debug/examples/rattle-window" "$run/"
 sha256sum "$run/rattle-window" "$fixtures"/{book-software,book-grid.rshb,session-grid.rshb,portfolio-grid.rshb,rattle-frame} >"$run/versions.txt"
 cd poc/pure-rattle
 # Persist test preferences only on this private compositor run.
+unset RTN_TABLE_POLL
 export RTN_TABLE_LAYOUT_DIR="$run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
 source tests/compositor.sh

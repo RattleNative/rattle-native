@@ -4,6 +4,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -29,7 +30,7 @@ signal.signal(signal.SIGALRM, timeout)
 
 
 @contextmanager
-def table(label, probe=None, session=False, sorted_minutes=False):
+def table(label, probe=None, session=False, sorted_minutes=False, wake=None):
     bundle = (run / ("session-grid.rshb" if session else "book-grid.rshb")).read_bytes()
     if sorted_minutes:
         bundle = bundle.replace(b"sessions search|", b"sessions search - minutes asc|")
@@ -37,9 +38,13 @@ def table(label, probe=None, session=False, sorted_minutes=False):
     log = out / (label + ".log")
     args = [exe, study if session else books, version, out / label, "--layout-dir", out / label,
             "--async-queries", "--live", str(len(bundle))]
+    env = dict(os.environ, PAGED_PROBE=probe or "")
+    env.pop("RTN_QUERY_FD", None)
+    if wake:
+        env["RTN_QUERY_FD"] = str(wake.fileno())
     with log.open("wb") as trace:
         proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=trace,
-                                env=dict(os.environ, PAGED_PROBE=probe or ""))
+                                env=env, pass_fds=(wake.fileno(),) if wake else ())
         try:
             signal.alarm(45)
             proc.stdin.write(bundle)
@@ -60,6 +65,25 @@ def table(label, probe=None, session=False, sorted_minutes=False):
     draw = subprocess.run([run / "rattle-frame", "--check"], input=view.frames, capture_output=True, timeout=45)
     assert draw.returncode == 0, draw.stderr[-500:]
     print(f"PASS async {label}  {draw.stderr.count(b'frame ')} incremental frames match full draws", flush=True)
+
+
+# Only published replies signal the host. A stale hint cannot install an
+# older generation and a closed socket must not terminate the worker.
+receiver, sender = socket.socketpair()
+with receiver, sender, table("completion", "reply", wake=sender) as v:
+    receiver.settimeout(5)
+    assert receiver.recv(1) == b"!"
+    v.send("end")
+    v.wait("paused reply")
+    v.send("wheel 196,180 -4096")
+    v.wait("query discarded 1")
+    v.wait("query ready 2")
+    assert receiver.recv(8) == b"+"
+    v.send("end")
+    assert "99993–100000" in v.settle()
+    receiver.close()
+    v.send("home")
+    assert "1–8 of 100000" in v.settle()
 
 
 with table("replace-scan", "scan") as v:

@@ -1,6 +1,7 @@
 //! SDL owns the surface and input devices. A single Rattle child owns the mounted UI.
 mod editing;
 pub mod frames;
+mod wake;
 use frames::{Frames, Result};
 use rattle_native::desktop::drawing::{Canvas, Pixels};
 use sdl3::{
@@ -167,7 +168,7 @@ fn table_paste(text: &str) -> String {
     }
 }
 
-fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
+fn show(child: &mut Child, bundle: &[u8], channel: wake::Channel) -> Result<()> {
     let mut input = child.stdin.take().ok_or("missing producer input")?;
     input.write_all(bundle)?;
     let mut frames = Frames::open(
@@ -187,6 +188,12 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
         .position_centered()
         .build()?;
     let mut events = sdl.event_pump()?;
+    let relay = channel.start(&sdl);
+    // An absolute watchdog covers dropped hints and a saturated SDL queue.
+    let interval = Duration::from_millis(if relay.is_some() { 100 } else { 16 });
+    if relay.is_some() {
+        eprintln!("query notifications enabled");
+    }
     let mut pressed = None;
     let mut queued = None;
     let text = video.text_input();
@@ -241,7 +248,6 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
         // Poll only during a query. An absolute deadline also handles a
         // continuous stream of motion events without starving the result.
         let mut event = if frames.query_pending {
-            let interval = Duration::from_millis(16);
             let deadline = *poll_at.get_or_insert_with(|| Instant::now() + interval);
             let remaining = deadline.saturating_duration_since(Instant::now());
             let event = if remaining.is_zero() {
@@ -251,7 +257,9 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                     .take()
                     .or_else(|| events.wait_event_timeout(remaining.max(Duration::from_millis(1))))
             };
-            let Some(event) = event else {
+            let via = if event.is_some() { "notify" } else { "poll" };
+            let Some(event) = event.filter(|e| !relay.as_ref().is_some_and(|r| r.matches(e)))
+            else {
                 writeln!(input, "poll")?;
                 poll_at = Some(Instant::now() + interval);
                 if !frames.waiting()? {
@@ -259,7 +267,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                         .next_frame(Some(&mut input))?
                         .ok_or("missing query frame")?;
                     let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
-                    eprintln!("query state {state} pixels {copied}");
+                    eprintln!("query state {state} pixels {copied} via {via}");
                 }
                 continue;
             };
@@ -503,7 +511,8 @@ fn main() -> Result<()> {
     if bundle.len() as u64 > MAX_BYTES {
         return Err("oversized bundle".into());
     }
-    let mut child = Command::new(producer)
+    let mut command = Command::new(producer);
+    command
         .arg("--live")
         .arg(bundle.len().to_string())
         .arg("--metrics")
@@ -513,10 +522,10 @@ fn main() -> Result<()> {
         .args(disabled)
         .args(&scroll_area)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
+        .stdout(Stdio::piped());
+    let (mut child, channel) = wake::spawn(command)?;
     // Closing the request pipe ends the Rattle loop, including on SDL errors.
-    let result = show(&mut child, &bundle);
+    let result = show(&mut child, &bundle, channel);
     let status = child.wait()?;
     result?;
     if !status.success() {

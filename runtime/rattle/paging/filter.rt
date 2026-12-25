@@ -8,6 +8,7 @@ unsafe extern "C" {
     fn paged_watch(db: *mut std::ffi::c_void, generation: u64);
     fn paged_unwatch(db: *mut std::ffi::c_void, generation: u64);
     fn paged_invalidate(generation: u64);
+    fn paged_wake();
 }
 
 #[derive(Clone)]
@@ -154,7 +155,10 @@ impl Search {
             if !state.closed && generation == state.generation {
                 state.reply = Some((generation, result));
                 drop(state);
-                if schema.is_some() { eprintln!("query ready {}", generation); }
+                if schema.is_some() {
+                    unsafe { paged_wake(); }
+                    eprintln!("query ready {}", generation);
+                }
             } else {
                 drop(state);
                 let reason = match result {

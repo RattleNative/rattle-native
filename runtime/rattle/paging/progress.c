@@ -4,6 +4,28 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <limits.h>
+#include <sys/socket.h>
+
+// The software producer sets this once, before spawning the reader.
+// A missing or congested socket must never delay a reply or send SIGPIPE.
+static int wake_fd = -1;
+
+void paged_enable_wake(void) {
+    const char *raw = getenv("RTN_QUERY_FD");
+    if (!raw || *raw < '0' || *raw > '9') return;
+    char *end;
+    long fd = strtol(raw, &end, 10);
+    if (*end || fd < 3 || fd > INT_MAX) return;
+    if (send((int)fd, "!", 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1)
+        wake_fd = (int)fd;
+}
+
+void paged_wake(void) {
+    if (wake_fd >= 0)
+        (void)send(wake_fd, "+", 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+}
 
 static _Atomic uint64_t latest;
 

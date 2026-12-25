@@ -95,6 +95,7 @@ def exercise(proc):
     trace = log.read_text()
     assert "query applied " in trace and "query state " in trace and "query joined" in trace, trace
     assert "query failed " not in trace, trace
+    assert "query notifications enabled" in trace and "via notify" in trace, trace
     print(f"PASS {name} table, {len(events) + copies} events, matching pixels and clean child exit")
 
 
@@ -277,6 +278,41 @@ def reopen():
     print("PASS reopened column layout and Ctrl+Shift+R reset")
 
 
+def fallback():
+    # An old producer ignores the socket. A broken one negotiates support
+    # but never delivers a completion. Both must eventually display the page.
+    for negotiate in (False, True):
+        wrapper = run / "no-wake"
+        wrapper.write_text("#!/usr/bin/env bash\nset -eu\n" +
+                           ('printf "!" >&"$RTN_QUERY_FD"\n' if negotiate else "") +
+                           'unset RTN_QUERY_FD\nexec "$BOOK_DEMO" "$@"\n')
+        wrapper.chmod(0o700)
+        path = run / ("watchdog.log" if negotiate else "legacy.log")
+        with (fixtures / "book-grid.rshb").open("rb") as src, path.open("wb") as output:
+            proc = subprocess.Popen([run / "rattle-window", wrapper], stdin=src, stderr=output,
+                                    env=dict(os.environ, BOOK_DEMO=str(fixtures / "book-demo")))
+            try:
+                for _ in range(100):
+                    if "ready state" in path.read_text():
+                        break
+                    time.sleep(.05)
+                key("End")
+                for _ in range(100):
+                    if "via poll" in path.read_text():
+                        break
+                    time.sleep(.05)
+                trace = path.read_text()
+                assert ("query notifications enabled" in trace) == negotiate, trace
+                assert "page 99992 100000 " in trace and "via poll" in trace, trace
+                send("swaymsg", "-q", f"[pid={proc.pid}] kill")
+                assert proc.wait(timeout=5) == 0 and "query joined" in path.read_text()
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+    print("PASS legacy polling and lost notification recovery")
+
+
 # Keep input devices connected across individual key and pointer injections.
 keyboard = subprocess.Popen(["wtype", "-s", "120000"])
 pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
@@ -289,6 +325,8 @@ try:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5)
+    if name == "book":
+        fallback()
     if name == "portfolio":
         reopen()
 finally:

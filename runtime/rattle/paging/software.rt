@@ -352,6 +352,8 @@ fn draw() -> Checked<()> {
     view.resize(840, 600)?;
     layout.remember(&view);
     if let Some(search) = search {
+        unsafe extern "C" { fn paged_enable_wake(); }
+        unsafe { paged_enable_wake(); }
         let worker = Arc::clone(&search);
         let handle = std::thread::Builder::new().spawn(move || worker.serve(&copy, &format, visible, Some(schema)))
             .map_err(|_| "cannot start query worker")?;
