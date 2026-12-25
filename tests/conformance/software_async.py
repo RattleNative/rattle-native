@@ -306,6 +306,26 @@ with table("replace-count", "scan") as v:
     assert "query applied 1" not in v.log.read_text()
 
 
+# Two Unicode characters always use literal search. Without a ready index,
+# the longer term must take that same path. A hit beyond the retained rows
+# contributes to the count and is still reachable in either direction.
+literal_db = out / "literal.sqlite3"
+with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(literal_db)) as db:
+    src.backup(db)
+    db.execute("UPDATE records SET f0_day='Été 地圖' WHERE position % 3 = 0")
+    assert not db.execute("SELECT 1 FROM rsh_fts_ready WHERE source='records'").fetchone()
+    db.commit()
+with table("first-literal", session=True, source=literal_db) as v:
+    for term in ["ÉT", "ÉTÉ 地圖"]:
+        v.send("tab", "edit select", "edit commit " + term, "edit submit")
+        assert " · FTS5" not in v.settle()
+        expected = records[::3]
+        assert f"page 0 {len(expected)} 18 0" in v.log.read_text()
+        for action, first in [("home", 0), ("pagedown", 6), ("pagedown", 12),
+                              ("end", len(expected) - 6), ("home", 0)]:
+            moved(v, action, expected, first)
+
+
 # Exercise the query worker with signed values outside the editor's range.
 # Direct writes invalidate index readiness even for numeric-only changes.
 signed = out / "signed.sqlite3"
@@ -347,6 +367,9 @@ with table("malformed", session=True, source=broken) as v:
     v.send(*rule(500, "<30"))
     assert "invalid: SQLite store" in v.settle() and v.rows(3) == before
     assert "Clear (" not in v.frame
+    # A full first block cannot hide a later decoding error.
+    v.send("tab", "edit commit Day", "edit submit")
+    assert "invalid: SQLite store" in v.settle() and v.rows(3) == before
     # Direct updates clear FTS readiness. A literal scan must still
     # encounter the bad row. A clean, unfiltered first page can recover.
     v.send("tab", "edit commit Systems 01", "edit submit", *rule(500, "<30"))

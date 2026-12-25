@@ -234,6 +234,10 @@ impl Filter {
     }
 }
 
+// A count can retain its first block and must still visit every row.
+#[derive(Clone, Copy)]
+enum ScanUntil { End, Page, Rank(u64) }
+
 #[derive(Default)]
 struct Scan {
     total: usize,
@@ -244,9 +248,16 @@ struct Scan {
 }
 
 impl Scan {
+    fn count(&self, indexed: bool) -> Count {
+        Count { total: self.total, indexed, last_id: self.last_id, max_stride: self.max_stride }
+    }
+
     // Count from the same ordered SQL candidates that refills will read.
-    fn accept(&mut self, id: u64, target: u64, stride: usize) -> bool {
-        if id == target { self.rank = Some(self.total); return false; }
+    fn accept(&mut self, id: u64, until: ScanUntil, stride: usize) -> bool {
+        if matches!(until, ScanUntil::Rank(target) if id == target) {
+            self.rank = Some(self.total);
+            return false;
+        }
         self.max_stride = self.max_stride.max(stride);
         self.last_id = Some(id);
         self.total += 1;
@@ -438,10 +449,16 @@ impl Store {
         let store = page.source();
         if !store.filters.is_empty() || store.order != "position" { return Ok(None); }
         let query = text.trim().to_lowercase();
-        if !use_index(store.indexed, &query) { return Ok(None); }
+        if query.is_empty() { return Ok(None); }
         store.check()?;
+        let capacity = crate::cache::block_capacity(visible);
+        if !use_index(store.indexed, &query) {
+            let result = store.scan(&query, 0, capacity, ScanUntil::End)?;
+            let plan = page.initial_plan(result.count(false));
+            return Ok(Some(page.validate_rows(text, plan, result.rows)?));
+        }
         let term = phrase(&query);
-        let (total, ids) = store.count_matches(&term, crate::cache::block_capacity(visible))?;
+        let (total, ids) = store.count_matches(&term, capacity)?;
         let plan = page.initial_plan(Count { total, indexed: true, last_id: None, max_stride: 0 });
         let size = plan.bounds().1;
         if size == 0 { return Ok(Some(page.validate_rows(text, plan, Vec::new())?)); }
@@ -458,7 +475,7 @@ impl Store {
         } else {
             store.candidates(select, Some(&term), true, false, None, &suffix)?
         };
-        let rows = store.collect(stmt, &query, true, 0, size, 0)?.rows;
+        let rows = store.collect(stmt, &query, true, 0, size, ScanUntil::Page)?.rows;
         Ok(Some(page.validate_rows(text, plan, rows)?))
     }
 
@@ -467,7 +484,7 @@ impl Store {
     pub fn rank(&self, text: &str, id: u64) -> Checked<Option<usize>> {
         if id == 0 { return Ok(None); }
         let query = text.trim().to_lowercase();
-        if !self.filters.is_empty() { return Ok(self.scan(&query, 0, 0, id)?.rank); }
+        if !self.filters.is_empty() { return Ok(self.scan(&query, 0, 0, ScanUntil::Rank(id))?.rank); }
         if query.is_empty() && self.order == "position" {
             return Ok(Some(self.db.scalar("SELECT position FROM records WHERE id=?1", Some(&id.to_string()))?));
         }
@@ -485,7 +502,7 @@ impl Store {
             }
             return Ok(None);
         }
-        Ok(self.scan(&query, 0, 0, id)?.rank)
+        Ok(self.scan(&query, 0, 0, ScanUntil::Rank(id))?.rank)
     }
 
     // Seek from an existing row in this result. Compare each key in its
@@ -529,7 +546,7 @@ impl Store {
         let stmt = store.candidates(&store.schema.select, indexed.then_some(term.as_str()),
             sorted_stream || pushed, pushed, boundary, &suffix)?;
         if let Some(id) = edge { stmt.bind_int(2, id as i64)?; }
-        let mut rows = store.collect(stmt, &query, indexed, if stream { skip } else { 0 }, size, 0)?.rows;
+        let mut rows = store.collect(stmt, &query, indexed, if stream { skip } else { 0 }, size, ScanUntil::Page)?.rows;
         if skip == 0 && edge.is_some() && rows.first().map(|r| r.id) != edge { return Err("invalid: page boundary"); }
         if reverse { rows.reverse(); }
         page.validate_rows(text, plan, rows)
@@ -537,13 +554,13 @@ impl Store {
 
     // Stream the literal fallback one record at a time. SQLite lower() only
     // handles ASCII. Use Rattle's Unicode mapping for the full text body.
-    fn scan(&self, query: &str, start: usize, size: usize, target: u64) -> Checked<Scan> {
+    fn scan(&self, query: &str, start: usize, size: usize, until: ScanUntil) -> Checked<Scan> {
         let indexed = use_index(self.indexed, query);
         let term = phrase(query);
         let term = indexed.then_some(term.as_str());
         let pushed = self.push_numbers()?;
         let stream = self.needs_scan(query, indexed, pushed);
-        if !stream && size == 0 && target == 0 {
+        if !stream && size == 0 && matches!(until, ScanUntil::End) {
             let stmt = self.candidates("SELECT count(*) FROM records", term, true, pushed, None, "")?;
             if !stmt.next()? { return Err(INVALID); }
             return Ok(Scan { total: stmt.integer(0)?, ..Scan::default() });
@@ -570,7 +587,7 @@ impl Store {
                 for (i, needle) in terms.iter().enumerate() {
                     if !stmt.text(i as i32 + 1)?.to_lowercase().contains(*needle) { continue 'records; }
                 }
-                if !result.accept(stmt.integer(0)? as u64, target, stride) { break; }
+                if !result.accept(stmt.integer(0)? as u64, until, stride) { break; }
                 stride = 0;
             }
             return Ok(result);
@@ -578,10 +595,10 @@ impl Store {
         if !stream { suffix.push_str(&format!(" LIMIT {} OFFSET {}", size, start)); }
         let stmt = self.candidates(&self.schema.select, term, pushed, pushed, None, &suffix)?;
         let start = if stream { start } else { 0 };
-        self.collect(stmt, query, indexed, start, size, target)
+        self.collect(stmt, query, indexed, start, size, until)
     }
 
-    fn collect(&self, stmt: Statement, query: &str, indexed: bool, start: usize, size: usize, target: u64) -> Checked<Scan> {
+    fn collect(&self, stmt: Statement, query: &str, indexed: bool, start: usize, size: usize, until: ScanUntil) -> Checked<Scan> {
         let mut result = Scan::default();
         let mut stride = 0;
         'records: while stmt.next()? {
@@ -591,11 +608,11 @@ impl Store {
                 if !filter.matches(&row.data)? { continue 'records; }
             }
             if indexed || query.is_empty() || self.schema.body(&row.data).contains(query) {
-                if !result.accept(row.id, target, stride) { break; }
+                if !result.accept(row.id, until, stride) { break; }
                 stride = 0;
-                if result.total > start && size > 0 {
+                if result.total > start && result.rows.len() < size {
                     result.rows.push(row);
-                    if result.rows.len() == size { break; }
+                    if result.rows.len() == size && matches!(until, ScanUntil::Page) { break; }
                 }
             }
         }
@@ -631,8 +648,7 @@ impl Source for Store {
     fn count(&self, query: &str) -> Checked<Count> {
         let indexed = use_index(self.indexed, query);
         if !self.filters.is_empty() || (!query.is_empty() && !indexed) {
-            let result = self.scan(query, 0, 0, 0)?;
-            return Ok(Count { total: result.total, indexed, last_id: result.last_id, max_stride: result.max_stride });
+            return Ok(self.scan(query, 0, 0, ScanUntil::End)?.count(indexed));
         }
         let total = if query.is_empty() {
             self.db.scalar("SELECT count(*) FROM records", None)?
@@ -643,7 +659,7 @@ impl Source for Store {
     }
     fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Record>>> {
         let term = phrase(query);
-        if !self.filters.is_empty() { return Ok(self.scan(query, start, size, 0)?.rows); }
+        if !self.filters.is_empty() { return Ok(self.scan(query, start, size, ScanUntil::Page)?.rows); }
         let stmt = if query.is_empty() && self.order != "position" {
             self.db.prepare(&format!("{} ORDER BY {} LIMIT ?2 OFFSET ?1", self.schema.select, self.order), None)?
         } else if query.is_empty() {
@@ -652,7 +668,7 @@ impl Source for Store {
         } else if use_index(self.indexed, query) {
             self.db.prepare(&format!("{} WHERE id IN ({}) ORDER BY {} LIMIT ?2 OFFSET ?3", self.schema.select, MATCH, self.order), Some(&term))?
         } else {
-            return Ok(self.scan(query, start, size, 0)?.rows);
+            return Ok(self.scan(query, start, size, ScanUntil::Page)?.rows);
         };
         unsafe {
             if sqlite3_bind_int64(stmt.raw, if query.is_empty() { 1 } else { 3 }, start as i64) != 0
