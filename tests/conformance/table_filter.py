@@ -1,0 +1,144 @@
+"""Compare cold and repeated filter queries on synthetic Book session copies."""
+import argparse
+from contextlib import closing
+import csv
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).parent))
+from table_paging import Table, cpu, describe, digest, header, rule, timeout
+
+
+def cases(db):
+    # Independent oracle for the fixture. Its only Book 0 matches are titles.
+    steps = [
+        ("search", ["tab", "edit commit Book 0"], 0, False, False),
+        ("first-number", rule(730, ">=10"), 10, False, False),
+        ("narrow", rule(730, ">=95"), 95, False, False),
+        ("wide", rule(730, ">=10"), 10, False, False),
+        ("sorted", header(200, "-shift"), 10, True, False),
+        ("mixed", rule(560, "aDa"), 10, True, True),
+        ("mixed-narrow", rule(730, ">=95"), 95, True, True),
+        ("mixed-wide", rule(730, ">=10"), 10, True, True),
+        ("empty", rule(730, ">5000"), 5001, True, True),
+    ]
+    for name, events, minimum, ordered, author in steps:
+        where = "FROM records WHERE f2_title LIKE 'Book 0%' AND f1_pages>=?"
+        if author:
+            where += " AND f0_author='Ada'"
+        order = "f1_pages DESC,f2_title,position" if ordered else "position"
+        count, = db.execute("SELECT count(*) " + where, (minimum,)).fetchone()
+        rows = db.execute("SELECT id,f2_title,f0_author,f1_pages " + where +
+                          " ORDER BY " + order + " LIMIT 8", (minimum,)).fetchall()
+        yield name, events, count, [tuple(map(str, r)) for r in rows]
+
+
+def settle(view, reader):
+    assert "query-pending" in view.frame
+    while "query-pending" in view.frame:
+        assert reader.recv(1) == b"+"
+        view.send("poll")
+
+
+def exercise(run, exe, log, steps):
+    bundle = (run / "book-grid.rshb").read_bytes()
+    reader, writer = socket.socketpair()
+    samples = []
+    with reader, writer, tempfile.TemporaryDirectory(dir=log.parent) as work, log.open("wb") as trace:
+        cmd = [exe, run / "viewer/table/books.sqlite3", (run / "index-format.txt").read_text().strip(),
+               Path(work) / "edit", "--async-queries", "--live", str(len(bundle))]
+        env = dict(os.environ, RTN_QUERY_FD=str(writer.fileno()))
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=trace,
+                                env=env, pass_fds=(writer.fileno(),))
+        try:
+            signal.alarm(90)
+            writer.close()
+            proc.stdin.write(bundle)
+            proc.stdin.flush()
+            view = Table(proc, log)
+            assert reader.recv(1) == b"!"
+            for name, events, count, expected in steps:
+                if name == "sorted":
+                    for _ in range(2):
+                        view.send(*header(730))
+                        settle(view, reader)
+                view.send(*events[:-1])
+                offset = log.stat().st_size
+                start = time.perf_counter_ns()
+                view.send(events[-1])
+                settle(view, reader)
+                elapsed = time.perf_counter_ns() - start
+                assert view.rows() == expected, (name, view.rows(), expected)
+                lines = log.read_bytes()[offset:].decode().splitlines()
+                page = [s for s in lines if s.startswith("page ")][-1]
+                assert page.startswith(f"page 0 {count} ") and page.endswith(" 1"), lines
+                applied, = [s.split()[2] for s in lines if s.startswith("query applied ")]
+                ns, = [int(s.split()[3]) for s in lines if s.startswith(f"worker ns {applied} ")]
+                samples.append(dict(case=name, matches=count, frame_ms=elapsed/1e6, cpu_ms=ns/1e6))
+                if name == "search":
+                    view.send("edit submit")
+            proc.stdin.close()
+            assert proc.wait(timeout=5) == 0 and "query joined" in log.read_text()
+        finally:
+            signal.alarm(0)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+    return samples
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixtures", type=Path)
+    parser.add_argument("observer", type=Path)
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--rounds", type=int, default=6)
+    args = parser.parse_args()
+    if not 1 <= args.rounds <= 50:
+        parser.error("expected 1–50 rounds")
+    signal.signal(signal.SIGALRM, timeout)
+    run = args.fixtures.resolve()
+    books = run / "viewer/table/books.sqlite3"
+    original = digest(books)
+    out = Path(tempfile.mkdtemp(prefix="filters.", dir=run))
+    print("Filter evidence:", out, flush=True)
+    with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
+        steps = list(cases(db))
+    builds = {"current": args.observer.resolve()}
+    if args.baseline:
+        builds["baseline"] = args.baseline.resolve()
+    summary = dict(books=original, rounds=args.rounds, sqlite=sqlite3.sqlite_version,
+                   observers={k: digest(v) for k, v in builds.items()}, cases={})
+    rows = []
+    with (out / "events.csv").open("w") as stream:
+        writer = csv.DictWriter(stream, fieldnames="trial build busy_pct case matches frame_ms cpu_ms".split())
+        writer.writeheader()
+        for trial in range(args.rounds):
+            for name in (reversed(builds) if trial % 2 else builds):
+                tick, idle = cpu()
+                results = exercise(run, builds[name], out / f"{name}-{trial}.log", steps)
+                end, rest = cpu()
+                busy = round(100 * (1 - (rest - idle) / max(1, end - tick)), 2)
+                for sample in results:
+                    rows.append(dict(trial=trial, build=name, busy_pct=busy, **sample))
+                    writer.writerow(rows[-1])
+                stream.flush()
+    assert digest(books) == original
+    for case, _, _, _ in steps:
+        for name in builds:
+            group = [r for r in rows if r["build"] == name and r["case"] == case]
+            summary["cases"][f"{case}/{name}"] = {
+                k: describe([r[k] for r in group]) for k in ("frame_ms", "cpu_ms")}
+    (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
