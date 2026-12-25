@@ -36,7 +36,7 @@ def exercise(fixtures, run, command, wait_for, capture):
         image = run / "probe/desktop" if gate else run / "desktop"
         ime = subprocess.Popen([run / "ime", run], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         assert ime.stdout.readline() == "ready\n"
-        env = dict(os.environ, PAGED_PROBE=gate)
+        env = dict(os.environ, PAGED_PROBE="queued" if name == "submit" else gate)
         if name == "version":
             env["PAGED_RELEASE_ON_INPUT"] = "1"
         with log.open("wb") as output:
@@ -91,6 +91,32 @@ def exercise(fixtures, run, command, wait_for, capture):
                 wait("filter applied 2")
                 wait("frame ", offset)
                 check("select=7", "query=Book 0000")
+            elif name == "submit":
+                # The first scan stays paused until Escape. Exercise real
+                # Enter on its queued replacement, including IME preedit.
+                edit("ook")
+                wait("draft 2 4 0")
+                draft = picture("draft")
+                offset = len(log.read_text().splitlines())
+                ime.stdin.write("pni\n")
+                ime.stdin.flush()
+                wait("present 0 64 840 72", offset)
+                composing = picture("composing")
+                assert composing != draft
+                command("wtype", "-s", "50", "-k", "Return", "-s", "50")
+                assert "filter expedited" not in log.read_text()
+                assert composing == picture("still-composing")
+                offset = len(log.read_text().splitlines())
+                ime.stdin.write("p\n")
+                ime.stdin.flush()
+                wait("present 0 64 840 72", offset)
+                assert draft == picture("confirmed-draft")
+                command("wtype", "-s", "50", "-k", "Return", "-k", "Return", "-s", "50")
+                wait("filter expedited 2")
+                command("wtype", "-s", "50", "-k", "Escape", "-s", "50")
+                wait("filter cancelled 3")
+                assert log.read_text().splitlines().count("filter expedited 2") == 1
+                assert baseline == picture("cancelled")
             elif name == "cancel":
                 command("wtype", "-s", "50", "-k", "Escape", "-s", "50")
                 wait("filter cancelled 2")
@@ -162,6 +188,6 @@ def exercise(fixtures, run, command, wait_for, capture):
             ime.wait(timeout=5)
 
     for name, gate in [("supersede", "scan"), ("late", "reply"), ("selection", "reply"),
-                       ("cancel", "scan"), ("failure", ""), ("version", "reply"), ("close", "scan")]:
+                       ("cancel", "scan"), ("submit", "scan"), ("failure", ""), ("version", "reply"), ("close", "scan")]:
         scenario(name, gate)
     assert sha256(source.read_bytes()).digest() == original

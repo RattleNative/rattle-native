@@ -223,6 +223,13 @@ fn session(window: Handle, view: &mut View, full: bool, mut queue: Option<queue:
                 view.page.as_mut().unwrap().update(&view.query, delta)?;
             }
             UP | DOWN => view.navigate(event == DOWN)?,
+            ffi::ACTIVATE if view.searching => {
+                if view.preedit.is_empty() {
+                    if let Some(generation) = view.pending {
+                        if view.search.expedite(generation) { println!("filter expedited {}", generation); }
+                    }
+                }
+            }
             ffi::ACTIVATE => view.begin_cell(window)?,
             ffi::PASTE | UNDO | REDO if view.editable && !view.searching => {
                 pressed = None;
