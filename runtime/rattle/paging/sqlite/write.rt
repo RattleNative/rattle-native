@@ -1,7 +1,7 @@
 // Batch editor. The source stays read-only. Only a new destination
 // directory can acquire a writer, and edits require a loaded snapshot.
 use super::{Schema, Store, Connection, Statement, Handle, Source, Checked, INVALID, CHANGED,
-    sqlite3_open_v2, sqlite3_bind_int64, sqlite3_bind_text, null, null_mut};
+    sqlite3_open_v2, sqlite3_bind_text, null, null_mut};
 use crate::{cache::{Cache, Row}, table::{Column, Table}};
 
 unsafe extern "C" {
@@ -64,10 +64,6 @@ impl Statement<'_> {
         Ok(())
     }
 
-    fn bind_int(&self, index: i32, n: i64) -> Checked<()> {
-        if unsafe { sqlite3_bind_int64(self.raw, index, n) } != 0 { return Err(INVALID); }
-        Ok(())
-    }
 }
 
 fn parse(col: &Column, text: &str) -> Checked<String> {

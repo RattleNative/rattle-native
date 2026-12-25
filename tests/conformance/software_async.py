@@ -30,13 +30,13 @@ signal.signal(signal.SIGALRM, timeout)
 
 
 @contextmanager
-def table(label, probe=None, session=False, sorted_minutes=False, wake=None):
+def table(label, probe=None, session=False, sorted_minutes=False, wake=None, source=None):
     bundle = (run / ("session-grid.rshb" if session else "book-grid.rshb")).read_bytes()
     if sorted_minutes:
         bundle = bundle.replace(b"sessions search|", b"sessions search - minutes asc|")
     exe = run / ("query-probe/desktop" if probe else "book-software")
     log = out / (label + ".log")
-    args = [exe, study if session else books, version, out / label, "--layout-dir", out / label,
+    args = [exe, source or (study if session else books), version, out / label, "--layout-dir", out / label,
             "--async-queries", "--live", str(len(bundle))]
     env = dict(os.environ, PAGED_PROBE=probe or "")
     env.pop("RTN_QUERY_FD", None)
@@ -220,6 +220,78 @@ def moved(view, command, expected, first):
     visible = 8 if width == 4 else 6
     assert view.rows(width) == [tuple(map(str, row)) for row in expected[first:first + visible]]
     assert f"{first + 1}–{first + visible} of {len(expected)}" in view.frame
+
+
+# Exercise the query worker with signed values outside the editor's range.
+# Direct writes invalidate index readiness even for numeric-only changes.
+signed = out / "signed.sqlite3"
+values = [-(2**63), -1, 0, 1, 2**63 - 1]
+with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(signed)) as db:
+    src.backup(db)
+    db.executemany("UPDATE records SET f1_minutes=? WHERE position=?",
+                   [(value, i) for i, value in enumerate(values)])
+    db.commit()
+    signed_rows = db.execute("SELECT f2_subject,f1_minutes,id FROM records ORDER BY position").fetchall()
+
+with table("signed", session=True, source=signed) as v:
+    for literal, indices in [("=-9223372036854775808", [0]), ("< 0", [0, 1]), ("<=-1", [0, 1]),
+                             ("0", [2]), (">=9223372036854775807", [4]), ("> 97", [4]),
+                             ("!= -1", [0, 2, 3, 4, 5, 6])]:
+        v.send(*rule(500, literal))
+        v.settle()
+        assert v.rows(3) == [tuple(map(str, signed_rows[i])) for i in indices], literal
+    before = v.rows(3)
+    for bad in ["9223372036854775808", "<-9223372036854775809", "0 OR 1=1"]:
+        assert "Use an integer" in v.send(*rule(500, bad))
+        assert "query-pending" not in v.frame and v.rows(3) == before
+        v.send("clear")
+    v.send(*rule(700, ">=880"), *rule(500, "<0"))
+    v.settle()
+    assert v.rows(3) == [tuple(map(str, r)) for r in signed_rows[:2]]
+
+
+# A malformed offscreen text value used to fail the streaming count, even
+# when the numeric rule excluded that row. It must still veto publication.
+broken = out / "bad-field.sqlite3"
+with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(broken)) as db:
+    src.backup(db)
+    db.execute("UPDATE records SET f2_subject=char(10) WHERE position=72")
+    assert not db.execute("SELECT 1 FROM rsh_fts_ready WHERE source='records'").fetchone()
+    db.commit()
+with table("malformed", session=True, source=broken) as v:
+    before = v.rows(3)
+    v.send(*rule(500, "<30"))
+    assert "invalid: SQLite store" in v.settle() and v.rows(3) == before
+    assert "Clear (" not in v.frame
+    # Direct updates clear FTS readiness. A literal scan must still
+    # encounter the bad row. A clean, unfiltered first page can recover.
+    v.send("tab", "edit commit Systems 01", "edit submit", *rule(500, "<30"))
+    assert "invalid: SQLite store" in v.settle() and v.rows(3) == before
+    v.send(*header(500))
+    assert "▲" in v.settle() and v.rows(3) == before
+
+
+with table("cancel-validation", "scan") as v:
+    v.send(*rule(730, ">=10"))
+    v.wait("paused scan")
+    v.send(*rule(730, ">=95"))
+    v.settle()
+    assert "query discarded 1 SQLite interrupted" in v.log.read_text()
+    assert "1–8 of 5000" in v.frame and v.rows()[0][1] == "Book 000095"
+
+
+with table("unicode-numbers") as v:
+    v.send("tab", "edit commit Book 0", "edit submit", *header(730), *header(200, "-shift"),
+           *rule(730, "=0"), *rule(560, 'ÉTÉ 地圖 "or" 100%_'))
+    v.settle()
+    with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
+        matches = db.execute("""SELECT id,f2_title,f0_author,f1_pages FROM records
+            WHERE f2_title LIKE 'Book 0%' AND f1_pages=0 AND f0_author=?
+            ORDER BY f1_pages,f2_title,position""", ('Été 地圖 "OR" 100%_',)).fetchall()
+    assert len(matches) == 99 and " · FTS5" in v.frame
+    moved(v, "end", matches, 91)
+    moved(v, "pageup", matches, 83)
+    moved(v, "home", matches, 0)
 
 
 with table("keyset-ties") as v:
