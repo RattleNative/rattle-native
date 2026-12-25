@@ -47,10 +47,25 @@ def header(x, modifier=None):
             assert hold.wait(timeout=3) == 0
 
 
-def combined(log, proc):
+def combined(log, proc, mode, trial, output):
     type_keys("-k", "Tab")
-    type_keys("Book 0")
-    type_keys("-k", "Return")
+    offset = log.stat().st_size
+    tick, idle = cpu()
+    # Keep the last edit and Enter in one burst, inside the quiet period.
+    # Measure from SDL's last key-down through the applied page, excluding
+    # the intermediate frame that only closes the editor.
+    type_keys("Book 0", "-s", "20", "-k", "Return")
+    lines, stamp, end = wait_for_page(log, proc, offset, "query applied ")
+    ticks, rest = cpu()
+    busy = round(100 * (1 - (rest - idle) / max(1, ticks - tick)), 1)
+    start = [int(s.split()[2]) for s in lines if s.startswith("input key ")][-1]
+    generation = [s.split()[2] for s in lines if s.startswith("query queued ")][-1]
+    applied, = [i for i, s in enumerate(lines) if s.startswith("query applied ")]
+    assert lines[applied] == f"query applied {generation}" and "page 0 99999 24 1" in lines[applied:]
+    assert start <= end and start <= stamp, lines
+    via, = [s.split()[-1] for s in lines[applied:] if s.startswith("query state ")]
+    output.writerow([mode, trial, "search", "Return", via, round((stamp - start) / 1e6, 3),
+                     round((end - start) / 1e6, 3), busy, os.getloadavg()[0]])
     header(521)
     header(521)
     header(143, "Shift")
@@ -144,7 +159,7 @@ def session(mode, trial, output):
                 raise TimeoutError(log)
             for case, count in [("position", 100000), ("combined", 90000)]:
                 if case == "combined":
-                    combined(log, proc)
+                    combined(log, proc, mode, trial, output)
                 assert ("query notifications enabled" in log.read_text()) == (mode != "poll")
                 for repeat in range(3):
                     tick, idle = cpu()
@@ -192,12 +207,14 @@ summary = dict(rounds=rounds, cpus=os.cpu_count(), books=original, bundle=digest
                watchdog=sum(r["mode"] != "poll" and r["via"] == "poll" for r in rows), cases={})
 if control == "baseline":
     summary["baseline"] = digest(run / "book-software")
-for case in ("position", "combined"):
-    for device, commands in [("key", ("Home", "End")), ("wheel", ("-1200", "1200"))]:
+for case in ("position", "combined", "search"):
+    devices = [("key", ("Return",))] if case == "search" else [
+        ("key", ("Home", "End")), ("wheel", ("-1200", "1200"))]
+    for device, commands in devices:
         for mode in modes:
             samples = sorted(float(r["present_ms"]) for r in rows
                              if r["case"] == case and r["command"] in commands and r["mode"] == mode)
-            assert len(samples) == rounds * 4
+            assert len(samples) == rounds * (1 if case == "search" else 4)
             summary["cases"][f"{case}/{device}/{mode}"] = dict(
                 n=len(samples), median_ms=round(statistics.median(samples), 3),
                 p95_ms=samples[math.ceil(len(samples) * .95) - 1])
