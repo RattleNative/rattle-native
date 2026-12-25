@@ -2,9 +2,22 @@
 # Opt-in Linux timing harness. Use the synthetic paged.sh --software directory.
 set -euo pipefail
 fixtures=$(realpath "${1:?expected the paged software evidence directory}")
+control=poll
+if [[ -n ${3:-} ]]; then
+    baseline=$(realpath "$3")
+    test -x "$baseline"
+    control=baseline
+fi
 cd "$(dirname "$0")/../.."
 run=$(mktemp -d "$PWD/out/table-latency.XXXXXX")
 echo "Latency evidence: $run"
+if [[ $control == baseline ]]; then
+    # Reuse the same launcher, bundle, index format and synthetic source.
+    # Both producers still get independent session databases.
+    cp "$fixtures/book-demo" "$run/"
+    ln -s "$baseline" "$run/book-software"
+    ln -s "$fixtures/viewer" "$fixtures/index-format.txt" "$run/"
+fi
 xml=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/presentation-time/presentation-time.xml
 wayland-scanner client-header "$xml" "$run/presentation.h"
 wayland-scanner private-code "$xml" "$run/presentation.c"
@@ -22,4 +35,4 @@ export RTN_TABLE_LAYOUT_DIR="$run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
 source tests/compositor.sh
 swaymsg -q 'output HEADLESS-1 mode 840x600'
-python3 -BI ../../tests/conformance/table_latency.py "$fixtures" "$run" "${2:-5}"
+python3 -BI ../../tests/conformance/table_latency.py "$fixtures" "$run" "${2:-5}" "$control"

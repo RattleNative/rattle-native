@@ -16,6 +16,9 @@ from software_driver import header as sort_header, rule
 
 fixtures, run = map(Path, sys.argv[1:3])
 rounds = int(sys.argv[3])
+control = sys.argv[4] if len(sys.argv) > 4 else "poll"
+assert control in ("poll", "baseline")
+modes = (control, "notify")
 assert 1 <= rounds <= 50
 assert Path(os.environ["XDG_RUNTIME_DIR"]) == run == Path(os.environ["SWAYSOCK"]).parent
 assert os.environ["WAYLAND_DISPLAY"] == "wayland-1" and "WAYLAND_SOCKET" not in os.environ
@@ -44,7 +47,7 @@ def header(x, modifier=None):
             assert hold.wait(timeout=3) == 0
 
 
-def combined():
+def combined(log, proc):
     type_keys("-k", "Tab")
     type_keys("Book 0")
     type_keys("-k", "Return")
@@ -54,7 +57,11 @@ def combined():
     for x, term in [(521, ">=10"), (400, "Ada")]:
         header(x, "ctrl")
         type_keys(term)
+        offset = log.stat().st_size
         type_keys("-k", "Return")
+        # A slow count can outlive the next input. Wait for the filter's
+        # own committed page before opening another draft or measuring.
+        wait_for_page(log, proc, offset, "query applied ")
 
 
 def check_pixels(case, folder):
@@ -78,6 +85,26 @@ def check_pixels(case, folder):
     assert subprocess.check_output(["magick", image, "-depth", "8", "RGB:-"], timeout=5) == expected, image
 
 
+def wait_for_page(log, proc, offset, marker):
+    # Ignore feedback for any loading frame. Match the submitted frame
+    # after the requested page was installed, even if feedback runs inline.
+    for _ in range(500):
+        with log.open("rb") as trace:
+            trace.seek(offset)
+            lines = trace.read().rpartition(b"\n")[0].decode().splitlines()
+        matches = [i for i, line in enumerate(lines) if line.startswith(marker)]
+        if matches and any(line.startswith("query state ") for line in lines[matches[-1]:]):
+            applied = matches[-1]
+            submission, = [line for line in lines[applied:] if line.startswith("submitted ")]
+            _, frame, stamp = submission.split()
+            feedback = [s for s in lines if s.startswith(f"presented {frame} ")]
+            if feedback:
+                return lines, int(stamp), int(feedback[0].split()[2])
+        assert proc.poll() is None, log.read_text()
+        time.sleep(.01)
+    raise AssertionError(lines)
+
+
 def measure(log, proc, command, expected, count):
     offset = log.stat().st_size
     if command in ("End", "Home"):
@@ -86,30 +113,13 @@ def measure(log, proc, command, expected, count):
     else:
         send(run / "click", "140", "126", command)
         kind = "wheel"
-    # Ignore feedback for any loading frame. Match the submitted frame
-    # after the requested page was installed, even if feedback runs inline.
-    for _ in range(500):
-        with log.open("rb") as trace:
-            trace.seek(offset)
-            lines = trace.read().decode().splitlines()
-        if any(line.startswith("query state ") for line in lines):
-            applied, = [i for i, line in enumerate(lines) if line.startswith("paging applied ")]
-            submission, = [line for line in lines[applied:] if line.startswith("submitted ")]
-            _, frame, stamp = submission.split()
-            feedback = [s for s in lines if s.startswith(f"presented {frame} ")]
-            if feedback:
-                break
-        assert proc.poll() is None, log.read_text()
-        time.sleep(.01)
-    else:
-        raise AssertionError(lines)
+    lines, stamp, end = wait_for_page(log, proc, offset, "paging applied ")
     start, = [int(s.split()[2]) for s in lines if s.startswith(f"input {kind} ")]
     assert any(s.startswith(f"page {expected} {count} ") for s in lines), lines
     assert any(s.startswith("paging applied ") and s.endswith(f" {expected}") for s in lines), lines
     via, = [s.split()[-1] for s in lines if s.startswith("query state ")]
-    end = int(feedback[0].split()[2])
-    assert start <= end and start <= int(stamp), lines
-    return via, round((int(stamp) - start) / 1e6, 3), round((end - start) / 1e6, 3)
+    assert start <= end and start <= stamp, lines
+    return via, round((stamp - start) / 1e6, 3), round((end - start) / 1e6, 3)
 
 
 def session(mode, trial, output):
@@ -121,7 +131,8 @@ def session(mode, trial, output):
     env["RTN_TABLE_LAYOUT_DIR"] = str(run / f"{mode}-{trial}")
     Path(env["RTN_TABLE_LAYOUT_DIR"]).mkdir()
     with bundle.open("rb") as src, log.open("wb") as trace:
-        proc = subprocess.Popen([run / "rattle-window", fixtures / "book-demo"], env=env,
+        launcher = run if mode == "baseline" else fixtures
+        proc = subprocess.Popen([run / "rattle-window", launcher / "book-demo"], env=env,
                                 stdin=src, stderr=trace)
         try:
             for _ in range(500):
@@ -133,9 +144,8 @@ def session(mode, trial, output):
                 raise TimeoutError(log)
             for case, count in [("position", 100000), ("combined", 90000)]:
                 if case == "combined":
-                    combined()
-                time.sleep(.25)
-                assert ("query notifications enabled" in log.read_text()) == (mode == "notify")
+                    combined(log, proc)
+                assert ("query notifications enabled" in log.read_text()) == (mode != "poll")
                 for repeat in range(3):
                     tick, idle = cpu()
                     batch = []
@@ -164,7 +174,7 @@ try:
         output = csv.writer(f)
         output.writerow("mode trial case command via submit_ms present_ms busy_pct load1".split())
         for trial in range(rounds):
-            for mode in (["poll", "notify"] if trial % 2 == 0 else ["notify", "poll"]):
+            for mode in (modes if trial % 2 == 0 else reversed(modes)):
                 session(mode, trial, output)
                 f.flush()
 finally:
@@ -179,10 +189,12 @@ with (run / "events.csv").open() as f:
 summary = dict(rounds=rounds, cpus=os.cpu_count(), books=original, bundle=digest(bundle),
                host=digest(run / "rattle-window"), producer=digest(fixtures / "book-software"),
                busy_pct=[min(float(r["busy_pct"]) for r in rows), max(float(r["busy_pct"]) for r in rows)],
-               watchdog=sum(r["mode"] != r["via"] for r in rows), cases={})
+               watchdog=sum(r["mode"] != "poll" and r["via"] == "poll" for r in rows), cases={})
+if control == "baseline":
+    summary["baseline"] = digest(run / "book-software")
 for case in ("position", "combined"):
     for device, commands in [("key", ("Home", "End")), ("wheel", ("-1200", "1200"))]:
-        for mode in ("poll", "notify"):
+        for mode in modes:
             samples = sorted(float(r["present_ms"]) for r in rows
                              if r["case"] == case and r["command"] in commands and r["mode"] == mode)
             assert len(samples) == rounds * 4
