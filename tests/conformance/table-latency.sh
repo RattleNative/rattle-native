@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Opt-in Linux timing harness. Use the synthetic paged.sh --software directory.
+set -euo pipefail
+fixtures=$(realpath "${1:?expected the paged software evidence directory}")
+cd "$(dirname "$0")/../.."
+run=$(mktemp -d "$PWD/out/table-latency.XXXXXX")
+echo "Latency evidence: $run"
+xml=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/presentation-time/presentation-time.xml
+wayland-scanner client-header "$xml" "$run/presentation.h"
+wayland-scanner private-code "$xml" "$run/presentation.c"
+cc -Wall -Werror -I"$run" $(pkg-config --cflags wayland-client sdl3) \
+   -c tests/conformance/table_latency.c -o "$run/observer.o"
+cc $(pkg-config --cflags wayland-client) -c "$run/presentation.c" -o "$run/presentation.o"
+cargo rustc --locked --offline --no-default-features --features software-window \
+    --example rattle-window -j 2 --target-dir "$fixtures/latency-target" -- \
+    -C link-arg="$run/observer.o" -C link-arg="$run/presentation.o" \
+    -C link-arg=-Wl,--wrap=SDL_UpdateWindowSurface,--wrap=SDL_UpdateWindowSurfaceRects \
+    -C link-arg=-lwayland-client -C link-arg=-lSDL3
+cp "$fixtures/latency-target/debug/examples/rattle-window" "$run/"
+cd poc/pure-rattle
+export RTN_TABLE_LAYOUT_DIR="$run"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
+source tests/compositor.sh
+swaymsg -q 'output HEADLESS-1 mode 840x600'
+python3 -BI ../../tests/conformance/table_latency.py "$fixtures" "$run" "${2:-5}"
