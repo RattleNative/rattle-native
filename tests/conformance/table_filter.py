@@ -41,15 +41,20 @@ def cases(db):
         yield name, events, count, [tuple(map(str, r)) for r in rows]
 
 
-def first_pages(db):
+def first_pages(db, short_cache=False):
     # Compare the fixture's searchable fields independently of FTS5.
     rows = db.execute("SELECT id,f2_title,f0_author,f1_pages FROM records ORDER BY position").fetchall()
-    for name, term in [("dense", "Book 0"), ("one", "Book 100000"), ("late", "Book 099"),
-                       ("unicode", 'ÉTÉ 地圖 "or" 100%_'), ("short", "ÉT"), ("missing", "no such title")]:
+    terms = [("dense", "Book 0"), ("one", "Book 100000"), ("late", "Book 099"),
+             ("unicode", 'ÉTÉ 地圖 "or" 100%_'), ("short", "ÉT"), ("missing", "no such title")]
+    if short_cache:
+        terms = [("cold", "ÉT"), ("han", "地"), ("pair", "地圖"), ("dense", "a"),
+                 ("empty", "書架"), ("fts", "Book 00001"), ("repeat", "ét")]
+    for name, term in terms:
         needle = term.lower()
         matches = [row for row in rows if needle in (row[2] + " " + row[1]).lower()]
         count = len(matches)
-        yield name, ["tab", "edit commit " + term, "edit submit"], count, [tuple(map(str, r)) for r in matches[:8]]
+        actions = ["tab", "edit select", "edit commit " + term, "edit submit"]
+        yield name, actions, count, [tuple(map(str, r)) for r in matches[:8]]
 
 
 def settle(view, reader):
@@ -59,7 +64,12 @@ def settle(view, reader):
         view.send("poll")
 
 
-def exercise(run, exe, log, steps, profile=False):
+def private_kib(pid):
+    lines = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
+    return sum(int(s.split()[1]) for s in lines if s.startswith(("Private_Clean:", "Private_Dirty:")))
+
+
+def exercise(run, exe, log, steps, profile=False, cache=None):
     bundle = (run / "book-grid.rshb").read_bytes()
     reader, writer = socket.socketpair()
     samples = []
@@ -67,6 +77,9 @@ def exercise(run, exe, log, steps, profile=False):
         cmd = [exe, run / "viewer/table/books.sqlite3", (run / "index-format.txt").read_text().strip(),
                Path(work) / "edit", "--async-queries", "--live", str(len(bundle))]
         env = dict(os.environ, RTN_QUERY_FD=str(writer.fileno()))
+        env.pop("RTN_TABLE_TEXT_CACHE", None)
+        if cache:
+            env["RTN_TABLE_TEXT_CACHE"] = "1"
         if profile:
             env["PAGED_TRACE_QUERY"] = "1"
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=trace,
@@ -78,6 +91,9 @@ def exercise(run, exe, log, steps, profile=False):
             proc.stdin.flush()
             view = Table(proc, log)
             assert reader.recv(1) == b"!"
+            if cache is not None:
+                initial = private_kib(proc.pid)
+                reserved = 0
             for name, events, count, expected in steps:
                 if name == "sorted":
                     for _ in range(2):
@@ -85,7 +101,7 @@ def exercise(run, exe, log, steps, profile=False):
                         settle(view, reader)
                 # Start both search timings at the final text edit, including
                 # the extra Enter command only for explicit confirmation.
-                split = -2 if profile or name == "submit" else -1
+                split = -2 if profile or cache is not None or name == "submit" else -1
                 view.send(*events[:split])
                 offset = log.stat().st_size
                 start = time.perf_counter_ns()
@@ -95,11 +111,11 @@ def exercise(run, exe, log, steps, profile=False):
                 assert view.rows() == expected, (name, view.rows(), expected)
                 lines = log.read_bytes()[offset:].decode().splitlines()
                 page = [s for s in lines if s.startswith("page ")][-1]
-                indexed = int(name != "short")
+                indexed = int(name == "fts" if cache is not None else name != "short")
                 assert page == f"page 0 {count} {min(count, 24)} {indexed}", lines
                 applied, = [s.split()[2] for s in lines if s.startswith("query applied ")]
                 ns, = [int(s.split()[3]) for s in lines if s.startswith(f"worker ns {applied} ")]
-                if profile or name in ("search", "submit"):
+                if profile or cache is not None or name in ("search", "submit"):
                     assert [s for s in lines if s.startswith("query start ")] == ["query start " + applied]
                 samples.append(dict(case=name, matches=count, frame_ms=elapsed/1e6, cpu_ms=ns/1e6))
                 if profile:
@@ -107,6 +123,18 @@ def exercise(run, exe, log, steps, profile=False):
                     assert statements, "Rebuild the observer with statement tracing"
                     samples[-1].update(statements=len(statements), fts_statements=sum(int(s[2]) for s in statements),
                                        vm_steps=sum(int(s[4]) for s in statements))
+                if cache is not None:
+                    tags = [s.split() for s in lines if s.startswith("text cache ")]
+                    if cache and not indexed:
+                        tag, = tags
+                        assert tag[3] == "100000" and tag[2] == ("built" if name == "cold" else "hit")
+                        if name == "cold":
+                            reserved = int(tag[4])
+                            assert 0 < reserved <= 8 * 1024 * 1024
+                    else:
+                        assert not tags
+                    private = private_kib(proc.pid)
+                    samples[-1].update(private_kib=private, growth_kib=private - initial, reserved=reserved)
                 if name == "search":
                     view.send("edit submit")
             proc.stdin.close()
@@ -125,12 +153,16 @@ def main():
     parser.add_argument("observer", type=Path)
     parser.add_argument("--baseline", type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--short-cache", action="store_true",
+                      help="compare cold and warm short searches with caching off and on")
     mode.add_argument("--first-page", action="store_true",
                       help="trace dense, sparse, Unicode, short and empty searches")
     mode.add_argument("--search-only", action="store_true",
                       help="compare waiting and pressing Enter in separate fresh sessions")
     parser.add_argument("--rounds", type=int, default=6)
     args = parser.parse_args()
+    if args.short_cache and args.baseline:
+        parser.error("--short-cache compares both modes of the same observer")
     if not 1 <= args.rounds <= 50:
         parser.error("expected 1–50 rounds")
     signal.signal(signal.SIGALRM, timeout)
@@ -140,7 +172,7 @@ def main():
     out = Path(tempfile.mkdtemp(prefix="filters.", dir=run))
     print("Filter evidence:", out, flush=True)
     with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
-        steps = list(first_pages(db) if args.first_page else cases(db))
+        steps = list(first_pages(db, args.short_cache) if args.first_page or args.short_cache else cases(db))
     sessions = [("filters", steps)]
     if args.search_only:
         _, actions, count, expected = steps[0]
@@ -148,6 +180,8 @@ def main():
     if args.search_only or args.first_page:
         sessions = [(step[0], [step]) for step in steps]
     builds = {"current": args.observer.resolve()}
+    if args.short_cache:
+        builds = {"off": args.observer.resolve(), "on": args.observer.resolve()}
     if args.baseline:
         builds["baseline"] = args.baseline.resolve()
     summary = dict(books=original, rounds=args.rounds, sqlite=sqlite3.sqlite_version,
@@ -157,6 +191,8 @@ def main():
         fields = "trial build busy_pct case matches frame_ms cpu_ms".split()
         if args.first_page:
             fields.extend(["statements", "fts_statements", "vm_steps"])
+        if args.short_cache:
+            fields.extend(["private_kib", "growth_kib", "reserved"])
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         for trial in range(args.rounds):
@@ -165,7 +201,9 @@ def main():
                 results = []
                 for label, batch in (reversed(sessions) if trial % 2 else sessions):
                     prefix = f"{label}-" if len(sessions) > 1 else ""
-                    results.extend(exercise(run, builds[name], out / f"{prefix}{name}-{trial}.log", batch, args.first_page))
+                    cache = (name == "on") if args.short_cache else None
+                    results.extend(exercise(run, builds[name], out / f"{prefix}{name}-{trial}.log",
+                                            batch, args.first_page, cache))
                 end, rest = cpu()
                 busy = round(100 * (1 - (rest - idle) / max(1, end - tick)), 2)
                 for sample in results:
@@ -184,11 +222,14 @@ def main():
             elif row["case"] == "short":
                 assert row["fts_statements"] == 0 and row["statements"] == 1, row
         print("PASS first-page search counts, visible rows and bounded SQL work")
+    metrics = ["frame_ms", "cpu_ms"]
+    if args.short_cache:
+        metrics.extend(["private_kib", "growth_kib", "reserved"])
     for case, _, _, _ in steps:
         for name in builds:
             group = [r for r in rows if r["build"] == name and r["case"] == case]
             summary["cases"][f"{case}/{name}"] = {
-                k: describe([r[k] for r in group]) for k in ("frame_ms", "cpu_ms")}
+                k: describe([r[k] for r in group]) for k in metrics}
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
