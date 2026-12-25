@@ -41,6 +41,17 @@ def cases(db):
         yield name, events, count, [tuple(map(str, r)) for r in rows]
 
 
+def first_pages(db):
+    # Compare the fixture's searchable fields independently of FTS5.
+    rows = db.execute("SELECT id,f2_title,f0_author,f1_pages FROM records ORDER BY position").fetchall()
+    for name, term in [("dense", "Book 0"), ("one", "Book 100000"), ("late", "Book 099"),
+                       ("unicode", 'ÉTÉ 地圖 "or" 100%_'), ("short", "ÉT"), ("missing", "no such title")]:
+        needle = term.lower()
+        matches = [row for row in rows if needle in (row[2] + " " + row[1]).lower()]
+        count = len(matches)
+        yield name, ["tab", "edit commit " + term, "edit submit"], count, [tuple(map(str, r)) for r in matches[:8]]
+
+
 def settle(view, reader):
     assert "query-pending" in view.frame
     while "query-pending" in view.frame:
@@ -48,7 +59,7 @@ def settle(view, reader):
         view.send("poll")
 
 
-def exercise(run, exe, log, steps):
+def exercise(run, exe, log, steps, profile=False):
     bundle = (run / "book-grid.rshb").read_bytes()
     reader, writer = socket.socketpair()
     samples = []
@@ -56,6 +67,8 @@ def exercise(run, exe, log, steps):
         cmd = [exe, run / "viewer/table/books.sqlite3", (run / "index-format.txt").read_text().strip(),
                Path(work) / "edit", "--async-queries", "--live", str(len(bundle))]
         env = dict(os.environ, RTN_QUERY_FD=str(writer.fileno()))
+        if profile:
+            env["PAGED_TRACE_QUERY"] = "1"
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=trace,
                                 env=env, pass_fds=(writer.fileno(),))
         try:
@@ -72,7 +85,7 @@ def exercise(run, exe, log, steps):
                         settle(view, reader)
                 # Start both search timings at the final text edit, including
                 # the extra Enter command only for explicit confirmation.
-                split = -2 if name == "submit" else -1
+                split = -2 if profile or name == "submit" else -1
                 view.send(*events[:split])
                 offset = log.stat().st_size
                 start = time.perf_counter_ns()
@@ -82,12 +95,18 @@ def exercise(run, exe, log, steps):
                 assert view.rows() == expected, (name, view.rows(), expected)
                 lines = log.read_bytes()[offset:].decode().splitlines()
                 page = [s for s in lines if s.startswith("page ")][-1]
-                assert page.startswith(f"page 0 {count} ") and page.endswith(" 1"), lines
+                indexed = int(name != "short")
+                assert page == f"page 0 {count} {min(count, 24)} {indexed}", lines
                 applied, = [s.split()[2] for s in lines if s.startswith("query applied ")]
                 ns, = [int(s.split()[3]) for s in lines if s.startswith(f"worker ns {applied} ")]
-                if name in ("search", "submit"):
+                if profile or name in ("search", "submit"):
                     assert [s for s in lines if s.startswith("query start ")] == ["query start " + applied]
                 samples.append(dict(case=name, matches=count, frame_ms=elapsed/1e6, cpu_ms=ns/1e6))
+                if profile:
+                    statements = [s.split() for s in lines if s.startswith("statement ")]
+                    assert statements, "Rebuild the observer with statement tracing"
+                    samples[-1].update(statements=len(statements), fts_statements=sum(int(s[2]) for s in statements),
+                                       vm_steps=sum(int(s[4]) for s in statements))
                 if name == "search":
                     view.send("edit submit")
             proc.stdin.close()
@@ -105,8 +124,11 @@ def main():
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("observer", type=Path)
     parser.add_argument("--baseline", type=Path)
-    parser.add_argument("--search-only", action="store_true",
-                        help="compare waiting and pressing Enter in separate fresh sessions")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--first-page", action="store_true",
+                      help="trace dense, sparse, Unicode, short and empty searches")
+    mode.add_argument("--search-only", action="store_true",
+                      help="compare waiting and pressing Enter in separate fresh sessions")
     parser.add_argument("--rounds", type=int, default=6)
     args = parser.parse_args()
     if not 1 <= args.rounds <= 50:
@@ -118,11 +140,12 @@ def main():
     out = Path(tempfile.mkdtemp(prefix="filters.", dir=run))
     print("Filter evidence:", out, flush=True)
     with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
-        steps = list(cases(db))
+        steps = list(first_pages(db) if args.first_page else cases(db))
     sessions = [("filters", steps)]
     if args.search_only:
         _, actions, count, expected = steps[0]
         steps = [steps[0], ("submit", [*actions, "edit submit"], count, expected)]
+    if args.search_only or args.first_page:
         sessions = [(step[0], [step]) for step in steps]
     builds = {"current": args.observer.resolve()}
     if args.baseline:
@@ -131,15 +154,18 @@ def main():
                    observers={k: digest(v) for k, v in builds.items()}, cases={})
     rows = []
     with (out / "events.csv").open("w") as stream:
-        writer = csv.DictWriter(stream, fieldnames="trial build busy_pct case matches frame_ms cpu_ms".split())
+        fields = "trial build busy_pct case matches frame_ms cpu_ms".split()
+        if args.first_page:
+            fields.extend(["statements", "fts_statements", "vm_steps"])
+        writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         for trial in range(args.rounds):
             for name in (reversed(builds) if trial % 2 else builds):
                 tick, idle = cpu()
                 results = []
                 for label, batch in (reversed(sessions) if trial % 2 else sessions):
-                    prefix = f"{label}-" if args.search_only else ""
-                    results.extend(exercise(run, builds[name], out / f"{prefix}{name}-{trial}.log", batch))
+                    prefix = f"{label}-" if len(sessions) > 1 else ""
+                    results.extend(exercise(run, builds[name], out / f"{prefix}{name}-{trial}.log", batch, args.first_page))
                 end, rest = cpu()
                 busy = round(100 * (1 - (rest - idle) / max(1, end - tick)), 2)
                 for sample in results:
