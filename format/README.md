@@ -204,9 +204,20 @@ For repeated short searches, the worker can keep lowercase text in memory. This 
 RTN_TABLE_TEXT_CACHE=1 target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
 ```
 
-With the private Wayland test dependencies installed, run `tests/conformance/table-window.sh "$run"` to type `地` and then `圖`. The test compares both screenshots with independent synchronous replays. Run it again with `RTN_TABLE_TEXT_CACHE=1` to check that the second search hits the cache.
+The asynchronous software table recognizes three experimental settings. Choose one for the process that launches the table.
 
-The first eligible search validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo invalidates that snapshot. A rollback leaves it usable. Canceled builds never publish partial data.
+| `RTN_TABLE_TEXT_CACHE` | Behavior for each reader snapshot |
+| --- | --- |
+| Unset or unrecognized | Scan every time without retaining text. |
+| `1` | Build during the first eligible search. Reuse from the second search onward. |
+| `second` | Complete one eligible scan without retaining text. Build during the next one and reuse from the third onward. |
+| `auto` | Build on the first eligible search if the source has at least 16,384 rows. Otherwise keep scanning. |
+
+Only eligible short searches count. An interrupted or failed scan cannot advance `second`. The `auto` setting checks the indexed source position once per snapshot, regardless of how many matches the search returns. The experimental cutoff approximates a 16 ms scan at about one microsecond per synthetic row. Text length and hardware affect that cost.
+
+With the private Wayland test dependencies installed, run `tests/conformance/table-window.sh "$run"` to type `地` and then `圖`. The test compares both screenshots with independent synchronous replays. Set `RTN_TABLE_TEXT_CACHE` to test an enabled policy. The `second` case also presses Backspace to check reuse on a third search.
+
+A cache build validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo invalidates that snapshot and resets the policy. A rollback leaves it usable. Canceled builds never publish partial data.
 
 The two buffers share an 8 MiB limit per reader, including unused capacity. If they exceed the budget, the worker drops the partial cache, finishes the search and streams later queries for that snapshot. The limit excludes other process memory and temporary allocations. The experiment adds no on-disk index.
 
@@ -219,6 +230,18 @@ nice -n 19 python3 -BI tests/conformance/table_filter.py "$run" "$run/filter-tim
 Each round starts two fresh sessions with the same executable, alternating which setting runs first. Immediate Enter searches cover `ÉT` on a cold reader, `地`, `地圖`, a frequent letter, a miss, an FTS5 query and a repeat of `ét`. The driver checks the count and visible rows against an independent scan, verifies the cache and index paths, and checks the source digest.
 
 For both short-search benchmarks, `reserved` in `events.csv` is buffer capacity in bytes. `private_kib` sums private clean and dirty pages after each result. `growth_kib` measures the change since that session's initial frame. Compare growth across settings to estimate the extra process memory. `frame_ms` includes opening the reader on the first search and excludes window presentation. `cpu_ms` measures worker CPU while the progress handler is installed. Check `busy_pct` before comparing medians in `summary.json`.
+
+#### Comparing cache policies
+
+Use the same observer with the [policy driver](../tests/conformance/table_cache.py). Run on a quiet Linux host. Each block of four rounds places each policy in every execution slot once.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/table_cache.py "$run" "$run/filter-timing/desktop" --rounds 8
+```
+
+The driver creates private copies of the synthetic books at 1,000, 10,000, 16,383, 16,384, 50,000 and 100,000 rows. Each session searches for `地`, `地圖` and `a`, edits the first title to `新書`, then searches for `新`, `新書` and `書`. A final FTS5 search checks the updated title and author together. The headless regression runs one round to check cache decisions, counts, resident block sizes, visible rows and source digests. No timing threshold applies.
+
+In `events.csv`, `action` identifies a scan, build, hit or FTS5 request. `frame_ms` starts at the final text input and ends at the settled producer frame. The first search and the first search after the edit include opening a reader. The edit itself and window presentation are excluded. Compare the sum of the first two or three searches within each session for repeated use. Compare `growth_kib` across policies for process memory and `reserved` for the current cache capacity in bytes. The allocator may retain freed memory after an edit.
 
 ### Profiling sorted SQLite pages
 

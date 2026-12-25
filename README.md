@@ -465,6 +465,8 @@ In source order, the worker can reuse matches found while counting to fill the f
 
 For one- and two-character searches in source order, the worker checks every row but builds display records only for the first block of matches. The [short-search benchmark](format/README.md#measuring-short-searches) compares latency and private memory with the optional text cache switched off and on. The cache is off by default.
 
+The [policy comparison](format/README.md#comparing-cache-policies) tests building on the first or second search and enabling the cache by row count.
+
 On Linux, the software window wakes when the table worker publishes a result. The [input latency test](format/README.md#measuring-input-to-presentation) compares notifications with 16 ms polling, from SDL keyboard or wheel input to presentation on a private Wayland output.
 
 Try this in **Project tracker** with the original layout.
