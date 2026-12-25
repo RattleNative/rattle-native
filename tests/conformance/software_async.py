@@ -382,14 +382,17 @@ with table("text-rollback", session=True, source=fault, cache=True) as v:
     assert " · FTS5" in search(v, "Ocean") and not v.rows(3)
 
 
-with table("text-cancel-build", "scan", cache=True) as v:
-    v.send("tab", "edit commit a")
-    v.wait("paused scan")
-    v.send("edit select", "edit commit 地圖", "edit submit")
-    v.settle()
-    assert "query discarded 1 SQLite interrupted" in v.log.read_text()
-    assert "text cache built 100000 " in v.log.read_text() and "text cache hit" not in v.log.read_text()
-    assert "1–8 of 100" in v.frame
+for label, cache in [("short-cancel", False), ("text-cancel-build", True)]:
+    with table(label, "scan", cache=cache) as v:
+        before = v.rows()
+        v.send("tab", "edit commit a")
+        v.wait("paused scan")
+        v.send("edit select", "edit commit 地圖", "edit submit")
+        assert v.rows() == before and "1–8 of 100" in v.settle()
+        trace = v.log.read_text()
+        assert "query discarded 1 SQLite interrupted" in trace and "query applied 1" not in trace
+        if cache:
+            assert "text cache built 100000 " in trace and "text cache hit" not in trace
 
 
 with table("text-cancel-hit", "text", cache=True) as v:
@@ -441,6 +444,15 @@ with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, clo
     db.commit()
     signed_rows = db.execute("SELECT f2_subject,f1_minutes,id FROM records ORDER BY position").fetchall()
 
+# Short searches must decode signed values for display without treating
+# numeric fields as part of the searchable text.
+with table("short-signed", session=True, source=signed) as v:
+    search(v, "Da")
+    assert v.rows(3) == [tuple(map(str, r)) for r in signed_rows[:6]]
+    assert "page 0 73 18 0" in v.log.read_text()
+    search(v, "-1")
+    assert not v.rows(3) and "page 0 0 0 0" in v.log.read_text()
+
 with table("signed", session=True, source=signed) as v:
     for literal, indices in [("=-9223372036854775808", [0]), ("< 0", [0, 1]), ("<=-1", [0, 1]),
                              ("0", [2]), (">=9223372036854775807", [4]), ("> 97", [4]),
@@ -466,10 +478,13 @@ with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, clo
     db.execute("UPDATE records SET f2_subject=char(10) WHERE position=72")
     assert not db.execute("SELECT 1 FROM rsh_fts_ready WHERE source='records'").fetchone()
     db.commit()
-with table("text-malformed", session=True, source=broken, cache=True) as v:
-    before = v.rows(3)
-    assert "invalid: SQLite store" in search(v, "Da") and v.rows(3) == before
-    assert "text cache built" not in v.log.read_text()
+for label, cache in [("short-malformed", False), ("text-malformed", True)]:
+    with table(label, session=True, source=broken, cache=cache) as v:
+        before = v.rows(3)
+        # Fail even after filling a block or when no row would match.
+        for term in ["Da", "書架"]:
+            assert "invalid: SQLite store" in search(v, term) and v.rows(3) == before
+        assert "text cache built" not in v.log.read_text()
 
 with table("malformed", session=True, source=broken) as v:
     before = v.rows(3)

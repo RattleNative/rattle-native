@@ -463,7 +463,7 @@ impl Store {
         store.check()?;
         let capacity = crate::cache::block_capacity(visible);
         if !use_index(store.indexed, &query) {
-            let result = if query.chars().nth(2).is_none() && !matches!(store.text_cache, short::TextCache::Off) {
+            let result = if query.chars().nth(2).is_none() {
                 page.source_mut().short_search(&query, capacity, cancelled)?
             } else {
                 store.scan(&query, 0, capacity, ScanUntil::End)?

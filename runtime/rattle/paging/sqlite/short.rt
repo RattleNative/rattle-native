@@ -45,9 +45,9 @@ impl Store {
 
     pub(super) fn short_search(&mut self, query: &str, capacity: usize,
                                cancelled: impl Fn() -> bool) -> Checked<Scan> {
-        let mut result = Scan::default();
-        let mut stride = 0;
         if let TextCache::Ready(bodies) = &self.text_cache {
+            let mut result = Scan::default();
+            let mut stride = 0;
             let mut ids = Vec::new();
             let mut start = 0;
             for (i, &(id, end)) in bodies.ends.iter().enumerate() {
@@ -68,10 +68,39 @@ impl Store {
             return Ok(result);
         }
 
+        if matches!(self.text_cache, TextCache::Off) {
+            return self.scan_short(query, capacity, |_, _| {});
+        }
+        let mut pending = Some(Bodies::default());
+        let result = self.scan_short(query, capacity, |id, body| {
+            if let Some(cache) = &mut pending {
+                if !cache.append(id, body) { pending = None; }
+            }
+        })?;
+        self.check()?;
+        if cancelled() { return Err("SQLite interrupted"); }
+        self.text_cache = match pending {
+            Some(cache) => {
+                eprintln!("text cache built {} {}", cache.ends.len(), cache.bytes());
+                TextCache::Ready(cache)
+            }
+            None => {
+                eprintln!("text cache limit {}", LIMIT);
+                TextCache::Off
+            }
+        };
+        Ok(result)
+    }
+
+    // The default reader keeps only the first block. An opt-in cache can
+    // copy each normalized body before the next SQLite step.
+    fn scan_short(&self, query: &str, capacity: usize,
+                  mut retain: impl FnMut(usize, &str)) -> Checked<Scan> {
+        let mut result = Scan::default();
+        let mut stride = 0;
         // Validate every field, including hidden and nonmatching values,
         // before retaining anything. Only materialize rows for the first block.
         let stmt = self.db.prepare(&format!("{} ORDER BY position", self.schema.select), None)?;
-        let mut pending = Some(Bodies::default());
         let mut text = String::new();
         while stmt.next()? {
             let id = stmt.integer(0)?;
@@ -88,9 +117,7 @@ impl Store {
                 }
             }
             let body = text.to_lowercase();
-            if let Some(cache) = &mut pending {
-                if !cache.append(id, &body) { pending = None; }
-            }
+            retain(id, &body);
             stride += 1;
             if body.contains(query) {
                 result.accept(id as u64, ScanUntil::End, stride);
@@ -98,18 +125,6 @@ impl Store {
                 if result.rows.len() < capacity { result.rows.push(stmt.row(&self.schema)?); }
             }
         }
-        self.check()?;
-        if cancelled() { return Err("SQLite interrupted"); }
-        self.text_cache = match pending {
-            Some(cache) => {
-                eprintln!("text cache built {} {}", cache.ends.len(), cache.bytes());
-                TextCache::Ready(cache)
-            }
-            None => {
-                eprintln!("text cache limit {}", LIMIT);
-                TextCache::Off
-            }
-        };
         Ok(result)
     }
 }
