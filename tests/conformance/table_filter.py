@@ -70,10 +70,13 @@ def exercise(run, exe, log, steps):
                     for _ in range(2):
                         view.send(*header(730))
                         settle(view, reader)
-                view.send(*events[:-1])
+                # Start both search timings at the final text edit, including
+                # the extra Enter command only for explicit confirmation.
+                split = -2 if name == "submit" else -1
+                view.send(*events[:split])
                 offset = log.stat().st_size
                 start = time.perf_counter_ns()
-                view.send(events[-1])
+                view.send(*events[split:])
                 settle(view, reader)
                 elapsed = time.perf_counter_ns() - start
                 assert view.rows() == expected, (name, view.rows(), expected)
@@ -82,6 +85,8 @@ def exercise(run, exe, log, steps):
                 assert page.startswith(f"page 0 {count} ") and page.endswith(" 1"), lines
                 applied, = [s.split()[2] for s in lines if s.startswith("query applied ")]
                 ns, = [int(s.split()[3]) for s in lines if s.startswith(f"worker ns {applied} ")]
+                if name in ("search", "submit"):
+                    assert [s for s in lines if s.startswith("query start ")] == ["query start " + applied]
                 samples.append(dict(case=name, matches=count, frame_ms=elapsed/1e6, cpu_ms=ns/1e6))
                 if name == "search":
                     view.send("edit submit")
@@ -100,6 +105,8 @@ def main():
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("observer", type=Path)
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--search-only", action="store_true",
+                        help="compare waiting and pressing Enter in separate fresh sessions")
     parser.add_argument("--rounds", type=int, default=6)
     args = parser.parse_args()
     if not 1 <= args.rounds <= 50:
@@ -112,6 +119,11 @@ def main():
     print("Filter evidence:", out, flush=True)
     with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
         steps = list(cases(db))
+    sessions = [("filters", steps)]
+    if args.search_only:
+        _, actions, count, expected = steps[0]
+        steps = [steps[0], ("submit", [*actions, "edit submit"], count, expected)]
+        sessions = [(step[0], [step]) for step in steps]
     builds = {"current": args.observer.resolve()}
     if args.baseline:
         builds["baseline"] = args.baseline.resolve()
@@ -124,7 +136,10 @@ def main():
         for trial in range(args.rounds):
             for name in (reversed(builds) if trial % 2 else builds):
                 tick, idle = cpu()
-                results = exercise(run, builds[name], out / f"{name}-{trial}.log", steps)
+                results = []
+                for label, batch in (reversed(sessions) if trial % 2 else sessions):
+                    prefix = f"{label}-" if args.search_only else ""
+                    results.extend(exercise(run, builds[name], out / f"{prefix}{name}-{trial}.log", batch))
                 end, rest = cpu()
                 busy = round(100 * (1 - (rest - idle) / max(1, end - tick)), 2)
                 for sample in results:
