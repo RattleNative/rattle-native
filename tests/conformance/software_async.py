@@ -254,17 +254,37 @@ for term in ["Da", "Day"]:
         moved(v, "home", ordered, 0)
         moved(v, "wheel 196,180 1968", ordered, 41)
 
-with table("keyset-edits", session=True) as v:
-    v.send(*rule(500, "<=90"))
-    v.settle()
-    v.send("nav down")
-    moved(v, "end", records[:66], 60)
-    v.send("nav right", "activate", "edit commit 123", "edit submit")
-    for action, total in [(None, 65), ("history undo", 66), ("history redo", 65)]:
-        if action:
-            v.send(action)
-        moved(v, "home", records[:total], 0)
-        moved(v, "end", records[:total], total - 6)
+# The first few candidates fail the numeric rule. Later matches have
+# uneven gaps. Use the same rows with and without trigram lookup and a
+# longer rejected prefix that exceeds the bounded sort budget.
+for term, minimum in [("Day", 27), ("Da", 27), ("Day", 40)]:
+    with table(f"gaps-{term}-{minimum}", session=True) as v:
+        v.send("tab", "edit commit " + term, "edit submit", *header(500),
+               *rule(500, f">={minimum}"), *rule(200, "Y"))
+        v.settle()
+        expected = [row for row in records if row[1] >= minimum and "y" in row[0].lower()]
+        assert len(expected) > 36 and (" · FTS5" in v.frame) == (term == "Day")
+        last = len(expected) - 6
+        moved(v, "end", expected, last)
+        moved(v, "wheel 196,180 -912", expected, last - 19)
+        moved(v, "home", expected, 0)
+        moved(v, "wheel 196,180 912", expected, 19)
+        moved(v, "end", expected, last)
+        moved(v, "home", expected, 0)
+
+
+for label, order in [("keyset-edits", []), ("sorted-edits", header(500))]:
+    with table(label, session=True) as v:
+        v.send(*order, *rule(500, "<=90"))
+        v.settle()
+        v.send("nav down")
+        moved(v, "end", records[:66], 60)
+        v.send("nav right", "activate", "edit commit 123", "edit submit")
+        for action, total in [(None, 65), ("history undo", 66), ("history redo", 65)]:
+            if action:
+                v.send(action)
+            moved(v, "home", records[:total], 0)
+            moved(v, "end", records[:total], total - 6)
 
 
 with table("page-selection", session=True) as v:

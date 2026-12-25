@@ -7,13 +7,16 @@ pub struct Row<T> {
     pub data: T,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Count {
     pub total: usize,
     pub indexed: bool,
     // Only streaming counts already know this ID. It belongs to the same
     // snapshot and order as the count and never leaves the process.
     pub last_id: Option<u64>,
+    // Maximum candidates consumed for one match, including the initial
+    // prefix. Zero when the source did not stream a count.
+    pub max_stride: usize,
 }
 
 pub trait Source {
@@ -60,6 +63,20 @@ impl Plan {
         let tail = self.count.total - size - start;
         if tail < start { (self.count.last_id, true, tail) }
         else { (None, false, start) }
+    }
+
+    // In either direction an inclusive cached edge (or the known last
+    // match) costs one candidate. A forward scan from the start may also
+    // need the initial prefix. Every subsequent match costs at most the
+    // largest measured stride. A loose bound would grow SQLite's top-N
+    // heap, so keep the ordinary sort beyond eight blocks.
+    pub fn candidate_limit(&self) -> Option<usize> {
+        let stride = self.count.max_stride;
+        let (edge, reverse, skip) = self.read_from();
+        if stride == 0 || (reverse && edge.is_none()) { return None; }
+        let size = self.bounds().1;
+        let limit = skip.checked_add(size)?.checked_mul(stride)?;
+        (limit <= 8 * size).then_some(limit)
     }
 
     pub fn same_span(&self, other: Plan) -> bool { self.bounds() == other.bounds() }
@@ -147,9 +164,8 @@ impl<S: Source> Cache<S> {
     }
 
     pub fn install_page(&mut self, first: usize, mut block: Block<S::Item>) -> Checked<()> {
-        if block.visible != self.visible || block.query != self.query || block.count.total != self.total()
-            || self.count.is_none_or(|count| count.last_id != block.count.last_id)
-            || block.count.indexed != self.indexed() || first < block.start
+        if block.visible != self.visible || block.query != self.query || self.count != Some(block.count)
+            || first < block.start
             || first > block.start + block.rows.len().saturating_sub(self.visible) {
             return Err("unexpected page");
         }

@@ -24,7 +24,10 @@ impl Source for Synthetic<'_> {
             "small" => 2,
             _ => 100000,
         };
-        Ok(Count { total, indexed: false, last_id: (total > 0).then_some(total as u64 * 3) })
+        let max_stride = match query {
+            "gaps" => 3, "sparse" => 9, "unknown" => 0, "overflow" => usize::MAX, _ => 1,
+        };
+        Ok(Count { total, indexed: false, max_stride, last_id: (total > 0).then_some(total as u64 * 3) })
     }
     fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<String>>> {
         self.reads.set(self.reads.get() + 1);
@@ -67,6 +70,13 @@ fn test() -> Checked<()> {
         return Err("retry");
     }
     let mut other = Cache::new(Synthetic { changed: &changed, reads: &reads }, 8)?;
+    other.update("gaps", 500)?;
+    if other.plan(0)?.candidate_limit() != Some(72)
+        || other.plan(99950)?.candidate_limit() != Some(174) { return Err("filtered bounds"); }
+    for term in ["sparse", "unknown", "overflow"] {
+        other.update(term, 500)?;
+        if other.plan(0)?.candidate_limit().is_some() { return Err("loose candidate bound"); }
+    }
     other.update("next", 500)?;
     let block = other.take_block()?;
     if other.resident() != 0 || cache.install("obsolete", block).is_ok()
@@ -91,6 +101,8 @@ fn test() -> Checked<()> {
         || cache.plan(99992)?.read_from() != (Some(300000), true, 0)
         || cache.plan(99950)?.read_from() != (Some(300000), true, 34)
         || cache.plan(0)?.read_from() != (None, false, 0) { return Err("read boundaries"); }
+    if next.candidate_limit() != Some(24) || cache.plan(99950)?.candidate_limit() != Some(58)
+        || cache.plan(50000)?.candidate_limit().is_some() { return Err("candidate bounds"); }
     let before = reads.get();
     if cache.install_page(507, other.prepare("next", next)?).is_ok() || cache.first() != 508 {
         return Err("outside plan");

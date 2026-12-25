@@ -235,6 +235,7 @@ struct Scan {
     rows: Vec<Row<Record>>,
     rank: Option<usize>,
     last_id: Option<u64>,
+    max_stride: usize,
 }
 
 pub struct Store {
@@ -368,22 +369,32 @@ impl Store {
         let store = page.source();
         let query = text.trim().to_lowercase();
         let (edge, reverse, skip) = plan.read_from();
-        // Dense positions already seek directly. Keep ordinary forward
-        // jumps on the same path as the synchronous reference.
-        if (sort.is_empty() && store.filters.is_empty() && query.is_empty()) || (!reverse && edge.is_none()) {
+        let indexed = use_index(store.indexed, &query);
+        let stream = !store.filters.is_empty() || (!query.is_empty() && !indexed);
+        let sorted_stream = stream && !sort.is_empty();
+        // Leave direct position seeks and ordinary forward jumps alone.
+        if (sort.is_empty() && store.filters.is_empty() && query.is_empty())
+            || (!reverse && edge.is_none() && !sorted_stream) {
             return page.prepare(text, plan);
         }
         store.check()?;
         let size = plan.bounds().1;
-        let indexed = use_index(store.indexed, &query);
+        let mut sql = store.schema.select.clone();
         let mut conditions = Vec::new();
         if edge.is_some() { conditions.push(store.boundary(sort, reverse)?); }
-        if indexed { conditions.push(format!("id IN ({})", MATCH)); }
-        let mut sql = store.schema.select.clone();
+        if indexed && sorted_stream {
+            // FTS5 emits each matching rowid once. Join directly to avoid
+            // materializing the full ID list before the bounded sort.
+            sql.push_str(" JOIN rsh_fts_records ON records.id=rsh_fts_records.rowid");
+            conditions.push("rsh_fts_records MATCH ?1".to_string());
+        } else if indexed { conditions.push(format!("id IN ({})", MATCH)); }
         if !conditions.is_empty() { sql.push_str(&format!(" WHERE {}", conditions.join(" AND "))); }
         sql.push_str(&format!(" ORDER BY {}", store.ordering(sort, reverse)?));
-        let stream = !store.filters.is_empty() || (!query.is_empty() && !indexed);
         if !stream { sql.push_str(&format!(" LIMIT {} OFFSET {}", size, skip)); }
+        else if sorted_stream {
+            // OFFSET counts matches, not SQL candidates. Keep it in collect.
+            if let Some(limit) = plan.candidate_limit() { sql.push_str(&format!(" LIMIT {}", limit)); }
+        }
         let term = phrase(&query);
         let stmt = store.db.prepare(&sql, if indexed { Some(term.as_str()) } else { None })?;
         if let Some(id) = edge {
@@ -411,14 +422,19 @@ impl Store {
     fn collect(&self, stmt: Statement, query: &str, indexed: bool, start: usize, size: usize, target: u64) -> Checked<Scan> {
         let mut total = 0;
         let mut last_id = None;
+        let mut stride = 0;
+        let mut max_stride = 0;
         let mut rows = Vec::new();
         'records: while stmt.next()? {
+            stride += 1;
             let row = stmt.row(&self.schema)?;
             for filter in &self.filters {
                 if !filter.matches(&row.data)? { continue 'records; }
             }
             if indexed || query.is_empty() || self.schema.body(&row.data).contains(query) {
-                if row.id == target { return Ok(Scan { total, rows, rank: Some(total), last_id }); }
+                if row.id == target { return Ok(Scan { total, rows, rank: Some(total), last_id, max_stride }); }
+                max_stride = max_stride.max(stride);
+                stride = 0;
                 last_id = Some(row.id);
                 total += 1;
                 if total > start && size > 0 {
@@ -427,7 +443,7 @@ impl Store {
                 }
             }
         }
-        Ok(Scan { total, rows, rank: None, last_id })
+        Ok(Scan { total, rows, rank: None, last_id, max_stride })
     }
 }
 
@@ -460,14 +476,14 @@ impl Source for Store {
         let indexed = use_index(self.indexed, query);
         if !self.filters.is_empty() || (!query.is_empty() && !indexed) {
             let result = self.scan(query, 0, 0, 0)?;
-            return Ok(Count { total: result.total, indexed, last_id: result.last_id });
+            return Ok(Count { total: result.total, indexed, last_id: result.last_id, max_stride: result.max_stride });
         }
         let total = if query.is_empty() {
             self.db.scalar("SELECT count(*) FROM records", None)?
         } else {
             self.db.scalar("SELECT count(*) FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1", Some(&phrase(query)))?
         };
-        Ok(Count { total, indexed, last_id: None })
+        Ok(Count { total, indexed, last_id: None, max_stride: 0 })
     }
     fn read(&self, query: &str, start: usize, size: usize) -> Checked<Vec<Row<Record>>> {
         let term = phrase(query);
