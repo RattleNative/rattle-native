@@ -455,6 +455,8 @@ Try Page Down several times in **Library explorer**, then press End and Home. Th
 
 The software table uses keyset pagination where adjacent blocks overlap. For a filtered jump to the end, it can reuse the last matching ID found during counting. To compare page latency, prefetch readiness and cancellation on the synthetic Book fixture, follow [Measuring table paging](format/README.md#measuring-table-paging).
 
+On Linux, the software window wakes when the table worker publishes a result. The [input latency test](format/README.md#measuring-input-to-presentation) compares notifications with 16 ms polling, from SDL keyboard or wheel input to presentation on a private Wayland output.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.
