@@ -30,7 +30,7 @@ signal.signal(signal.SIGALRM, timeout)
 
 
 @contextmanager
-def table(label, probe=None, session=False, sorted_minutes=False, wake=None, source=None, cache=False):
+def table(label, probe=None, session=False, sorted_minutes=False, wake=None, source=None, cache=None):
     bundle = (run / ("session-grid.rshb" if session else "book-grid.rshb")).read_bytes()
     if sorted_minutes:
         bundle = bundle.replace(b"sessions search|", b"sessions search - minutes asc|")
@@ -42,7 +42,7 @@ def table(label, probe=None, session=False, sorted_minutes=False, wake=None, sou
     env.pop("RTN_QUERY_FD", None)
     env.pop("RTN_TABLE_TEXT_CACHE", None)
     if cache:
-        env["RTN_TABLE_TEXT_CACHE"] = "1"
+        env["RTN_TABLE_TEXT_CACHE"] = cache
     if wake:
         env["RTN_QUERY_FD"] = str(wake.fileno())
     with log.open("wb") as trace:
@@ -338,7 +338,7 @@ def search(view, term):
 
 # Normalized strings include hidden fields. A warm count must carry the
 # same end boundary as the streaming reader for reverse navigation.
-with table("text-hidden", session=True, source=literal_db, cache=True) as v:
+with table("text-hidden", session=True, source=literal_db, cache="1") as v:
     for term in ["ÉT", "地", "地圖"]:
         assert " · FTS5" not in search(v, term)
         moved(v, "home", records[::3], 0)
@@ -349,7 +349,7 @@ with table("text-hidden", session=True, source=literal_db, cache=True) as v:
     assert v.log.read_text().count("text cache hit 73") == 3
 
 
-with table("text-history", session=True, cache=True) as v:
+with table("text-history", session=True, cache="1") as v:
     search(v, "Sy")
     v.send("nav down", "activate", "edit commit 地圖", "edit submit")
     assert "Saved" in v.frame
@@ -363,6 +363,53 @@ with table("text-history", session=True, cache=True) as v:
     assert v.log.read_text().count("text cache built 73 ") == 4
 
 
+# Indexed requests do not prime the deferred policy. Each committed
+# change starts a new reader, including both directions of history.
+with table("second-history", session=True, cache="second") as v:
+    assert " · FTS5" in search(v, "Day 01")
+    search(v, "Sy")
+    assert "text cache " not in v.log.read_text()
+    v.send("nav down", "activate", "edit commit 地圖", "edit submit")
+    assert "Saved" in v.frame
+    for action, present in [(None, True), ("undo", False), ("redo", True)]:
+        if action:
+            v.send("history " + action)
+        offset = v.log.stat().st_size
+        search(v, "地")
+        assert bool(v.rows(3)) == present
+        assert "text cache " not in v.log.read_bytes()[offset:].decode()
+        search(v, "地圖")
+        assert bool(v.rows(3)) == present
+        assert "text cache built 73 " in v.log.read_bytes()[offset:].decode()
+    search(v, "圖")
+    assert v.rows(3) == [("地圖", "25", "901")]
+    assert "text cache hit 73" in v.log.read_text()
+
+
+# The auto decision uses the source size, not the number of matches.
+boundary = out / "threshold.sqlite3"
+with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(boundary)) as db:
+    src.backup(db)
+    for size in [16384, 16383]:
+        db.execute("DELETE FROM records WHERE position>=?", (size,))
+        db.commit()
+        with table(f"auto-{size}", source=boundary, cache="auto") as v:
+            for term in ["地", "地圖", "ÉT"]:
+                assert "1–8 of 16" in search(v, term)
+                assert v.rows()[0][1] == "Book 001000"
+            trace = v.log.read_text()
+            if size == 16384:
+                assert trace.count("text cache built 16384 ") == 1
+                assert trace.count("text cache hit 16384") == 2
+            else:
+                assert "text cache " not in trace
+
+with table("unknown-cache", cache="other") as v:
+    for term in ["地", "地圖", "ÉT"]:
+        assert "1–8 of 100" in search(v, term)
+    assert "text cache " not in v.log.read_text()
+
+
 # Fail the fourth update after both text edits. A rollback leaves the
 # original reader intact and must never expose the tentative postings.
 fault = out / "cache-fault.sqlite3"
@@ -370,7 +417,7 @@ with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, clo
     src.backup(db)
     db.execute("""CREATE TRIGGER inject BEFORE UPDATE OF f1_minutes ON records
                   WHEN NEW.id=894 BEGIN SELECT RAISE(ABORT,'stop'); END""")
-with table("text-rollback", session=True, source=fault, cache=True) as v:
+with table("text-rollback", session=True, source=fault, cache="1") as v:
     search(v, "Da")
     before = v.rows(3)
     values = "星圖\t12\nOcean\t11"
@@ -382,7 +429,7 @@ with table("text-rollback", session=True, source=fault, cache=True) as v:
     assert " · FTS5" in search(v, "Ocean") and not v.rows(3)
 
 
-for label, cache in [("short-cancel", False), ("text-cancel-build", True)]:
+for label, cache in [("short-cancel", None), ("text-cancel-build", "1"), ("second-cancel", "second")]:
     with table(label, "scan", cache=cache) as v:
         before = v.rows()
         v.send("tab", "edit commit a")
@@ -391,11 +438,15 @@ for label, cache in [("short-cancel", False), ("text-cancel-build", True)]:
         assert v.rows() == before and "1–8 of 100" in v.settle()
         trace = v.log.read_text()
         assert "query discarded 1 SQLite interrupted" in trace and "query applied 1" not in trace
-        if cache:
+        if cache == "1":
             assert "text cache built 100000 " in trace and "text cache hit" not in trace
+        if cache == "second":
+            assert "text cache " not in trace
+            search(v, "ÉT")
+            assert "text cache built 100000 " in v.log.read_text()
 
 
-with table("text-cancel-hit", "text", cache=True) as v:
+with table("text-cancel-hit", "text", cache="1") as v:
     search(v, "地圖")
     before = v.rows()
     v.send("tab", "edit select", "edit commit a", "edit submit")
@@ -407,7 +458,7 @@ with table("text-cancel-hit", "text", cache=True) as v:
     assert v.rows() == before and "text cache hit 100000" in v.log.read_text()
 
 
-with table("text-stale", session=True, cache=True) as v:
+with table("text-stale", session=True, cache="1") as v:
     search(v, "Sy")
     before = v.rows(3)
     v.send("tab", "edit select", "edit commit Da", "edit submit")
@@ -424,7 +475,7 @@ with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, clo
     src.backup(db)
     db.execute("UPDATE records SET f0_author=printf('%0500d',id) WHERE position<20000")
     db.commit()
-with table("text-limit", source=wide, cache=True) as v:
+with table("text-limit", source=wide, cache="1") as v:
     for term in ["地", "地圖"]:
         assert "1–8 of 80" in search(v, term)
         assert v.rows()[0][1] == "Book 021000"
@@ -478,7 +529,7 @@ with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, clo
     db.execute("UPDATE records SET f2_subject=char(10) WHERE position=72")
     assert not db.execute("SELECT 1 FROM rsh_fts_ready WHERE source='records'").fetchone()
     db.commit()
-for label, cache in [("short-malformed", False), ("text-malformed", True)]:
+for label, cache in [("short-malformed", None), ("text-malformed", "1"), ("second-malformed", "second")]:
     with table(label, session=True, source=broken, cache=cache) as v:
         before = v.rows(3)
         # Fail even after filling a block or when no row would match.

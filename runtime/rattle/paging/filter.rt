@@ -191,8 +191,10 @@ fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: us
             Some(fields) => Store::open_schema(path, format, fields.clone())?,
             None => Store::open(path, format)?,
         };
-        if schema.is_some() && std::env::var("RTN_TABLE_TEXT_CACHE").ok().as_deref() == Some("1") {
-            store.enable_text_cache();
+        if schema.is_some() {
+            if let Ok(policy) = std::env::var("RTN_TABLE_TEXT_CACHE") {
+                store.configure_text_cache(&policy);
+            }
         }
         *reader = Some(Cache::new(store, visible)?);
     }

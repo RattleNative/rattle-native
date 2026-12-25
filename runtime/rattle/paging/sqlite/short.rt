@@ -2,11 +2,15 @@
 // IDs and UTF-8 boundaries survive between queries. Display rows stay in SQLite.
 use super::{Checked, INVALID, Scan, ScanUntil, Source, Store, sqlite3_column_type};
 
+// Experimental crossover near a 16 ms scan on the synthetic Book fixture.
+const AUTO_ROWS: usize = 16_384;
 const LIMIT: usize = 8 * 1024 * 1024;
 const ENTRY: usize = std::mem::size_of::<(usize, usize)>();
 
 pub(super) enum TextCache {
     Off,
+    Second,
+    Auto,
     Cold,
     Ready(Bodies),
 }
@@ -39,8 +43,14 @@ impl Bodies {
 }
 
 impl Store {
-    pub(crate) fn enable_text_cache(&mut self) {
-        if self.writer_format.is_none() { self.text_cache = TextCache::Cold; }
+    pub(crate) fn configure_text_cache(&mut self, policy: &str) {
+        if self.writer_format.is_some() { return; }
+        self.text_cache = match policy {
+            "1" => TextCache::Cold,
+            "second" => TextCache::Second,
+            "auto" => TextCache::Auto,
+            _ => TextCache::Off,
+        };
     }
 
     pub(super) fn short_search(&mut self, query: &str, capacity: usize,
@@ -68,8 +78,25 @@ impl Store {
             return Ok(result);
         }
 
-        if matches!(self.text_cache, TextCache::Off) {
-            return self.scan_short(query, capacity, |_, _| {});
+        if matches!(self.text_cache, TextCache::Auto) {
+            // Open validated contiguous zero-based positions. Probe the position
+            // index once per snapshot, only when a short search actually runs.
+            let sql = format!("SELECT EXISTS(SELECT 1 FROM records WHERE position={})", AUTO_ROWS - 1);
+            self.text_cache = if self.db.scalar(&sql, None)? == 1 {
+                TextCache::Cold
+            } else {
+                TextCache::Off
+            };
+        }
+        if matches!(self.text_cache, TextCache::Off | TextCache::Second) {
+            let result = self.scan_short(query, capacity, |_, _| {})?;
+            if matches!(self.text_cache, TextCache::Second) {
+                // An interrupted or invalid scan must not prime this reader.
+                self.check()?;
+                if cancelled() { return Err("SQLite interrupted"); }
+                self.text_cache = TextCache::Cold;
+            }
+            return Ok(result);
         }
         let mut pending = Some(Bodies::default());
         let result = self.scan_short(query, capacity, |id, body| {
