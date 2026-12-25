@@ -449,6 +449,8 @@ Press Down to focus **Project**, then Ctrl+P or **Pin**. Drag the bottom scrollb
 
 The three demo launchers save column order, hidden fields, pins and divider positions in a separate `*.rtn-layout` file beside the launcher. Reopen the same demo to restore that layout. Dragged widths apply when the same number of columns fits. Press Ctrl+Shift+R outside a text field to restore the original layout. Each launch still edits a fresh copy. Sort keys, search terms and column filters are session only.
 
+The demos run searches, sorts and column filters in the background. While **Loading…** appears, the rows and count still show the last completed query. Keep typing or change the sort to replace a pending request. Press Esc to cancel it. If a filter draft or input method is active, Esc dismisses that first. Wait for the results before navigating rows, editing, pasting or using table undo and redo.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.

@@ -75,6 +75,8 @@ Prueba [Project tracker](../../README.md#reordering-and-pinning-columns) con nue
 
 Las demos permiten [guardar la disposición y combinar filtros](../../README.md#saving-a-layout-and-combining-filters). Al volver a abrir la misma demo, se recuperan el orden, la visibilidad, la fijación y el ancho de las columnas. Ctrl+Mayús+R restablece la disposición. Las búsquedas, los criterios de ordenación y los filtros solo duran una sesión.
 
+Las demos ejecutan las búsquedas, la ordenación y los filtros en segundo plano. Mientras aparece **Loading…**, la tabla y el recuento muestran el último resultado. Sigue escribiendo para sustituir la búsqueda en curso o pulsa Esc para cancelarla. Espera a que se actualicen los resultados antes de editar las filas.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

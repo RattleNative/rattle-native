@@ -75,6 +75,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 示範視窗支援[儲存配置與組合篩選](../../README.md#saving-a-layout-and-combining-filters)。重新開啟同一個範例時，會還原欄位順序、隱藏狀態、固定欄和欄寬。按 Ctrl+Shift+R 可重設配置。搜尋字詞、排序和篩選條件只在當次使用期間有效。
 
+示範視窗會在背景執行搜尋、排序和篩選。顯示 **Loading…** 時，表格和筆數仍是上一次查詢的結果。繼續輸入可取代正在執行的搜尋，按 Esc 可取消。請等結果更新後再編輯資料列。
+
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件

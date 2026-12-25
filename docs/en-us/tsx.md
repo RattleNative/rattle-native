@@ -75,6 +75,8 @@ Try [Project tracker](../../README.md#reordering-and-pinning-columns) with nine 
 
 Demo windows [remember the layout and support multiple filters](../../README.md#saving-a-layout-and-combining-filters). Reopen the same demo to restore column order, hidden fields, pins and widths. Ctrl+Shift+R resets the layout. Search terms, sort keys and filter values stay in the current session.
 
+The demos run searches, sorts and filters in the background. While **Loading…** appears, the rows and count show the last completed query. Keep typing to replace the pending search or press Esc to cancel it. Wait for the results before editing rows.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard
