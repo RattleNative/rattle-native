@@ -173,6 +173,17 @@ def main():
                     writer.writerow(rows[-1])
                 stream.flush()
     assert digest(books) == original
+    if args.first_page:
+        # Check work on the new reader only. The baseline can legitimately
+        # repeat MATCH or restart a literal scan. Never gate on elapsed time.
+        for row in rows:
+            if row["build"] != "current":
+                continue
+            if row["case"] in ("dense", "one", "missing"):
+                assert row["fts_statements"] == 1, row
+            elif row["case"] == "short":
+                assert row["fts_statements"] == 0 and row["statements"] == 1, row
+        print("PASS first-page search counts, visible rows and bounded SQL work")
     for case, _, _, _ in steps:
         for name in builds:
             group = [r for r in rows if r["build"] == name and r["case"] == case]

@@ -87,6 +87,11 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
         "$run/query-probe/desktop" >>"$run/versions.txt"
     python3 -I tests/conformance/software_async.py "$run" | tee -a "$run/results.txt"
     if [[ $mode == --software ]]; then exit 0; fi
+    # Check statement counts on synthetic first pages, with no latency threshold.
+    runtime/rattle/paging/build.sh "$run/filter-trace" --software "$PWD/tests/conformance/table_filter.c"
+    cmp "$run/soft/desktop.object" "$run/filter-trace/desktop.object"
+    sha256sum tests/conformance/{table_filter.c,table_filter.py,table_paging.py} "$run/filter-trace/desktop" >>"$run/versions.txt"
+    python3 -I tests/conformance/table_filter.py "$run" "$run/filter-trace/desktop" --first-page --rounds 1 | tee -a "$run/results.txt"
 fi
 if [[ $mode == --edit || $mode == --regression-check ]]; then
     python3 -I tests/conformance/editable.py "$run" | tee -a "$run/results.txt"
