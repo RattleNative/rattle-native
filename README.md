@@ -449,7 +449,9 @@ Press Down to focus **Project**, then Ctrl+P or **Pin**. Drag the bottom scrollb
 
 The three demo launchers save column order, hidden fields, pins and divider positions in a separate `*.rtn-layout` file beside the launcher. Reopen the same demo to restore that layout. Dragged widths apply when the same number of columns fits. Press Ctrl+Shift+R outside a text field to restore the original layout. Each launch still edits a fresh copy. Sort keys, search terms and column filters are session only.
 
-The demos run searches, sorts and column filters in the background. While **Loading…** appears, the rows and count still show the last completed query. Keep typing or change the sort to replace a pending request. Press Esc to cancel it. If a filter draft or input method is active, Esc dismisses that first. Wait for the results before navigating rows, editing, pasting or using table undo and redo.
+The demos run searches, sorts and column filters in the background. While **Loading…** appears, the rows and count still show the last completed query. Keep typing or change the sort to replace a pending request. Press Esc to cancel it. If a filter draft or input method is active, Esc dismisses that first. Wait for a new search or sort to finish before navigating the results.
+
+Try Page Down several times in **Library explorer**, then press End and Home. The table prefetches rows in the direction of travel. If a page is still loading, keep scrolling or using the arrow and paging keys to change the destination. Esc cancels the jump. Wait for the new rows before editing, pasting or using table undo and redo.
 
 Try this in **Project tracker** with the original layout.
 

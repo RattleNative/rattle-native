@@ -77,6 +77,8 @@ Demo windows [remember the layout and support multiple filters](../../README.md#
 
 The demos run searches, sorts and filters in the background. While **Loading…** appears, the rows and count show the last completed query. Keep typing to replace the pending search or press Esc to cancel it. Wait for the results before editing rows.
 
+Press Page Down several times to try directional prefetch. While a page loads, the wheel and navigation keys still change the destination. Esc cancels the jump.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard
