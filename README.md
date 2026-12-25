@@ -461,6 +461,8 @@ For sorted, filtered pages, the worker can limit the sort using the largest gap 
 
 The read-only table worker validates each snapshot once before it passes numeric filters to SQLite. Rattle still handles literal Unicode text matches. The [numeric filter benchmark](format/README.md#measuring-numeric-filters) measures the first filter and subsequent threshold changes separately.
 
+In source order, the worker can reuse matches found while counting to fill the first page. The [first-page benchmark](format/README.md#measuring-the-first-search-page) measures how often SQLite runs the full-text query for different match distributions.
+
 On Linux, the software window wakes when the table worker publishes a result. The [input latency test](format/README.md#measuring-input-to-presentation) compares notifications with 16 ms polling, from SDL keyboard or wheel input to presentation on a private Wayland output.
 
 Try this in **Project tracker** with the original layout.

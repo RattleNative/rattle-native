@@ -87,6 +87,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [數字篩選測試](../../format/README.md#measuring-numeric-filters)分別量測新連線首次套用數字條件和後續調整門檻的時間，並以獨立的 SQL 查詢核對結果。
 
+[首屏搜尋測試](../../format/README.md#measuring-the-first-search-page)會檢查全域搜尋在什麼情況下能沿用計數時找到的資料，直接填入第一頁。
+
 在 Linux 上，分頁就緒時會立即通知視窗。[輸入延遲測試](../../format/README.md#measuring-input-to-presentation)會與每 16 毫秒輪詢一次的方式比較，量測從收到按鍵或滑鼠滾輪事件到合成器呈現該頁的時間。
 
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
