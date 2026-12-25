@@ -1,6 +1,6 @@
 // One replaceable request, one active query and one replaceable reply.
 // Never run a query or wait for the worker while holding the mailbox lock.
-use crate::{Checked, cache::{Block, Cache, Source}, sqlite::{Filter, Record, Schema, Store}};
+use crate::{Checked, cache::{Block, Cache, Plan, Source}, sqlite::{Filter, Record, Schema, Store}};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,17 +18,25 @@ pub struct Query {
     pub filters: Vec<Filter>,
 }
 
+#[derive(Clone, Copy)]
+pub struct Fetch {
+    pub plan: Plan,
+    pub anchor: Option<usize>,
+}
+
 struct Request {
     query: Query,
+    fetch: Option<Fetch>,
     edited: Option<Instant>,
 }
 
-type Reply = Checked<Block<Record>>;
+type Reply = Checked<(Block<Record>, Option<u64>)>;
 
 struct Mailbox {
     generation: u64,
     next: Option<Request>,
     reply: Option<(u64, Reply)>,
+    active: bool,
     closed: bool,
     reopen: bool,
 }
@@ -41,7 +49,7 @@ pub struct Search {
 impl Search {
     pub fn new() -> Self {
         Self {
-            state: Mutex::new(Mailbox { generation: 0, next: None, reply: None, closed: false, reopen: false }),
+            state: Mutex::new(Mailbox { generation: 0, next: None, reply: None, active: false, closed: false, reopen: false }),
             changed: Condvar::new(),
         }
     }
@@ -51,17 +59,29 @@ impl Search {
     }
 
     pub fn replace(&self, query: Option<Query>, debounce: bool) -> u64 {
+        self.submit_job(query, debounce, None)
+    }
+
+    pub fn fetch(&self, query: Query, fetch: Fetch) -> u64 {
+        self.submit_job(Some(query), false, Some(fetch))
+    }
+
+    fn submit_job(&self, query: Option<Query>, debounce: bool, fetch: Option<Fetch>) -> u64 {
         let mut state = self.state.lock().unwrap();
         state.generation += 1;
         let generation = state.generation;
         unsafe { paged_invalidate(generation); }
         state.reply = None;
-        state.next = query.map(|query| Request { query, edited: if debounce { Some(Instant::now()) } else { None } });
+        state.next = query.map(|query| Request { query, fetch, edited: if debounce { Some(Instant::now()) } else { None } });
         self.changed.notify_one();
         generation
     }
 
-    pub fn poll(&self, current: u64) -> Option<Reply> {
+    pub fn poll(&self, current: u64) -> Option<Checked<Block<Record>>> {
+        self.poll_page(current).map(|result| result.map(|(block, _)| block))
+    }
+
+    pub fn poll_page(&self, current: u64) -> Option<Reply> {
         let mut state = self.state.lock().unwrap();
         let (generation, reply) = state.reply.take()?;
         if current == generation { Some(reply) } else { None }
@@ -71,6 +91,18 @@ impl Search {
     // Editing starts only with a settled query. Reopen on the worker thread.
     pub fn reset_reader(&self) {
         self.state.lock().unwrap().reopen = true;
+    }
+
+    // The session uses SQLite's rollback journal. Retire even a cancelled
+    // reader before a synchronous writer tries to acquire the commit lock.
+    pub fn before_write(&self) {
+        let mut state = self.state.lock().unwrap();
+        if !state.active && state.next.is_none() && state.reply.is_none() { return; }
+        state.generation += 1;
+        unsafe { paged_invalidate(state.generation); }
+        state.next = None;
+        state.reply = None;
+        while state.active { state = self.changed.wait(state).unwrap(); }
     }
 
     pub fn shutdown(&self) {
@@ -92,6 +124,7 @@ impl Search {
                 } else {
                     let reopen = state.reopen;
                     state.reopen = false;
+                    state.active = true;
                     return Some((state.generation, state.next.take().unwrap(), reopen));
                 }
             } else {
@@ -114,8 +147,10 @@ impl Search {
                 if reader.as_ref().is_some_and(|p| p.source().check().is_err()) { reader = None; }
                 eprintln!("query start {}", generation);
             } else { println!("filter start {}", generation); }
-            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job.query);
+            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job);
             let mut state = self.state.lock().unwrap();
+            state.active = false;
+            self.changed.notify_all();
             if !state.closed && generation == state.generation {
                 state.reply = Some((generation, result));
                 drop(state);
@@ -134,7 +169,7 @@ impl Search {
 }
 
 fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: usize,
-        schema: Option<&Schema>, generation: u64, job: &Query) -> Reply {
+        schema: Option<&Schema>, generation: u64, job: &Request) -> Reply {
     if reader.is_none() {
         let store = match schema {
             Some(fields) => Store::open_schema(path, format, fields.clone())?,
@@ -144,16 +179,25 @@ fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: us
     }
     let page = reader.as_mut().unwrap();
     unsafe { paged_watch(page.source().handle(), generation); }
-    let result = prepare(page, job, visible);
+    let result = prepare(page, &job.query, job.fetch, visible);
     unsafe { paged_unwatch(page.source().handle(), generation); }
     result
 }
 
-fn prepare(page: &mut Cache<Store>, job: &Query, visible: usize) -> Reply {
+fn prepare(page: &mut Cache<Store>, job: &Query, fetch: Option<Fetch>, visible: usize) -> Reply {
     page.source_mut().order_by(&job.sort)?;
     page.source_mut().set_filters(job.filters.clone());
+    if let Some(fetch) = fetch {
+        // An extended selection can start on a requested but unseen page.
+        // Resolve that endpoint in the same snapshot before handing it off.
+        let anchor = if let Some(index) = fetch.anchor {
+            let rows = page.source().read(&job.text.trim().to_lowercase(), index, 1)?;
+            Some(rows.first().ok_or("missing range anchor")?.id)
+        } else { None };
+        return Ok((page.prepare(&job.text, fetch.plan)?, anchor));
+    }
     let rank = page.source().rank(&job.text, job.selected)?;
     let first = rank.map_or(0, |i| (i + 1).saturating_sub(visible));
     page.update(&job.text, first as isize)?;
-    page.take_block()
+    Ok((page.take_block()?, None))
 }
