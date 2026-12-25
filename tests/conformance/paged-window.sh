@@ -20,7 +20,7 @@ cmp "$run/desktop.object" "$run/probe/desktop.object"
 tests/conformance/build-ime.sh "$run"
 {
     pkg-config --modversion sdl3 pangocairo cairo sqlite3
-    sha256sum tests/conformance/{paged_window.py,filter_window.py,write_window.py,progress_probe.c,test_journal.h} \
+    sha256sum tests/conformance/{paged_window.py,filter_window.py,write_window.py,progress_probe.c,query_probe.c,test_journal.h} \
         runtime/rattle/platform/linux/events.c runtime/rattle/paging/progress.c "$run/probe/desktop"
     sha256sum "$run/desktop" "$fixtures/paged.rshb" "$run/src/"*.rt "$run/src/sqlite/"*.rt
 } >"$run/versions.txt"

@@ -7,7 +7,7 @@ impl View {
         if self.cell.is_some() { return; }
         self.finish(READY);
         let key = &self.model.spec.columns[j].key;
-        if let Some(rule) = self.page.source().filters().iter().find(|f| &f.key == key) {
+        if let Some(rule) = self.requested().filters.iter().find(|f| &f.key == key) {
             self.draft = rule.text.clone();
         }
         self.filter = Some(j);
@@ -21,7 +21,8 @@ impl View {
         }
         if self.editor.composing() { return Ok(()); }
         let col = &self.model.spec.columns[j];
-        let mut next = self.page.source().filters().to_vec();
+        let mut query = self.requested();
+        let next = &mut query.filters;
         next.retain(|f| f.key != col.key);
         if !self.draft.trim().is_empty() {
             match Filter::parse(&col.key, col.numeric, &self.draft) {
@@ -29,7 +30,12 @@ impl View {
                 Err(reason) => { self.editor.error = Some(reason); return Ok(()); }
             }
         }
-        match sqlite::configure(&mut self.page, &self.order, next, self.selected) {
+        if self.search.is_some() {
+            self.finish(READY);
+            self.queue(query, false, None, READY);
+            return Ok(());
+        }
+        match sqlite::configure(&mut self.page, &self.order, query.filters, self.selected) {
             Ok(()) => self.finish(READY),
             Err(reason) => self.editor.error = Some(reason),
         }
@@ -37,8 +43,14 @@ impl View {
     }
 
     pub fn clear_filters(&mut self) {
-        if self.cell.is_some() || self.page.source().filters().is_empty() { return; }
+        let mut query = self.requested();
+        if self.cell.is_some() || query.filters.is_empty() { return; }
         self.finish(READY);
+        if self.search.is_some() {
+            query.filters.clear();
+            self.queue(query, false, None, "Column filters cleared");
+            return;
+        }
         match sqlite::configure(&mut self.page, &self.order, Vec::new(), self.selected) {
             Ok(()) => self.notice = "Column filters cleared",
             Err(reason) => self.notice = reason,

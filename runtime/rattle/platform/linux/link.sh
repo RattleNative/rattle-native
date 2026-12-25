@@ -26,7 +26,10 @@ fi
 if [[ ${3:-} == paging ]]; then
     packages=(sqlite3)
     host=()
-    if [[ ${5:-} == --wal-test ]]; then
+    if [[ ${5:-} == --queries ]]; then
+        cc -Wall -Wextra -Werror $(pkg-config --cflags sqlite3) -c "$4" -o "$out/progress.o"
+        host+=("$out/progress.o" -pthread)
+    elif [[ ${5:-} == --wal-test ]]; then
         cc -Wall -Wextra -DPAGED_WAL $(pkg-config --cflags sqlite3) -c "$4" -o "$out/wal-test.o"
         host+=("$out/wal-test.o" -Wl,--wrap=sqlite3_step,--wrap=sqlite3_close)
     elif [[ ${5:-} == --retry-test ]]; then

@@ -7,17 +7,17 @@ impl View {
         if self.cell.is_some() { return; }
         self.finish(READY);
         let key = &self.model.spec.columns[j].key;
-        let mut next = if append || self.order.len() == 1 && &self.order[0].0 == key {
-            self.order.clone()
-        } else { Vec::new() };
+        let mut query = self.requested();
+        let next = &mut query.sort;
+        if !append && !(next.len() == 1 && &next[0].0 == key) { next.clear(); }
         match next.iter().position(|(field, _)| field == key) {
             None => next.push((key.clone(), false)),
             Some(i) if next[i].1 => { next.remove(i); }
             Some(i) => next[i].1 = true,
         }
-        let filters = self.page.source().filters().to_vec();
-        match crate::sqlite::configure(&mut self.page, &next, filters, self.selected) {
-            Ok(()) => self.order = next,
+        if self.search.is_some() { self.queue(query, false, None, READY); return; }
+        match crate::sqlite::configure(&mut self.page, &query.sort, query.filters, self.selected) {
+            Ok(()) => self.order = query.sort,
             Err(reason) => self.notice = reason,
         }
     }
@@ -91,6 +91,12 @@ impl View {
             let mut filters = self.page.source().filters().to_vec();
             filters.retain(|f| &f.key != key);
             if next.len() != self.order.len() || filters.len() != self.page.source().filters().len() {
+                if self.search.is_some() {
+                    let query = crate::filter::Query { text: self.query.clone(), selected: self.selected, sort: next, filters };
+                    self.finish(READY);
+                    self.queue(query, false, hide, READY);
+                    return Ok(());
+                }
                 if let Err(reason) = crate::sqlite::configure(&mut self.page, &next, filters, self.selected) {
                     self.rejected = Some(reason.into());
                     return Ok(());

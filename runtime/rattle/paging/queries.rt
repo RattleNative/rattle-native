@@ -1,0 +1,84 @@
+// The editor and queued request may be newer than the painted page. Keep
+// the committed order, filters, selection and layout until the block installs.
+use crate::{Checked, Hit, READY, View, filter::Query, sqlite::Store};
+
+pub struct Pending {
+    generation: u64,
+    query: Query,
+    hide: Option<usize>,
+    notice: &'static str,
+}
+
+impl View {
+    pub fn requested(&self) -> Query {
+        if let Some(p) = &self.pending { return p.query.clone(); }
+        Query { text: self.query.clone(), selected: self.selected, sort: self.order.clone(),
+            filters: self.page.source().filters().to_vec() }
+    }
+
+    pub fn queue(&mut self, query: Query, debounce: bool, hide: Option<usize>, notice: &'static str) {
+        let generation = self.search.as_ref().unwrap().replace(Some(query.clone()), debounce);
+        self.pending = Some(Pending { generation, query, hide, notice });
+        self.held = None;
+        eprintln!("query queued {}", generation);
+    }
+
+    fn restore_query(&mut self, notice: &'static str) {
+        if self.query != self.page.query() {
+            self.query = self.page.query().to_string();
+            self.editor.forget("query");
+        }
+        self.held = None;
+        self.finish(notice);
+    }
+
+    pub fn poll_query(&mut self) -> Checked<bool> {
+        let generation = self.pending.as_ref().ok_or("unexpected poll")?.generation;
+        let Some(result) = self.search.as_ref().unwrap().poll(generation) else { return Ok(false); };
+        let pending = self.pending.take().unwrap();
+        let query = pending.query;
+        match result.and_then(|block| Store::install(&mut self.page, &query.text, &query.sort, query.filters, block)) {
+            Ok(()) => {
+                self.order = query.sort;
+                self.selected = query.selected;
+                if !self.page.window().iter().any(|r| r.id == self.selected) { self.column = None; }
+                self.notice = pending.notice;
+                if let Some(j) = pending.hide { self.columns(Some(j))?; }
+                eprintln!("query applied {}", generation);
+            }
+            Err(reason) => {
+                self.restore_query(reason);
+                eprintln!("query failed {} {}", generation, reason);
+            }
+        }
+        Ok(true)
+    }
+
+    // A pending hide changes column indices. Only commit it together with
+    // the matching page. Other requests can compose or replace one another.
+    pub fn loading_event(&mut self, op: &str, arg: &str) -> Checked<bool> {
+        let Some(pending) = &self.pending else { return Ok(true); };
+        if op == "clear" {
+            self.search.as_ref().unwrap().replace(None, false);
+            eprintln!("query cancelled {}", pending.generation);
+            self.pending = None;
+            self.restore_query(READY);
+            return Ok(false);
+        }
+        if matches!(op, "resize" | "blur") { return Ok(true); }
+        if pending.hide.is_some() { return Ok(false); }
+        match op {
+            "press" => {
+                let hit = self.hit(arg)?;
+                self.held = matches!(hit, Hit::Header(_) | Hit::Search | Hit::FilterButton).then_some(hit);
+                Ok(false)
+            }
+            "release" | "release-shift" | "release-filter" => {
+                if self.held != Some(self.hit(arg)?) { self.held = None; }
+                Ok(true)
+            }
+            "edit" | "place" | "filter-column" | "clear-filters" | "add-sort" => Ok(true),
+            _ => Ok(false),
+        }
+    }
+}

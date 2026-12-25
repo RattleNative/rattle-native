@@ -8,8 +8,8 @@ cp paging/src/cache.rt paging/{sqlite,fixture}.rt ../../compiler/src/table.rt "$
 case ${2:-} in
     --software)
         cp paging/software.rt "$out/src/main.rt"
-        cp paging/{actions,columns,filters,layout,model,paint}.rt src/text.rt "$out/src/"
-        platform/linux/link.sh "$out" src/main.rt paging ;;
+        cp paging/{actions,columns,filter,filters,layout,model,paint,queries}.rt src/text.rt "$out/src/"
+        platform/linux/link.sh "$out" src/main.rt paging "${3:-paging/progress.c}" --queries ;;
     --window)
         cp paging/window.rt "$out/src/main.rt"
         cp paging/{grid,filter,cell,queue}.rt platform/linux/ffi.rt "$out/src/"

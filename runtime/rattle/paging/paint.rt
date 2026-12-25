@@ -290,7 +290,7 @@ impl View {
         for undo in [true, false] {
             let rect = self.button(undo);
             let mut button = Band::new(rect);
-            button.fill(rect, if self.cell.is_some() { "#637589" } else { "#165C59" }, 7);
+            button.fill(rect, if self.cell.is_some() || self.pending.is_some() { "#637589" } else { "#165C59" }, 7);
             button.commands.push_str(&format!("text {} #FFFFFF 14 bold {}\n", rect.coords(), if undo { "Undo" } else { "Redo" }));
             bands.push(button);
         }
@@ -359,6 +359,8 @@ impl View {
             let name = if col.header.len() <= 40 { &col.header } else { &col.key };
             summary = format!("Filter {}  ·  Enter applies  ·  Esc cancels", name);
             self.editor.error.unwrap_or(summary.as_str())
+        } else if self.pending.is_some() {
+            "Loading…  ·  Esc to cancel"
         } else if let Some(area) = range {
             summary = format!("{} × {} selected  ·  Ctrl+C copy  ·  Ctrl+V paste", area.bottom - area.top + 1, area.right - area.left + 1);
             summary.as_str()
@@ -434,6 +436,7 @@ impl View {
             }
         }
         out.push_str(if self.overflow() > 0 { "table scroll\n" } else { "table fit\n" });
+        if self.pending.is_some() { out.push_str("query-pending\n"); }
         if self.accepts_paste() { out.push_str("paste-target\n"); }
         for band in &next { out.push_str(&band.editing); }
         for band in &next { out.push_str(&band.commands); }

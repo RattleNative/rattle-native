@@ -121,7 +121,7 @@ impl Layout {
                 matches!(view.held, Some(Hit::Divider(_, _) | Hit::Header(_) | Hit::Reorder(_, _) |
                     Hit::Pin | Hit::Hide(_) | Hit::ShowAll)));
         if reset {
-            if view.editor.slot.is_some() { return Ok(()); }
+            if view.pending.is_some() || view.editor.slot.is_some() { return Ok(()); }
             let focus = view.column.map(|j| view.model.spec.columns[j].key.clone());
             view.held = None;
             view.finish("Column layout reset");
@@ -136,9 +136,14 @@ impl Layout {
             view.event(event)?;
             if !change { return Ok(()); }
         }
-        let Some(path) = &self.path else { return Ok(()); };
+        self.save(view, reset);
+        Ok(())
+    }
+
+    pub fn save(&mut self, view: &mut View, reset: bool) {
+        let Some(path) = &self.path else { return; };
         let text = self.encode(view);
-        if !reset && text == self.last { return Ok(()); }
+        if !reset && text == self.last { return; }
         if self.invalid && !reset {
             view.notice = INVALID;
         } else if let Err(reason) = self.write(path, &text) {
@@ -147,6 +152,5 @@ impl Layout {
             self.invalid = false;
             self.last = text;
         }
-        Ok(())
     }
 }

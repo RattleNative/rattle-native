@@ -12,6 +12,9 @@ mod paint;
 mod actions;
 mod columns;
 mod filters;
+mod filter;
+mod queries;
+use std::sync::Arc;
 mod layout;
 
 use std::io::{self, BufRead, Read};
@@ -33,6 +36,8 @@ struct View {
     page: cache::Cache<sqlite::Store>,
     history: sqlite::write::History,
     editor: text::Editor,
+    search: Option<Arc<filter::Search>>,
+    pending: Option<queries::Pending>,
     query: String,
     filter: Option<usize>,
     selected: u64,
@@ -71,7 +76,7 @@ impl View {
         if self.cell.is_some() { return Ok(()); }
         match hit {
             Hit::FilterButton => {
-                if self.page.source().filters().is_empty() {
+                if self.requested().filters.is_empty() {
                     if let Some(j) = self.column { self.start_filter(j); }
                 } else { self.clear_filters(); }
                 return Ok(());
@@ -133,9 +138,16 @@ impl View {
         } else if self.cell.is_some() {
             if let Some(value) = self.editor.edit_text("cell", &self.draft, op)? { self.draft = value; }
         } else if let Some(value) = self.editor.edit_text("query", &self.query, op)? {
-            self.page.update(&value, 0)?;
+            if self.search.is_some() {
+                let mut next = self.requested();
+                next.text = value.clone();
+                next.selected = 0;
+                self.queue(next, true, None, READY);
+            } else {
+                self.page.update(&value, 0)?;
+                self.selected = 0;
+            }
             self.query = value;
-            self.selected = 0;
         }
         Ok(())
     }
@@ -184,6 +196,8 @@ impl View {
                 _ => return Ok(()),
             }
         }
+        let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
+        if !self.loading_event(op, arg)? { return Ok(()); }
         if let Some(point) = line.strip_prefix("move ") {
             let hit = self.hit(point)?;
             match self.held {
@@ -202,7 +216,6 @@ impl View {
             return Ok(());
         }
         let held = self.held.take();
-        let (op, arg) = line.split_once(' ').unwrap_or((line, ""));
         let visible = self.model.spec.visible as isize;
         match op {
             "press" => {
@@ -345,6 +358,8 @@ fn draw() -> Checked<()> {
         mode = args.next();
         Some(path)
     } else { None };
+    let background = mode.as_deref() == Some("--async-queries");
+    if background { mode = args.next(); }
     if mode.as_deref() != Some("--live") { return Err("expected --live"); }
     let len = args.next().and_then(|s| s.parse::<usize>().ok()).ok_or("invalid: length")?;
     if len > 4096 || args.next().is_some_and(|s| s != "--metrics") || args.next().is_some() {
@@ -356,7 +371,7 @@ fn draw() -> Checked<()> {
         return Err("invalid: table bundle");
     }
     let (mut model, schema, source, folder) = model::parse(&bundle)?;
-    let mut db = sqlite::write::copy_store(&path, &format, &dest, schema, &source, &folder)?.0;
+    let (mut db, copy) = sqlite::write::copy_store(&path, &format, &dest, schema.clone(), &source, &folder)?;
     let mut layout = layout::Layout::new(dir, &source, &dest, &model.spec.columns);
     let saved = layout.load();
     model.spec.columns = saved.visible;
@@ -365,17 +380,35 @@ fn draw() -> Checked<()> {
     db.order_by(&order)?;
     let mut page = cache::Cache::new(db, model.spec.visible)?;
     page.update("", 0)?;
-    let mut view = View { order, declared: saved.declared, model, page, history: sqlite::write::History::new(),
+    let search = background.then(|| Arc::new(filter::Search::new()));
+    let visible = model.spec.visible;
+    let mut view = View { search: search.clone(), pending: None, order, declared: saved.declared, model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), filter: None, selected: 0, column: None, anchor: None, rejected: None, cell: None,
         draft: String::new(), notice: layout.notice(), held: None, frozen: saved.frozen, offset: 0, edges: Vec::new(), proportions: saved.widths, w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;
     layout.remember(&view);
+    if let Some(search) = search {
+        let worker = Arc::clone(&search);
+        let handle = std::thread::Builder::new().spawn(move || worker.serve(&copy, &format, visible, Some(schema)))
+            .map_err(|_| "cannot start query worker")?;
+        let result = run(view, layout);
+        search.shutdown();
+        handle.join().map_err(|_| "query worker failed")?;
+        eprintln!("query joined");
+        result
+    } else { run(view, layout) }
+}
+
+fn run(mut view: View, mut layout: layout::Layout) -> Checked<()> {
+    view.paint();
     loop {
-        view.paint();
         let mut line = String::new();
         if io::stdin().lock().take(560).read_line(&mut line).map_err(|_| "invalid: event")? == 0 { return Ok(()); }
         let event = line.strip_suffix('\n').ok_or("invalid: event")?;
-        if let Some(raw) = event.strip_prefix("paste ") {
+        if event == "poll" {
+            if !view.poll_query()? { println!("waiting"); continue; }
+            layout.save(&mut view, false);
+        } else if let Some(raw) = event.strip_prefix("paste ") {
             // A length-delimited payload keeps embedded newlines out of the
             // command parser. Allow 32 rows of 16 fields, tabs and CRLF.
             let len = raw.parse::<usize>().map_err(|_| "invalid: paste length")?;
@@ -385,6 +418,7 @@ fn draw() -> Checked<()> {
             if payload.len() != len + 1 || payload.pop() != Some('\n') { return Err("invalid: paste"); }
             view.paste(&payload)?;
         } else { layout.dispatch(&mut view, event)?; }
+        view.paint();
     }
 }
 

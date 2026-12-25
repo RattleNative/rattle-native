@@ -80,7 +80,7 @@ impl View {
 
 impl View {
     pub fn accepts_paste(&self) -> bool {
-        self.column.is_some() && self.editor.slot.is_none()
+        self.pending.is_none() && self.column.is_some() && self.editor.slot.is_none()
     }
 
     pub fn select_all(&mut self) -> Checked<()> {
