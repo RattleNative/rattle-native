@@ -145,7 +145,13 @@ def books():
     offset = log.stat().st_size
     send("wtype", "-s", "70", "圖", "-s", "60")
     compare("pair", "edit commit 圖")
-    if os.environ.get("RTN_TABLE_TEXT_CACHE") == "1":
+    policy = os.environ.get("RTN_TABLE_TEXT_CACHE")
+    if policy == "second":
+        # Earlier typing may have been canceled before the first scan finished.
+        offset = log.stat().st_size
+        key("BackSpace")
+        compare("short-again", "edit erase 3")
+    if policy in ("1", "auto", "second"):
         assert "text cache hit 100000" in log.read_bytes()[offset:].decode()
     else:
         assert "text cache " not in log.read_text()
