@@ -190,6 +190,8 @@ The asynchronous software table can keep lowercase text in memory for repeated o
 RTN_TABLE_TEXT_CACHE=1 target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
 ```
 
+With the private Wayland test dependencies installed, run `RTN_TABLE_TEXT_CACHE=1 tests/conformance/table-window.sh "$run"` to type `地` and then `圖`. The test checks that the second search hits the cache and compares both screenshots with independent synchronous replays.
+
 The worker uses this path for the first block of a global search in source order, with no column filters or selection to restore. It counts Unicode scalar values after trimming and lowercasing. Sorting, paging and longer queries keep their usual paths, including FTS5 when available.
 
 The first eligible search validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo invalidates that snapshot. A rollback leaves it usable. Canceled builds never publish partial data.
