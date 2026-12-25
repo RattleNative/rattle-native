@@ -93,6 +93,19 @@ fn key_event(key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
     }
 }
 
+// Shift navigation can extend an outstanding page request. A pending
+// frame never grants clipboard, editing or column-management shortcuts.
+fn table_input(
+    target: bool,
+    pending: bool,
+    key: Key,
+    mods: Mod,
+    repeat: bool,
+) -> Option<&'static str> {
+    let navigation = pending && !mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
+    table_key(target || navigation, key, mods, repeat)
+}
+
 fn table_key(enabled: bool, key: Key, mods: Mod, repeat: bool) -> Option<&'static str> {
     if !enabled || mods.intersects(Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD) {
         return None;
@@ -335,7 +348,13 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
                             .into(),
                         )
                     }
-                    None => match table_key(frames.paste_target, key, keymod, repeat) {
+                    None => match table_input(
+                        frames.paste_target,
+                        frames.query_pending,
+                        key,
+                        keymod,
+                        repeat,
+                    ) {
                         Some("paste") => clipboard.clipboard_text().ok().map(|s| table_paste(&s)),
                         Some(other) => Some(other.to_owned()),
                         None => key_event(key, keymod, repeat).map(str::to_owned),
@@ -569,6 +588,23 @@ mod tests {
         assert!(frames.horizontal_table);
         frames.next_frame(None).unwrap();
         assert!(!frames.horizontal_table);
+    }
+
+    #[test]
+    fn pending_table_keeps_shift_navigation_without_enabling_paste() {
+        assert_eq!(
+            table_input(false, true, Key::PageDown, Mod::LSHIFTMOD, true),
+            Some("extend pagedown")
+        );
+        assert_eq!(
+            table_input(false, true, Key::End, Mod::RSHIFTMOD, false),
+            Some("extend end")
+        );
+        assert_eq!(table_input(false, true, Key::V, Mod::LCTRLMOD, false), None);
+        assert_eq!(
+            table_input(false, true, Key::H, Mod::RCTRLMOD | Mod::LSHIFTMOD, false),
+            None
+        );
     }
 
     #[test]
