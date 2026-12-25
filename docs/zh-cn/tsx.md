@@ -83,6 +83,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [SQLite 分页分析工具](../../format/README.md#profiling-sorted-sqlite-pages)会测量排序查询返回第一行所需的时间，并记录表格为填满一页读取了多少条候选数据。
 
+[数值筛选测试](../../format/README.md#measuring-numeric-filters)分别测量新连接首次应用数值条件和后续调整阈值的耗时，并用独立的 SQL 查询核对结果。
+
 在 Linux 上，分页就绪时会立即通知窗口。[输入延迟测试](../../format/README.md#measuring-input-to-presentation)会与每 16 毫秒轮询一次的方式进行对比，测量从收到按键或鼠标滚轮事件到合成器呈现该页的时间。
 
 按住 Shift 点击列标题或按 Ctrl+Shift+S，依次添加排序列、反转方向或移除排序。数字表示优先级。按住 Ctrl 点击列标题，或在单元格按 Ctrl+F，即可筛选该列。输入部分文本或整数比较式（如 `>=14`），按 Enter 应用。每行须满足全部条件。提交空值可移除单个条件，退出编辑器后按 Ctrl+Shift+F 可清除所有列筛选。

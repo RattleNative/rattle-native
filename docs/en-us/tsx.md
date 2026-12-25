@@ -83,6 +83,8 @@ Press End, then Page Up to browse the filtered results from the bottom. The [pag
 
 The [SQLite page profiler](../../format/README.md#profiling-sorted-sqlite-pages) shows how long sorted queries take to return the first row and how many candidates the table reads to fill the page.
 
+The [numeric filter benchmark](../../format/README.md#measuring-numeric-filters) measures the first filter on a fresh reader separately from later threshold changes and checks the results against independent SQL queries.
+
 On Linux, the window can wake as soon as a page is ready. The [input latency test](../../format/README.md#measuring-input-to-presentation) compares this with 16 ms polling and measures when the compositor presents the page after a key press or mouse wheel event.
 
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.

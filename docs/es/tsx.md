@@ -83,6 +83,8 @@ Pulsa Fin y después Re Pág para recorrer los resultados filtrados desde el fin
 
 El [analizador de paginación de SQLite](../../format/README.md#profiling-sorted-sqlite-pages) muestra cuánto tarda una consulta ordenada en devolver la primera fila y cuántas filas candidatas se leen para llenar la página.
 
+La [prueba de rendimiento de los filtros numéricos](../../format/README.md#measuring-numeric-filters) mide por separado el tiempo que tarda la primera aplicación de un filtro en una conexión nueva y el de los cambios posteriores del umbral. Verifica los resultados con consultas SQL independientes.
+
 En Linux, la ventana recibe un aviso en cuanto la página está lista. La [prueba de latencia de entrada](../../format/README.md#measuring-input-to-presentation) compara este mecanismo con el sondeo cada 16 ms y mide cuánto tarda el compositor en mostrar la página tras recibir una pulsación de tecla o un giro de la rueda del ratón.
 
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
