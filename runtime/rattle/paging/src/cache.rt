@@ -47,6 +47,8 @@ impl Plan {
         (start, size)
     }
 
+    pub fn same_span(&self, other: Plan) -> bool { self.bounds() == other.bounds() }
+
     pub fn covers(&self, first: usize) -> bool {
         let (start, size) = self.bounds();
         first >= start && first <= start + size.saturating_sub(self.visible)

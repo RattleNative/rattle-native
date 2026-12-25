@@ -121,7 +121,7 @@ impl Layout {
                 matches!(view.held, Some(Hit::Divider(_, _) | Hit::Header(_) | Hit::Reorder(_, _) |
                     Hit::Pin | Hit::Hide(_) | Hit::ShowAll)));
         if reset {
-            if view.pending.is_some() || view.editor.slot.is_some() { return Ok(()); }
+            if view.loading() || view.editor.slot.is_some() { return Ok(()); }
             let focus = view.column.map(|j| view.model.spec.columns[j].key.clone());
             view.held = None;
             view.finish("Column layout reset");

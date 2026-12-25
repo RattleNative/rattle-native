@@ -5,6 +5,7 @@ use crate::{Checked, READY, View, sqlite::{self, Filter}};
 impl View {
     pub fn start_filter(&mut self, j: usize) {
         if self.cell.is_some() { return; }
+        if self.paging() { self.cancel_page(); }
         self.finish(READY);
         let key = &self.model.spec.columns[j].key;
         if let Some(rule) = self.requested().filters.iter().find(|f| &f.key == key) {

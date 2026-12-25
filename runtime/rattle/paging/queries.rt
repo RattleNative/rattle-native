@@ -17,6 +17,7 @@ impl View {
     }
 
     pub fn queue(&mut self, query: Query, debounce: bool, hide: Option<usize>, notice: &'static str) {
+        self.flight = None;
         let generation = self.search.as_ref().unwrap().replace(Some(query.clone()), debounce);
         self.pending = Some(Pending { generation, query, hide, notice });
         self.held = None;
@@ -33,7 +34,7 @@ impl View {
     }
 
     pub fn poll_query(&mut self) -> Checked<bool> {
-        let generation = self.pending.as_ref().ok_or("unexpected poll")?.generation;
+        let Some(generation) = self.pending.as_ref().map(|p| p.generation) else { return self.poll_page(); };
         let Some(result) = self.search.as_ref().unwrap().poll(generation) else { return Ok(false); };
         let pending = self.pending.take().unwrap();
         let query = pending.query;
@@ -57,16 +58,30 @@ impl View {
     // A pending hide changes column indices. Only commit it together with
     // the matching page. Other requests can compose or replace one another.
     pub fn loading_event(&mut self, op: &str, arg: &str) -> Checked<bool> {
-        let Some(pending) = &self.pending else { return Ok(true); };
+        if !self.loading() { return Ok(true); }
+        if self.paging() {
+            if matches!(op, "tab" | "backtab") && self.editor.slot.is_none() {
+                self.cancel_page();
+                return Ok(true);
+            }
+            if op == "clear" {
+                self.cancel_page();
+                self.held = None;
+                return Ok(false);
+            }
+            if matches!(op, "wheel" | "home" | "end" | "pageup" | "pagedown" | "nav" | "extend") {
+                return Ok(true);
+            }
+        }
         if op == "clear" {
             self.search.as_ref().unwrap().replace(None, false);
-            eprintln!("query cancelled {}", pending.generation);
+            eprintln!("query cancelled {}", self.pending.as_ref().unwrap().generation);
             self.pending = None;
             self.restore_query(READY);
             return Ok(false);
         }
         if matches!(op, "resize" | "blur") { return Ok(true); }
-        if pending.hide.is_some() { return Ok(false); }
+        if self.pending.as_ref().is_some_and(|p| p.hide.is_some()) { return Ok(false); }
         match op {
             "press" => {
                 let hit = self.hit(arg)?;

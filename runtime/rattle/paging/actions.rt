@@ -5,8 +5,8 @@ use crate::{Checked, Hit, READY, View, cache::{Row, Source}, sqlite::Record};
 #[derive(Clone, Copy)]
 pub struct Anchor {
     pub id: u64,
-    index: usize,
-    column: usize,
+    pub index: usize,
+    pub column: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -18,7 +18,7 @@ pub struct Range {
 }
 
 impl View {
-    fn index(&self, id: u64) -> Option<usize> {
+    pub fn index(&self, id: u64) -> Option<usize> {
         self.page.window().iter().position(|r| r.id == id).map(|i| self.page.first() + i)
     }
 
@@ -63,36 +63,8 @@ impl View {
         true
     }
 
-    pub fn extend(&mut self, direction: &str) -> Checked<()> {
-        if self.editor.slot.is_some() { return Ok(()); }
-        let Some(col) = self.column else { return self.navigate(direction); };
-        let index = self.index(self.selected).ok_or("invalid: range focus")?;
-        let prior = self.anchor;
-        let id = self.selected;
-        self.navigate(direction)?;
-        if prior.is_some() || self.index(self.selected) != Some(index) || self.column != Some(col) {
-            self.anchor = Some(prior.unwrap_or(Anchor { id, index, column: col }));
-        }
-        self.notice = READY;
-        Ok(())
-    }
-}
-
-impl View {
     pub fn accepts_paste(&self) -> bool {
-        self.pending.is_none() && self.column.is_some() && self.editor.slot.is_none()
-    }
-
-    pub fn select_all(&mut self) -> Checked<()> {
-        if !self.accepts_paste() { return Ok(()); }
-        self.navigate("home")?;
-        self.column = Some(0);
-        let id = self.selected;
-        self.navigate("end")?;
-        self.anchor = Some(Anchor { id, index: 0, column: 0 });
-        self.column = Some(self.model.spec.columns.len() - 1);
-        self.reveal();
-        Ok(())
+        !self.loading() && self.column.is_some() && self.editor.slot.is_none()
     }
 
     pub fn copy_tsv(&self) -> Checked<String> {
@@ -118,6 +90,7 @@ impl View {
     pub fn paste(&mut self, text: &str) -> Checked<()> {
         self.held = None;
         if !self.accepts_paste() { return Ok(()); }
+        self.before_write();
         let col = self.column.ok_or("missing column")?;
         let first = self.index(self.selected).ok_or("invalid: paste focus")?;
         let mut spec = self.model.spec.clone();

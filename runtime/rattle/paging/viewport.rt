@@ -1,0 +1,209 @@
+// An optional speculative read becomes a visible request only when the
+// user crosses the cache boundary. All indices refer to one committed order.
+use crate::{Checked, READY, View, actions::Anchor, filter::Fetch};
+
+#[derive(Clone, Copy)]
+struct Destination {
+    first: usize,
+    focus: Option<(usize, usize)>,
+    anchor: Option<Anchor>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Flight {
+    generation: u64,
+    fetch: Fetch,
+    destination: Option<Destination>,
+}
+
+impl View {
+    fn destination(&self) -> Option<Destination> {
+        self.flight.and_then(|f| f.destination)
+    }
+
+    pub fn moving_focus(&self) -> bool {
+        self.destination().map_or(self.column.is_some(), |t| t.focus.is_some())
+    }
+
+    pub fn paging(&self) -> bool { self.destination().is_some() }
+
+    pub fn loading(&self) -> bool { self.pending.is_some() || self.paging() }
+
+    pub fn cancel_page(&mut self) {
+        if self.flight.take().is_some() {
+            self.search.as_ref().unwrap().replace(None, false);
+        }
+    }
+
+    pub fn before_write(&mut self) {
+        self.flight = None;
+        if let Some(search) = &self.search { search.before_write(); }
+    }
+
+    fn fetch_page(&mut self, fetch: Fetch, destination: Option<Destination>) {
+        let generation = self.search.as_ref().unwrap().fetch(self.requested(), fetch);
+        self.flight = Some(Flight { generation, fetch, destination });
+        if let Some(target) = destination {
+            eprintln!("paging requested {} {}", generation, target.first);
+        } else { eprintln!("prefetch queued {}", generation); }
+    }
+
+    // A sequence of wheel ticks or repeated keys is relative to the last
+    // requested position, even if that page has never been painted.
+    pub fn scroll_rows(&mut self, delta: isize) -> Checked<()> {
+        let origin = self.destination().map_or(self.page.first(), |t| t.first);
+        let last = self.page.total().saturating_sub(self.model.spec.visible);
+        let first = origin.saturating_add_signed(delta).min(last);
+        // Keep a not-yet-painted keyboard focus when a wheel sample
+        // still leaves both selection endpoints in view.
+        if let Some(target) = self.destination() {
+            let visible = |i: usize| i >= first && i - first < self.model.spec.visible;
+            if target.focus.is_some_and(|(i, _)| visible(i)) &&
+                (origin == first || !target.anchor.is_some_and(|a| !visible(a.index))) {
+                return self.move_to(Destination { first, focus: target.focus, anchor: target.anchor });
+            }
+        }
+        self.move_to(Destination { first, focus: None, anchor: None })
+    }
+
+    pub fn navigate(&mut self, direction: &str, extend: bool) -> Checked<()> {
+        if self.editor.slot.is_some() || self.page.total() == 0 { return Ok(()); }
+        let pending = self.destination();
+        let first = pending.map_or(self.page.first(), |t| t.first);
+        let current = match pending {
+            Some(t) => t.focus,
+            None => self.index(self.selected).map(|i| (i, self.column.unwrap_or(0))),
+        };
+        let size = self.model.spec.visible;
+        let (mut index, mut col) = current.unwrap_or((first, self.column.unwrap_or(0)));
+        let last = self.page.total() - 1;
+        if current.is_some() || matches!(direction, "home" | "end") {
+            match direction {
+                "left" => col = col.saturating_sub(1),
+                "right" => col = (col + 1).min(self.model.spec.columns.len() - 1),
+                "up" => index = index.saturating_sub(1),
+                "down" => index = (index + 1).min(last),
+                "pageup" => index = index.saturating_sub(size),
+                "pagedown" => index = (index + size).min(last),
+                "home" => index = 0,
+                "end" => index = last,
+                _ => return Err("invalid: navigation"),
+            }
+        }
+        let mut anchor = None;
+        if extend && (self.column.is_some() || pending.is_some()) {
+            anchor = pending.map_or(self.anchor, |t| t.anchor);
+            if let Some((i, column)) = current {
+                if anchor.is_none() && (i, column) != (index, col) {
+                    anchor = Some(Anchor { index: i, column, id: self.page.cached_id(i).unwrap_or(0) });
+                }
+            }
+        }
+        let first = first.clamp((index + 1).saturating_sub(size), index);
+        self.move_to(Destination { first, focus: Some((index, col)), anchor })
+    }
+
+    pub fn select_all(&mut self) -> Checked<()> {
+        if !self.accepts_paste() { return Ok(()); }
+        let total = self.page.total();
+        let first = total.saturating_sub(self.model.spec.visible);
+        let focus = Some((total - 1, self.model.spec.columns.len() - 1));
+        let anchor = Some(Anchor { index: 0, column: 0, id: self.page.cached_id(0).unwrap_or(0) });
+        self.move_to(Destination { first, focus, anchor })
+    }
+
+    fn move_to(&mut self, mut target: Destination) -> Checked<()> {
+        let before = self.page.first();
+        let first = target.first;
+        let missing = target.anchor.filter(|a| a.id == 0).map(|a| a.index);
+        if self.search.is_none() {
+            if let Some(i) = missing {
+                self.page.update(&self.query, i as isize - before as isize)?;
+                target.anchor.as_mut().unwrap().id = self.page.cached_id(i).ok_or("missing range anchor")?;
+            }
+            self.page.update(&self.query, first as isize - self.page.first() as isize)?;
+            self.arrive(target, before);
+            return Ok(());
+        }
+        if missing.is_none() {
+            match self.page.seek(first) {
+                Ok(true) => {
+                    if self.paging() { self.cancel_page(); }
+                    self.arrive(target, before);
+                    return Ok(());
+                }
+                Ok(false) => {}
+                Err(reason) => {
+                    self.cancel_page();
+                    self.rejected = Some(reason.into());
+                    return Ok(());
+                }
+            }
+        }
+        self.held = None;
+        self.rejected = None;
+        if let Some(flight) = &mut self.flight {
+            if flight.fetch.plan.covers(first) && flight.fetch.anchor == missing {
+                let promoted = flight.destination.is_none();
+                flight.destination = Some(target);
+                let generation = flight.generation;
+                if promoted {
+                    eprintln!("prefetch used {} {}", generation, first);
+                    self.poll_page()?;
+                } else { eprintln!("paging retargeted {} {}", generation, first); }
+                return Ok(());
+            }
+        }
+        let plan = self.page.plan(first)?;
+        self.fetch_page(Fetch { plan, anchor: missing }, Some(target));
+        Ok(())
+    }
+
+    pub fn poll_page(&mut self) -> Checked<bool> {
+        let flight = self.flight.ok_or("unexpected poll")?;
+        let mut target = flight.destination.ok_or("unexpected poll")?;
+        let Some(reply) = self.search.as_ref().unwrap().poll_page(flight.generation) else { return Ok(false); };
+        self.flight = None;
+        let before = self.page.first();
+        let result = reply.and_then(|(block, anchor)| {
+            if let Some(a) = &mut target.anchor {
+                if a.id == 0 { a.id = anchor.ok_or("missing range anchor")?; }
+            }
+            self.page.install_page(target.first, block)
+        });
+        match result {
+            Ok(()) => {
+                eprintln!("paging applied {} {}", flight.generation, target.first);
+                self.arrive(target, before);
+            }
+            Err(reason) => {
+                self.rejected = Some(reason.into());
+                eprintln!("paging failed {} {}", flight.generation, reason);
+            }
+        }
+        Ok(true)
+    }
+
+    fn arrive(&mut self, target: Destination, before: usize) {
+        self.rejected = None;
+        if let Some((i, col)) = target.focus {
+            self.selected = self.page.window()[i - target.first].id;
+            self.column = Some(col);
+            self.anchor = target.anchor;
+            self.reveal();
+            self.notice = if self.anchor.is_some() || self.model.spec.columns[col].editable { READY } else { "Read-only column" };
+        } else {
+            if self.index(self.selected).is_none() ||
+                (before != target.first && self.anchor.is_some_and(|a| self.index(a.id).is_none())) {
+                self.anchor = None;
+                self.column = None;
+            }
+        }
+        if self.search.is_none() || before == target.first { return; }
+        if let Some(plan) = self.page.ahead(target.first > before) {
+            if !self.flight.is_some_and(|f| f.fetch.plan.same_span(plan)) {
+                self.fetch_page(Fetch { plan, anchor: None }, None);
+            }
+        } else { self.cancel_page(); }
+    }
+}

@@ -14,6 +14,7 @@ mod columns;
 mod filters;
 mod filter;
 mod queries;
+mod viewport;
 use std::sync::Arc;
 mod layout;
 
@@ -38,6 +39,7 @@ struct View {
     editor: text::Editor,
     search: Option<Arc<filter::Search>>,
     pending: Option<queries::Pending>,
+    flight: Option<viewport::Flight>,
     query: String,
     filter: Option<usize>,
     selected: u64,
@@ -89,8 +91,12 @@ impl View {
         self.finish(READY);
         self.column = None;
         match hit {
-            Hit::Search => self.editor.focus(Some(1), &self.query, false),
+            Hit::Search => {
+                if self.paging() { self.cancel_page(); }
+                self.editor.focus(Some(1), &self.query, false);
+            }
             Hit::History(undo) => {
+                self.before_write();
                 match self.history.replay(&mut self.page, undo) {
                     Ok(Some(id)) => {
                         self.selected = id;
@@ -127,6 +133,7 @@ impl View {
         if op == "submit" {
             if self.editor.composing() { return Ok(()); }
             if let Some((id, j)) = self.cell {
+                self.before_write();
                 let spec = &self.model.spec;
                 let key = spec.columns[j].key.as_str();
                 match self.history.edit(&mut self.page, spec, &[(id, key, &self.draft)]) {
@@ -149,41 +156,6 @@ impl View {
             }
             self.query = value;
         }
-        Ok(())
-    }
-
-    // Remember a stable row ID and a displayed column, never a cache slot.
-    // Scroll just enough to reveal the target when crossing a page boundary.
-    fn navigate(&mut self, direction: &str) -> Checked<()> {
-        if self.editor.slot.is_some() || self.page.total() == 0 { return Ok(()); }
-        self.anchor = None;
-        self.rejected = None;
-        let rows = self.page.window();
-        let current = rows.iter().position(|r| r.id == self.selected);
-        let first = self.page.first();
-        let size = self.model.spec.visible;
-        let mut index = first + current.unwrap_or(0);
-        let mut col = self.column.unwrap_or(0);
-        let last = self.page.total() - 1;
-        if current.is_some() || matches!(direction, "home" | "end") {
-            match direction {
-                "left" => col = col.saturating_sub(1),
-                "right" => col = (col + 1).min(self.model.spec.columns.len() - 1),
-                "up" => index = index.saturating_sub(1),
-                "down" => index = (index + 1).min(last),
-                "pageup" => index = index.saturating_sub(size),
-                "pagedown" => index = (index + size).min(last),
-                "home" => index = 0,
-                "end" => index = last,
-                _ => return Err("invalid: navigation"),
-            }
-        }
-        let target = first.clamp((index + 1).saturating_sub(size), index);
-        if target != first { self.page.update(&self.query, target as isize - first as isize)?; }
-        self.selected = self.page.window()[index - self.page.first()].id;
-        self.column = Some(col);
-        self.reveal();
-        self.notice = if self.model.spec.columns[col].editable { READY } else { "Read-only column" };
         Ok(())
     }
 
@@ -295,10 +267,10 @@ impl View {
             "tab" | "backtab" if self.editor.slot == Some(1) => {
                 self.finish(READY);
                 self.selected = 0;
-                self.navigate("down")?;
+                self.navigate("down", false)?;
             }
-            "nav" if matches!(arg, "left" | "right" | "up" | "down") => self.navigate(arg)?,
-            "extend" if matches!(arg, "left" | "right" | "up" | "down" | "pageup" | "pagedown" | "home" | "end") => self.extend(arg)?,
+            "nav" if matches!(arg, "left" | "right" | "up" | "down") => self.navigate(arg, false)?,
+            "extend" if matches!(arg, "left" | "right" | "up" | "down" | "pageup" | "pagedown" | "home" | "end") => self.navigate(arg, true)?,
             "activate" => {
                 if let Some(j) = self.column { self.click(Hit::Cell(self.selected, j))?; }
             }
@@ -309,7 +281,7 @@ impl View {
             }
             "wheel" | "home" | "end" | "pageup" | "pagedown" => {
                 if self.cell.is_some() { return Ok(()); }
-                if op != "wheel" && self.column.is_some() { return self.navigate(op); }
+                if op != "wheel" && self.moving_focus() { return self.navigate(op, false); }
                 let delta = match op {
                     "home" => isize::MIN,
                     "end" => isize::MAX,
@@ -323,15 +295,7 @@ impl View {
                         n.signum() * ((n.abs() + 47) / 48)
                     }
                 };
-                let before = self.page.first();
-                self.page.update(&self.query, delta)?;
-                // Manual scroll cancels a selection whose anchor leaves the viewport.
-                if before != self.page.first()
-                    && self.anchor.is_some_and(|a| !self.page.window().iter().any(|row| row.id == a.id)) {
-                    self.anchor = None;
-                    self.column = None;
-                }
-                self.rejected = None;
+                self.scroll_rows(delta)?;
             }
             "theme" | "leave" => {}
             _ => return Err("invalid: table event"),
@@ -382,7 +346,7 @@ fn draw() -> Checked<()> {
     page.update("", 0)?;
     let search = background.then(|| Arc::new(filter::Search::new()));
     let visible = model.spec.visible;
-    let mut view = View { search: search.clone(), pending: None, order, declared: saved.declared, model, page, history: sqlite::write::History::new(),
+    let mut view = View { search: search.clone(), pending: None, flight: None, order, declared: saved.declared, model, page, history: sqlite::write::History::new(),
         editor: text::Editor::default(), query: String::new(), filter: None, selected: 0, column: None, anchor: None, rejected: None, cell: None,
         draft: String::new(), notice: layout.notice(), held: None, frozen: saved.frozen, offset: 0, edges: Vec::new(), proportions: saved.widths, w: 0, h: 0, previous: (0, 0), painted: Vec::new() };
     view.resize(840, 600)?;

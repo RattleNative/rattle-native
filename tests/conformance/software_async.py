@@ -52,6 +52,16 @@ class Table:
                 assert event == "poll"
         return self.frame
 
+    def copy(self):
+        assert "paste-target" in self.frame
+        self.proc.stdin.write(b"copy\n")
+        self.proc.stdin.flush()
+        tag, size = self.proc.stdout.readline().split()
+        assert tag == b"clipboard"
+        result = self.proc.stdout.read(int(size)).decode()
+        assert self.proc.stdout.read(1) == b"\n" and self.read()
+        return result
+
     def settle(self):
         assert "query-pending" in self.frame and "paste-target" not in self.frame
         while "query-pending" in self.send("poll"):
@@ -72,8 +82,10 @@ class Table:
 
 
 @contextmanager
-def table(label, probe=None, session=False):
+def table(label, probe=None, session=False, sorted_minutes=False):
     bundle = (run / ("session-grid.rshb" if session else "book-grid.rshb")).read_bytes()
+    if sorted_minutes:
+        bundle = bundle.replace(b"sessions search|", b"sessions search - minutes asc|")
     exe = run / ("query-probe/desktop" if probe else "book-software")
     log = out / (label + ".log")
     args = [exe, study if session else books, version, out / label, "--layout-dir", out / label,
@@ -129,6 +141,13 @@ with table("replace-scan", "scan") as v:
     assert v.rows() == [tuple(map(str, row)) for row in expected], v.rows()
     assert f"page 0 {count} 24 1" in v.log.read_text()
     assert "query discarded 1 SQLite interrupted" in v.log.read_text()
+    v.send("end", "pageup", "wheel 196,180 -48")
+    v.settle()
+    with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
+        expected = db.execute("SELECT id,f2_title,f0_author,f1_pages " + sql +
+                              " ORDER BY f1_pages DESC,f2_title,position LIMIT 8 OFFSET ?", (count - 17,)).fetchall()
+    assert v.rows() == [tuple(map(str, row)) for row in expected]
+    assert f"page {count - 17} {count} 24 1" in v.log.read_text()
     v.send("clear-filters", *rule(730, ">5000"))
     assert "Clear (1)" in v.settle() and not v.rows()
 
@@ -195,6 +214,121 @@ with table("stale-snapshot", session=True) as v:
         writer.commit()
     assert "SQLite snapshot changed" in v.settle() and v.rows(3) == before
     assert "value Systems" not in v.frame
+
+with table("forward-reverse") as v:
+    # Prefetch must leave a hot viewport interactive. No poll is necessary.
+    assert "query-pending" not in v.send("pagedown")
+    v.wait("query ready 1")
+    assert "query-pending" not in v.send("pagedown", "pagedown")
+    assert v.rows()[0][1] == "Book 000025" and "prefetch used 1 24" in v.log.read_text()
+    v.send("pageup")
+    v.wait("query ready 3")
+    assert "query-pending" not in v.send("pageup")
+    assert v.rows()[0][1] == "Book 000009" and "prefetch used 3 8" in v.log.read_text()
+
+with table("retarget", "reply") as v:
+    before = v.rows()
+    v.send("end")
+    v.wait("paused reply")
+    v.send("pageup", "wheel 196,180 -48", "poll")
+    assert "Loading…" in v.frame and v.rows() == before
+    assert "paging retargeted 1 99983" in v.log.read_text()
+    assert "query-pending" not in v.send("home") and v.rows() == before
+    v.wait("query discarded 1")
+    v.send("end", "pageup", "pageup", "pageup", "wheel 196,180 96")
+    v.settle()
+    assert v.rows()[0][1] == "Book 099971" and "paging applied 1 " not in v.log.read_text()
+
+with table("replace-page", "reply") as v:
+    v.send("end")
+    v.wait("paused reply")
+    v.send("tab", "edit commit Book 000012")
+    v.settle()
+    assert len(v.rows()) == 1 and v.rows()[0][1] == "Book 000012"
+    assert "paging applied 1 " not in v.log.read_text()
+
+with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as db:
+    records = db.execute("SELECT f2_subject,f1_minutes,id FROM records ORDER BY position").fetchall()
+
+with table("page-selection", session=True) as v:
+    v.send("nav down", "end", "extend pageup", "extend pageup", "extend left", "extend right")
+    v.settle()
+    assert v.copy() == "".join(f"{s}\t{m}\n" for s, m, _ in records[-13:])
+    v.send("extend home", "extend down", "clear")
+    assert "query-pending" not in v.frame and "13 × 2 selected" in v.frame
+    v.send("select-all")
+    if "query-pending" in v.frame:
+        v.settle()
+    assert v.copy() == "".join(f"{s}\t{m}\t{i}\n" for s, m, i in records)
+
+with table("mixed-navigation", session=True) as v:
+    v.send("nav down", "end", "nav up", "wheel 196,180 -48")
+    v.settle()
+    assert v.copy() == records[-2][0] + "\n"
+    v.send("home", "nav down", "extend right", "wheel 196,180 48")
+    v.settle()
+    assert v.copy() == f"{records[1][0]}\t{records[1][1]}\n"
+
+with table("prefetch-write", "reply", True) as v:
+    v.send("pagedown")
+    v.wait("paused reply")
+    v.send("nav down", "nav right", "paste 3\n999")
+    assert v.rows(3)[0][1] == "999" and "query-pending" not in v.frame
+    v.wait("query discarded 1")
+    v.send("history undo")
+    assert v.rows(3)[0][1] == "31"
+    v.send("history redo")
+    assert v.rows(3)[0][1] == "999"
+    v.send("end")
+    v.settle()
+    v.send("home")
+    v.settle()
+    v.send("pagedown")
+    assert v.rows(3)[0][1] == "999"
+
+with table("write-during-read", "scan", session=True, sorted_minutes=True) as v:
+    v.send("pagedown")
+    v.wait("paused scan")
+    v.send("nav down", "activate", "edit commit Changed", "edit submit")
+    assert "Saved" in v.frame and v.rows(3)[0][0] == "Changed"
+    v.wait("query discarded 1 SQLite interrupted")
+    v.send("history undo")
+    assert v.rows(3)[0][0] == "Systems 07"
+
+with table("promote-active", "reply") as v:
+    v.send("pagedown")
+    v.wait("paused reply")
+    v.send("pagedown", "pagedown", "poll")
+    assert "Loading…" in v.frame and v.rows()[0][1] == "Book 000017"
+    assert "prefetch used 1 24" in v.log.read_text()
+    assert "query-pending" not in v.send("pageup")
+    v.wait("query discarded 1")
+    assert v.rows()[0][1] == "Book 000017"
+
+with table("page-locked", session=True) as v:
+    before = v.rows(3)
+    with closing(sqlite3.connect(out / "page-locked/table/sessions.sqlite3")) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        v.send("end")
+        assert "SQLite busy" in v.settle() and v.rows(3) == before
+        writer.rollback()
+    v.send("end")
+    assert "68–73 of 73" in v.settle() and v.rows(3) != before
+
+with table("page-stale", session=True) as v:
+    before = v.rows(3)
+    v.send("end")
+    v.wait("query ready 1")
+    with closing(sqlite3.connect(out / "page-stale/table/sessions.sqlite3")) as writer:
+        writer.execute("CREATE TABLE other_commit (id INTEGER)")
+        writer.commit()
+    assert "SQLite snapshot changed" in v.settle() and v.rows(3) == before
+    assert "SQLite snapshot changed" in v.send("pagedown") and v.rows(3) == before
+
+with table("close-prefetch", "reply") as v:
+    assert "query-pending" not in v.send("pagedown")
+    v.wait("paused reply")
+assert "query discarded 1 completed" in v.log.read_text()
 
 with table("close-active", "scan") as v:
     v.send(*header(730))
