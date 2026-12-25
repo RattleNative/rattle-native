@@ -89,6 +89,8 @@ The [numeric filter benchmark](../../format/README.md#measuring-numeric-filters)
 
 The [first-page benchmark](../../format/README.md#measuring-the-first-search-page) checks when a global search can reuse matches from counting to fill the first page.
 
+The [short-search benchmark](../../format/README.md#measuring-short-searches) compares latency and private memory with the optional text cache switched off and on. The cache is off by default.
+
 On Linux, the window can wake as soon as a page is ready. The [input latency test](../../format/README.md#measuring-input-to-presentation) compares this with 16 ms polling and measures when the compositor presents the page after a key press or mouse wheel event.
 
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.

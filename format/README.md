@@ -182,6 +182,30 @@ The headless regression runs one round. For the current reader, it requires one 
 
 In `events.csv`, `fts_statements` counts SQL statements containing `MATCH`. `vm_steps` sums SQLite virtual machine steps for the observed top-level SELECT statements. These counts exclude nested FTS5 reads and snapshot checks. Each session log includes `statement` lines with the operation, a MATCH flag, reader CPU nanoseconds and VM steps. Statement time overlaps `cpu_ms`. Use `--search-only` for timing without statement tracing.
 
+### Measuring short searches
+
+The asynchronous software table can keep lowercase text in memory for repeated one- and two-character searches. This experiment is off by default. To try it with the [synthetic books](../README.md#paged-books-with-scrollarea), set the variable for one window.
+
+```sh
+RTN_TABLE_TEXT_CACHE=1 target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
+```
+
+The worker uses this path for the first block of a global search in source order, with no column filters or selection to restore. It counts Unicode scalar values after trimming and lowercasing. Sorting, paging and longer queries keep their usual paths, including FTS5 when available.
+
+The first eligible search validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo invalidates that snapshot. A rollback leaves it usable. Canceled builds never publish partial data.
+
+The two buffers share an 8 MiB limit per reader, including unused capacity. If they exceed the budget, the worker drops the partial cache, finishes the search and streams later queries for that snapshot. The limit excludes other process memory and temporary allocations. The experiment adds no on-disk index.
+
+Build the [filter observer](#measuring-numeric-filters) above. Run the comparison on a quiet Linux host with access to the child process's `/proc/<pid>/smaps_rollup`.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/table_filter.py "$run" "$run/filter-timing/desktop" --short-cache --rounds 6
+```
+
+Each round starts two fresh sessions with the same executable, alternating which setting runs first. Immediate Enter searches cover `ÉT` on a cold reader, `地`, `地圖`, a frequent letter, a miss, an FTS5 query and a repeat of `ét`. The driver checks the count and visible rows against an independent scan, verifies the cache and index paths, and checks the source digest.
+
+In `events.csv`, `reserved` is buffer capacity in bytes. `private_kib` sums private clean and dirty pages after each result. `growth_kib` measures the change since that session's initial frame. Compare growth across settings to estimate the extra process memory. `frame_ms` includes opening the reader on the first search and excludes window presentation. `cpu_ms` measures worker CPU while the progress handler is installed. Check `busy_pct` before comparing medians in `summary.json`.
+
 ### Profiling sorted SQLite pages
 
 Use the same synthetic `run` directory. Build the [test observer](../tests/conformance/table_sql.c) separately from the normal producer. The object comparison checks that instrumentation is confined to the C host. The [driver](../tests/conformance/table_sql.py) runs in private session copies and verifies each destination against an independent SQL result.
