@@ -16,6 +16,7 @@ use sdl3::{
 use std::{
     io::{self, BufReader, Read, Write},
     process::{Child, Command, Stdio},
+    time::{Duration, Instant},
 };
 
 fn present(canvas: &mut Canvas, mut dest: WindowSurfaceRef<'_>, damage: &[Pixels]) -> Result<u32> {
@@ -180,6 +181,7 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
     let mut focused = None;
     let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
     eprintln!("ready state {state} pixels {copied}");
+    let mut poll_at = None;
     let mut logical = vp.size;
     loop {
         // SDL can negotiate a different initial size. Coalesce duplicate size
@@ -223,7 +225,36 @@ fn show(child: &mut Child, bundle: &[u8]) -> Result<()> {
         }
         // Collapse adjacent motion samples only. A button, key or window
         // event is a boundary and must be processed in its original order.
-        let mut event = queued.take().unwrap_or_else(|| events.wait_event());
+        // Poll only during a query. An absolute deadline also handles a
+        // continuous stream of motion events without starving the result.
+        let mut event = if frames.query_pending {
+            let interval = Duration::from_millis(16);
+            let deadline = *poll_at.get_or_insert_with(|| Instant::now() + interval);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let event = if remaining.is_zero() {
+                None
+            } else {
+                queued
+                    .take()
+                    .or_else(|| events.wait_event_timeout(remaining.max(Duration::from_millis(1))))
+            };
+            let Some(event) = event else {
+                writeln!(input, "poll")?;
+                poll_at = Some(Instant::now() + interval);
+                if !frames.waiting()? {
+                    let (state, damage) = frames
+                        .next_frame(Some(&mut input))?
+                        .ok_or("missing query frame")?;
+                    let copied = present(&mut frames.canvas, window.surface(&events)?, &damage)?;
+                    eprintln!("query state {state} pixels {copied}");
+                }
+                continue;
+            };
+            event
+        } else {
+            poll_at = None;
+            queued.take().unwrap_or_else(|| events.wait_event())
+        };
         if matches!(event, Event::MouseMotion { .. }) {
             for _ in 0..63 {
                 match events.poll_event() {
@@ -538,6 +569,33 @@ mod tests {
         assert!(frames.horizontal_table);
         frames.next_frame(None).unwrap();
         assert!(!frames.horizontal_table);
+    }
+
+    #[test]
+    fn pending_table_acknowledges_idle_polls_and_resets_on_completion() {
+        let start = "viewport 2 2\nframe 0 #FFFFFF\ndirty 0 0 2 2\n";
+        let end = "fill 0 0 2 2 #000000 0\nend\n";
+        let input = format!(
+            "{start}table fit\nquery-pending\n{end}waiting\nframe 0 #FFFFFF\ntable fit\npaste-target\n{end}"
+        );
+        let mut frames = Frames::open(input.as_bytes(), None).unwrap();
+        frames.next_frame(None).unwrap();
+        assert!(frames.query_pending && !frames.paste_target);
+        assert!(frames.waiting().unwrap());
+        assert!(!frames.waiting().unwrap());
+        frames.next_frame(None).unwrap();
+        assert!(!frames.query_pending && frames.paste_target);
+        assert!(frames.waiting().is_err());
+        for flags in [
+            "query-pending",
+            "table fit\nquery-pending\nquery-pending",
+            "table fit\npaste-target\nquery-pending",
+            "table fit\nquery-pending\npaste-target",
+        ] {
+            let invalid = format!("{start}{flags}\n{end}");
+            let mut frames = Frames::open(invalid.as_bytes(), None).unwrap();
+            assert!(frames.next_frame(None).is_err());
+        }
     }
 
     #[test]

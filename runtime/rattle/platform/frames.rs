@@ -181,6 +181,7 @@ pub struct Frames<R> {
     pub paste_target: bool,
     pub horizontal_table: bool,
     pub table: bool,
+    pub query_pending: bool,
     pub fields: Vec<Field>,
     initial: bool,
     theme: Theme,
@@ -199,8 +200,24 @@ impl<R: BufRead> Frames<R> {
             paste_target: false,
             horizontal_table: false,
             table: false,
+            query_pending: false,
             fields: Vec::new(),
         })
+    }
+
+    // A pending table may answer a poll without resending the old frame.
+    // Leave the frame header untouched when the result is ready.
+    pub fn waiting(&mut self) -> Result<bool> {
+        if !self.query_pending {
+            return Err("no pending query".into());
+        }
+        if self.reader.fill_buf()?.first() != Some(&b'w') {
+            return Ok(false);
+        }
+        if line(&mut self.reader)?.as_deref() != Some("waiting") {
+            return Err("invalid poll response".into());
+        }
+        Ok(true)
     }
 
     // Called only in response to a focused table's Ctrl+C. A normal frame
@@ -268,6 +285,7 @@ impl<R: BufRead> Frames<R> {
         let mut labels = std::collections::HashMap::new();
         self.paste_target = false;
         self.table = false;
+        self.query_pending = false;
         self.horizontal_table = false;
         self.fields.clear();
         loop {
@@ -286,8 +304,20 @@ impl<R: BufRead> Frames<R> {
                 limit = limit.max(32 * 17 + 16 * 6 + 32);
                 continue;
             }
+            if line == "query-pending" {
+                if slot != 0
+                    || !self.table
+                    || self.query_pending
+                    || self.paste_target
+                    || self.editing.is_some()
+                {
+                    return Err("unexpected pending query".into());
+                }
+                self.query_pending = true;
+                continue;
+            }
             if line == "paste-target" {
-                if slot != 0 || self.paste_target || self.editing.is_some() {
+                if slot != 0 || self.paste_target || self.query_pending || self.editing.is_some() {
                     return Err("unexpected paste target".into());
                 }
                 self.paste_target = true;
