@@ -41,14 +41,15 @@ def cases(db):
         yield name, events, count, [tuple(map(str, r)) for r in rows]
 
 
-def first_pages(db, short_cache=False):
+def first_pages(db, short_cache=False, short_scan=False):
     # Compare the fixture's searchable fields independently of FTS5.
     rows = db.execute("SELECT id,f2_title,f0_author,f1_pages FROM records ORDER BY position").fetchall()
     terms = [("dense", "Book 0"), ("one", "Book 100000"), ("late", "Book 099"),
              ("unicode", 'ÉTÉ 地圖 "or" 100%_'), ("short", "ÉT"), ("missing", "no such title")]
-    if short_cache:
-        terms = [("cold", "ÉT"), ("han", "地"), ("pair", "地圖"), ("dense", "a"),
-                 ("empty", "書架"), ("fts", "Book 00001"), ("repeat", "ét")]
+    if short_cache or short_scan:
+        terms = [("cold", "ÉT"), ("han", "地"), ("pair", "地圖"), ("dense", "a"), ("empty", "書架")]
+        if short_cache:
+            terms.extend([("fts", "Book 00001"), ("repeat", "ét")])
     for name, term in terms:
         needle = term.lower()
         matches = [row for row in rows if needle in (row[2] + " " + row[1]).lower()]
@@ -153,6 +154,8 @@ def main():
     parser.add_argument("observer", type=Path)
     parser.add_argument("--baseline", type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--short-scan", action="store_true",
+                      help="measure uncached short searches with a fresh reader per term")
     mode.add_argument("--short-cache", action="store_true",
                       help="compare cold and warm short searches with caching off and on")
     mode.add_argument("--first-page", action="store_true",
@@ -166,18 +169,19 @@ def main():
     if not 1 <= args.rounds <= 50:
         parser.error("expected 1–50 rounds")
     signal.signal(signal.SIGALRM, timeout)
+    short = args.short_cache or args.short_scan
     run = args.fixtures.resolve()
     books = run / "viewer/table/books.sqlite3"
     original = digest(books)
     out = Path(tempfile.mkdtemp(prefix="filters.", dir=run))
     print("Filter evidence:", out, flush=True)
     with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
-        steps = list(first_pages(db, args.short_cache) if args.first_page or args.short_cache else cases(db))
+        steps = list(first_pages(db, args.short_cache, args.short_scan) if args.first_page or short else cases(db))
     sessions = [("filters", steps)]
     if args.search_only:
         _, actions, count, expected = steps[0]
         steps = [steps[0], ("submit", [*actions, "edit submit"], count, expected)]
-    if args.search_only or args.first_page:
+    if args.search_only or args.first_page or args.short_scan:
         sessions = [(step[0], [step]) for step in steps]
     builds = {"current": args.observer.resolve()}
     if args.short_cache:
@@ -191,7 +195,7 @@ def main():
         fields = "trial build busy_pct case matches frame_ms cpu_ms".split()
         if args.first_page:
             fields.extend(["statements", "fts_statements", "vm_steps"])
-        if args.short_cache:
+        if short:
             fields.extend(["private_kib", "growth_kib", "reserved"])
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
@@ -201,7 +205,7 @@ def main():
                 results = []
                 for label, batch in (reversed(sessions) if trial % 2 else sessions):
                     prefix = f"{label}-" if len(sessions) > 1 else ""
-                    cache = (name == "on") if args.short_cache else None
+                    cache = (name == "on") if short else None
                     results.extend(exercise(run, builds[name], out / f"{prefix}{name}-{trial}.log",
                                             batch, args.first_page, cache))
                 end, rest = cpu()
@@ -223,7 +227,7 @@ def main():
                 assert row["fts_statements"] == 0 and row["statements"] == 1, row
         print("PASS first-page search counts, visible rows and bounded SQL work")
     metrics = ["frame_ms", "cpu_ms"]
-    if args.short_cache:
+    if short:
         metrics.extend(["private_kib", "growth_kib", "reserved"])
     for case, _, _, _ in steps:
         for name in builds:
