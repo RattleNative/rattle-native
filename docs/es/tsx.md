@@ -79,6 +79,8 @@ Las demos ejecutan las búsquedas, la ordenación y los filtros en segundo plano
 
 Pulsa Av Pág varias veces para probar la precarga de filas en la dirección del desplazamiento. Mientras se carga la página, puedes cambiar el destino con la rueda o las teclas de navegación. Pulsa Esc para cancelar el salto.
 
+Pulsa Fin y después Re Pág para recorrer los resultados filtrados desde el final. La [prueba de rendimiento de la paginación](../../format/README.md#measuring-table-paging) mide la proporción de páginas precargadas a tiempo y la espera al cambiar de página.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

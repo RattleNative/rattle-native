@@ -79,6 +79,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 连续按几次 Page Down，表格会沿着滚动方向预读数据。加载新页时，仍可用滚轮或导航键改变目标位置。按 Esc 可取消跳转。
 
+按 End 再按 Page Up，可从筛选结果的末尾向前翻页。[分页性能测试](../../format/README.md#measuring-table-paging)会测量预取完成率和翻页等待时间。
+
 按住 Shift 点击列标题或按 Ctrl+Shift+S，依次添加排序列、反转方向或移除排序。数字表示优先级。按住 Ctrl 点击列标题，或在单元格按 Ctrl+F，即可筛选该列。输入部分文本或整数比较式（如 `>=14`），按 Enter 应用。每行须满足全部条件。提交空值可移除单个条件，退出编辑器后按 Ctrl+Shift+F 可清除所有列筛选。
 
 ## 用键盘操作组件

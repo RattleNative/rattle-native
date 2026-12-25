@@ -453,6 +453,8 @@ The demos run searches, sorts and column filters in the background. While **Load
 
 Try Page Down several times in **Library explorer**, then press End and Home. The table prefetches rows in the direction of travel. If a page is still loading, keep scrolling or using the arrow and paging keys to change the destination. Esc cancels the jump. Wait for the new rows before editing, pasting or using table undo and redo.
 
+The software table uses keyset pagination where adjacent blocks overlap. For a filtered jump to the end, it can reuse the last matching ID found during counting. To compare page latency, prefetch readiness and cancellation on the synthetic Book fixture, follow [Measuring table paging](format/README.md#measuring-table-paging).
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.

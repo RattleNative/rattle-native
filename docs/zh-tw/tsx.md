@@ -79,6 +79,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 連按幾次 Page Down，表格會沿著捲動方向預先讀取資料。載入新頁時，仍可用滾輪或導覽鍵改變目標位置。按 Esc 可取消跳頁。
 
+按 End 再按 Page Up，可從篩選結果的尾端往前翻頁。[分頁效能測試](../../format/README.md#measuring-table-paging)會量測預取完成率和換頁等待時間。
+
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件
