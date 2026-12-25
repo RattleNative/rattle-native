@@ -211,6 +211,11 @@ fn prepare(page: &mut Cache<Store>, job: &Query, fetch: Option<Fetch>, visible: 
         } else { None };
         return Ok((Store::refill(page, &job.text, &job.sort, fetch.plan)?, anchor));
     }
+    if job.selected == 0 {
+        if let Some(block) = Store::initial_matches(page, &job.text, visible)? {
+            return Ok((block, None));
+        }
+    }
     let rank = page.source().rank(&job.text, job.selected)?;
     let first = rank.map_or(0, |i| (i + 1).saturating_sub(visible));
     page.update(&job.text, first as isize)?;

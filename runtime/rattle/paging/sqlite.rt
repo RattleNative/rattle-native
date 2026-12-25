@@ -406,6 +406,62 @@ impl Store {
         Ok(stmt)
     }
 
+    // FTS5 yields row IDs, not display positions. Merge the ascending
+    // posting list with the IDs of the first two blocks, sorted by ID.
+    // Keep the whole result only while it fits in one block.
+    fn count_matches(&self, term: &str, capacity: usize) -> Checked<(usize, Vec<usize>)> {
+        let mut prefix = Vec::new();
+        let ids = self.db.prepare("SELECT id FROM records ORDER BY position LIMIT ?1", None)?;
+        ids.bind_int(1, (2 * capacity) as i64)?;
+        while ids.next()? { prefix.push(ids.integer(0)?); }
+        prefix.sort_unstable();
+        let mut at = 0;
+        let mut total = 0;
+        let mut hits = Vec::new();
+        let mut small = Vec::new();
+        let stmt = self.db.prepare(&format!("{} ORDER BY rowid", MATCH), Some(term))?;
+        while stmt.next()? {
+            total += 1;
+            if at == prefix.len() && total > capacity { continue; }
+            let id = stmt.integer(0)?;
+            if total <= capacity { small.push(id); }
+            while at < prefix.len() && prefix[at] < id { at += 1; }
+            if at < prefix.len() && prefix[at] == id {
+                hits.push(id);
+                at += 1;
+            }
+        }
+        Ok((total, if total <= capacity { small } else { hits }))
+    }
+
+    pub fn initial_matches(page: &Cache<Store>, text: &str, visible: usize) -> Checked<Option<Block<Record>>> {
+        let store = page.source();
+        if !store.filters.is_empty() || store.order != "position" { return Ok(None); }
+        let query = text.trim().to_lowercase();
+        if !use_index(store.indexed, &query) { return Ok(None); }
+        store.check()?;
+        let term = phrase(&query);
+        let (total, ids) = store.count_matches(&term, crate::cache::block_capacity(visible))?;
+        let plan = page.initial_plan(Count { total, indexed: true, last_id: None, max_stride: 0 });
+        let size = plan.bounds().1;
+        if size == 0 { return Ok(Some(page.validate_rows(text, plan, Vec::new())?)); }
+
+        // A full block of hits in the prefix proves no later position can
+        // displace one. Otherwise let SQLite order all matches by position.
+        let suffix = format!(" ORDER BY position LIMIT {}", size);
+        let select = &store.schema.select;
+        let stmt = if ids.len() >= size {
+            let sql = format!("{} WHERE id IN ({}){}", select, vec!["?"; ids.len()].join(","), suffix);
+            let stmt = store.db.prepare(&sql, None)?;
+            for (i, id) in ids.iter().enumerate() { stmt.bind_int(i as i32 + 1, *id as i64)?; }
+            stmt
+        } else {
+            store.candidates(select, Some(&term), true, false, None, &suffix)?
+        };
+        let rows = store.collect(stmt, &query, true, 0, size, 0)?.rows;
+        Ok(Some(page.validate_rows(text, plan, rows)?))
+    }
+
     // The Rust table reveals a still-matching selection after changing the
     // filter. Resolve the stable ID in the new order without retaining an ID list.
     pub fn rank(&self, text: &str, id: u64) -> Checked<Option<usize>> {

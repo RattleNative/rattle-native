@@ -47,9 +47,11 @@ pub struct Plan {
     edge: Option<(u64, bool)>,
 }
 
+pub(crate) fn block_capacity(visible: usize) -> usize { 3 * visible }
+
 impl Plan {
     pub fn bounds(&self) -> (usize, usize) {
-        let size = (3 * self.visible).min(self.count.total);
+        let size = block_capacity(self.visible).min(self.count.total);
         let start = self.first.saturating_sub(self.visible).min(self.count.total - size);
         (start, size)
     }
@@ -127,6 +129,10 @@ impl<S: Source> Cache<S> {
         self.source.check()?;
         self.first = first;
         Ok(true)
+    }
+
+    pub(crate) fn initial_plan(&self, count: Count) -> Plan {
+        Plan { count, visible: self.visible, first: 0, edge: None }
     }
 
     pub fn plan(&self, first: usize) -> Checked<Plan> {

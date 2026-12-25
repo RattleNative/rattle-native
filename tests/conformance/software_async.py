@@ -262,6 +262,50 @@ def moved(view, command, expected, first):
     assert f"{first + 1}–{first + visible} of {len(expected)}" in view.frame
 
 
+# Six visible rows, 18 resident rows, 36 source positions in the prefix.
+# IDs decrease with position. A late hit therefore precedes the prefix in
+# the FTS cursor. Exercise both sides of each boundary with a hidden field.
+prefix_db = out / "prefix.sqlite3"
+positions = {
+    "exact": list(range(len(records) - 18, len(records))),
+    "enough": list(range(1, 36, 2)) + [len(records) - 1],
+    "partial": list(range(1, 34, 2)) + [36, len(records) - 1],
+}
+with closing(sqlite3.connect(study.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(prefix_db)) as db:
+    src.backup(db)
+    for i in range(len(records)):
+        day = " ".join(k for k, indices in positions.items() if i in indices) or "other"
+        db.execute("UPDATE records SET f0_day=? WHERE position=?", (day, i))
+    db.execute("INSERT INTO rsh_fts_records(rsh_fts_records) VALUES('delete-all')")
+    db.execute("INSERT INTO rsh_fts_records(rowid,body) SELECT id,lower(f0_day || ' ' || f2_subject) FROM records")
+    db.execute("INSERT INTO rsh_fts_ready(source,format) VALUES('records',?)", (version,))
+    db.commit()
+
+with table("first-block", session=True, source=prefix_db) as v:
+    for term, indices in positions.items():
+        expected = [records[i] for i in indices]
+        v.send("tab", "edit select", "edit commit " + term, "edit submit")
+        assert " · FTS5" in v.settle()
+        assert f"page 0 {len(expected)} 18 1" in v.log.read_text()
+        for action, first in [("home", 0), ("pagedown", 6), ("pagedown", 12), ("end", len(indices) - 6)]:
+            moved(v, action, expected, first)
+    v.send("tab", "edit select", "edit commit absent", "edit submit")
+    v.settle()
+    assert not v.rows(3) and "page 0 0 0 1" in v.log.read_text()
+
+
+with table("replace-count", "scan") as v:
+    before = v.rows()
+    v.send("tab", "edit commit Book 0")
+    v.wait("paused scan")
+    v.send("edit select", "edit commit Book 100000", "edit submit")
+    assert v.rows() == before
+    v.settle()
+    assert len(v.rows()) == 1 and v.rows()[0][1] == "Book 100000"
+    assert "query discarded 1 SQLite interrupted" in v.log.read_text()
+    assert "query applied 1" not in v.log.read_text()
+
+
 # Exercise the query worker with signed values outside the editor's range.
 # Direct writes invalidate index readiness even for numeric-only changes.
 signed = out / "signed.sqlite3"
