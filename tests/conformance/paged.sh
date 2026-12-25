@@ -83,7 +83,7 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
     # Pause inside SQLite or after a completed read with the same Rattle object.
     runtime/rattle/paging/build.sh "$run/query-probe" --software "$PWD/tests/conformance/query_probe.c"
     cmp "$run/soft/desktop.object" "$run/query-probe/desktop.object"
-    sha256sum tests/conformance/{query_probe.c,software_async.py} runtime/rattle/paging/progress.c \
+    sha256sum tests/conformance/{query_probe.c,software_driver.py,software_async.py} runtime/rattle/paging/progress.c \
         "$run/query-probe/desktop" >>"$run/versions.txt"
     python3 -I tests/conformance/software_async.py "$run" | tee -a "$run/results.txt"
     if [[ $mode == --software ]]; then exit 0; fi
