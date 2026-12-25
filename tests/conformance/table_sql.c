@@ -11,13 +11,13 @@
 
 static struct {
     sqlite3_stmt *statement;
-    uint64_t generation, start, first;
+    uint64_t generation, start, first, cpu_start, cpu_first;
     unsigned rows;
 } sample;
 
-static uint64_t now(void) {
+static uint64_t now(clockid_t clock) {
     struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
+    if (clock_gettime(clock, &t) != 0) abort();
     return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
@@ -31,19 +31,26 @@ static int trace(unsigned event, void *data, void *p, void *extra) {
             sample.statement = stmt;
             sample.rows = 0;
             sample.first = 0;
-            sample.start = now();
+            sample.cpu_start = now(CLOCK_THREAD_CPUTIME_ID);
+            sample.start = now(CLOCK_MONOTONIC);
         }
     } else if (sample.statement == stmt) {
         if (event == SQLITE_TRACE_ROW) {
-            if (!sample.rows++) sample.first = now();
+            if (!sample.rows++) {
+                sample.first = now(CLOCK_MONOTONIC);
+                sample.cpu_first = now(CLOCK_THREAD_CPUTIME_ID);
+            }
         } else if (event == SQLITE_TRACE_PROFILE) {
-            uint64_t end = now();
+            uint64_t end = now(CLOCK_MONOTONIC);
+            uint64_t cpu_end = now(CLOCK_THREAD_CPUTIME_ID);
             const char *sql = sqlite3_sql(stmt);
             if (sample.rows)
-                fprintf(stderr, "sql %llu %u %llu %llu %d %d %d\n",
+                fprintf(stderr, "sql %llu %u %llu %llu %llu %llu %d %d %d\n",
                         (unsigned long long)sample.generation, sample.rows,
                         (unsigned long long)(sample.first - sample.start),
                         (unsigned long long)(end - sample.first),
+                        (unsigned long long)(sample.cpu_first - sample.cpu_start),
+                        (unsigned long long)(cpu_end - sample.cpu_first),
                         sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_SORT, 0),
                         sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_VM_STEP, 0),
                         strstr(sql, " LIMIT ") != NULL);

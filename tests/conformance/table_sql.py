@@ -33,17 +33,20 @@ def controls(db, folder, rounds):
              for name, sql in queries.items()}
     (folder / "plans.json").write_text(json.dumps(plans, indent=2) + "\n")
     times = {name: [] for name in queries}
+    cpu_times = {name: [] for name in queries}
     for trial in range(rounds + 1):
         results = {}
         for name in (reversed(queries) if trial % 2 else queries):
+            cpu_start = time.thread_time_ns()
             start = time.perf_counter_ns()
             with closing(db.execute(queries[name], terms)) as cursor:
                 results[name] = cursor.fetchmany(24)
             if trial:
                 times[name].append((time.perf_counter_ns() - start) / 1e6)
+                cpu_times[name].append((time.thread_time_ns() - cpu_start) / 1e6)
         assert results["fts"] == results["in"] == results["join"] == [(99999,)]
         assert results["in_sort"] == results["join_sort"] == results["in_top"] == results["join_top"]
-    return {k: describe(v) for k, v in times.items()}
+    return {k: dict(wall=describe(v), cpu=describe(cpu_times[k])) for k, v in times.items()}
 
 
 def session(run, folder, exe, records, rounds):
@@ -83,8 +86,9 @@ def session(run, folder, exe, records, rounds):
     applied = []
     for line in log.read_text().splitlines():
         if line.startswith("sql "):
-            _, generation, rows, first, rest, sorts, steps, limited = line.split()
+            _, generation, rows, first, rest, cpu_first, cpu_rest, sorts, steps, limited = line.split()
             samples[generation] = dict(rows=int(rows), first_ms=int(first)/1e6, rest_ms=int(rest)/1e6,
+                                       first_cpu_ms=int(cpu_first)/1e6, rest_cpu_ms=int(cpu_rest)/1e6,
                                        sorts=int(sorts), vm_steps=int(steps), limited=int(limited))
         elif line.startswith("paging applied "):
             _, _, generation, target = line.split()
@@ -137,7 +141,7 @@ def main():
     with (out / "events.csv").open() as stream:
         data = list(csv.DictReader(stream))
     for name in builds:
-        for key in ("first_ms", "rest_ms", "rows", "vm_steps", "sorts", "limited"):
+        for key in ("first_ms", "rest_ms", "first_cpu_ms", "rest_cpu_ms", "rows", "vm_steps", "sorts", "limited"):
             summary[name][key] = describe([float(r[key]) for r in data if r["build"] == name])
     assert digest(source) == original
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
