@@ -86,6 +86,46 @@ with receiver, sender, table("completion", "reply", wake=sender) as v:
     assert "1–8 of 100000" in v.settle()
 
 
+# Hold the first scan across the second request. Enter must release only
+# the latest draft's timer even if the worker cannot take it yet.
+with table("submit-queued", "queued") as v:
+    before = v.rows()
+    v.send("tab", "edit commit B")
+    v.wait("paused scan")
+    v.send("edit commit ook", "edit preedit 3 地圖", "edit submit")
+    assert "editing " in v.frame and "地圖" in v.frame and "query expedited" not in v.log.read_text()
+    v.send("edit cancel", "edit submit", "edit submit")
+    assert "editing " not in v.frame and "query-pending" in v.frame
+    assert v.log.read_text().splitlines().count("query expedited 2") == 1
+    assert "query-pending" not in v.send("clear") and v.rows() == before
+    v.wait("query discarded 1")
+    assert "query start 2" not in v.log.read_text()
+    v.send("tab", "edit commit Book 000012", "edit submit")
+    v.settle()
+    assert len(v.rows()) == 1 and v.rows()[0][1] == "Book 000012"
+    assert [s for s in v.log.read_text().splitlines() if s.startswith("query applied")] == ["query applied 4"]
+
+with table("submit-active", "scan") as v:
+    v.send("tab", "edit commit B")
+    v.wait("paused scan")
+    v.send("edit submit", "poll")
+    assert "query-pending" in v.frame and "editing " not in v.frame
+    v.send("clear")
+    v.wait("query discarded 1")
+    assert "query queued 2" not in v.log.read_text() and "query expedited" not in v.log.read_text()
+
+
+with table("submit-ready") as v:
+    v.send("tab", "edit commit Book 000012")
+    v.wait("query ready 1")
+    v.send("edit submit")
+    v.settle()
+    assert len(v.rows()) == 1 and v.rows()[0][1] == "Book 000012"
+    v.send("tab", "edit submit")
+    assert "query-pending" not in v.frame and "query expedited" not in v.log.read_text()
+    assert [s for s in v.log.read_text().splitlines() if s.startswith("query queued")] == ["query queued 1"]
+
+
 with table("replace-scan", "scan") as v:
     before = v.rows()
     v.send("tab", "edit commit B")

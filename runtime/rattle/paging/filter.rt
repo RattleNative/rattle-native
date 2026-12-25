@@ -78,6 +78,17 @@ impl Search {
         generation
     }
 
+    // Confirm only a draft still waiting in the mailbox. Keep its generation
+    // so an active scan or an unread reply can finish without a restart.
+    pub fn expedite(&self, generation: u64) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.generation != generation { return false; }
+        let Some(job) = state.next.as_mut() else { return false; };
+        if job.edited.take().is_none() { return false; }
+        self.changed.notify_one();
+        true
+    }
+
     pub fn poll(&self, current: u64) -> Option<Checked<Block<Record>>> {
         self.poll_page(current).map(|result| result.map(|(block, _)| block))
     }

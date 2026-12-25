@@ -12,7 +12,10 @@
 static void checkpoint(const char *stage, uint64_t generation, _Atomic uint64_t *latest) {
     static int paused;
     const char *mode = getenv("PAGED_PROBE");
-    if (generation != 1 || !mode || strcmp(stage, mode) || paused) return;
+    // Keep the worker on the first scan while the UI confirms a queued
+    // replacement. The next cancellation releases both generations.
+    int hold = mode && !strcmp(mode, "queued");
+    if (generation != 1 || !mode || strcmp(stage, hold ? "scan" : mode) || paused) return;
     paused = 1;
     fprintf(stderr, "paused %s\n", stage);
     if (getenv("PAGED_RELEASE_ON_INPUT")) {
@@ -22,7 +25,8 @@ static void checkpoint(const char *stage, uint64_t generation, _Atomic uint64_t 
         return;
     }
     for (int i = 0; i < 10000; ++i) {
-        if (atomic_load(latest) != generation) {
+        uint64_t current = atomic_load(latest);
+        if (current != generation && !(hold && current == 2)) {
             fprintf(stderr, "released %s\n", stage);
             return;
         }

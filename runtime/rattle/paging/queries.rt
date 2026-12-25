@@ -24,6 +24,14 @@ impl View {
         eprintln!("query queued {}", generation);
     }
 
+    pub fn confirm_query(&self) {
+        if let (Some(search), Some(pending)) = (&self.search, &self.pending) {
+            if search.expedite(pending.generation) {
+                eprintln!("query expedited {}", pending.generation);
+            }
+        }
+    }
+
     fn restore_query(&mut self, notice: &'static str) {
         if self.query != self.page.query() {
             self.query = self.page.query().to_string();

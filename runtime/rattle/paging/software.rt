@@ -141,7 +141,10 @@ impl View {
                     Err(e) if e.reason == "rollback failed" => return Err(e.reason),
                     Err(e) => self.editor.error = Some(e.reason),
                 }
-            } else { self.finish(READY); }
+            } else {
+                self.confirm_query();
+                self.finish(READY);
+            }
         } else if self.cell.is_some() {
             if let Some(value) = self.editor.edit_text("cell", &self.draft, op)? { self.draft = value; }
         } else if let Some(value) = self.editor.edit_text("query", &self.query, op)? {
