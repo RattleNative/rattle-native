@@ -129,6 +129,7 @@ The [Rattle producer](../runtime/rattle/paging/software.rt) handles both example
 - The [viewport controller](../runtime/rattle/paging/viewport.rt) shares the query worker. A cache hit checks the snapshot and moves immediately. When at most one viewport of travel remains in the current block, the worker can stage one adjacent block in that direction. Each block holds at most three viewports. A speculative read alone never requests host polling or disables editing. A writer cancels outstanding reads and waits for the worker to release the SQLite read lock before saving.
 - A cache miss reuses the committed count and sort order. A matching prefetch can supply the requested rows. Otherwise the worker reads a new block. Repeated keys and wheel events update the requested offset. The worker can finish the same read if the new viewport fits inside the block. A direction change, new query or Esc can invalidate work. The host keeps the old page visible until the result passes generation and snapshot checks.
 - The [SQLite reader](../runtime/rattle/paging/sqlite.rt) keeps direct position seeks for unsorted, unfiltered rows. Overlapping blocks can use keyset pagination. The reader binds a cached boundary ID, compares sort keys in order and includes the boundary row exactly once. Reverse reads invert every direction, including the position tie breaker, and restore display order before publishing. A streaming count retains the final matching ID for the same snapshot. A distant jump can skip matches from the nearer end. Sorting without a matching index or jumping into the middle can still scan many rows.
+- When a sorted query needs filtering in Rattle, its count also records the largest number of SQL candidates consumed for one match, including any rejected prefix. The reverse scan starts on a known match, so trailing rejects are irrelevant. With `n` rows to skip and `k` to return, at most `(n + k) × max_stride` candidates suffice in either direction. The worker adds a SQL `LIMIT` only if this bound fits within eight blocks. Unknown, overflowing and larger bounds retain the full sort. Skips still count accepted rows in Rattle. When FTS5 is active, these refills join matching rowids directly to the records table. The limit bounds the sort result, not the number of candidates SQLite examines.
 - The [query tests](../tests/conformance/software_async.py) compare results with independent SQL on 100,000 synthetic rows. A separate [test callback](../tests/conformance/query_probe.c) pauses the same Rattle object during a scan or before handing off a reply. The suite also checks bidirectional prefetch, accumulated offsets, cross-page selection, editing during an active scan, stale snapshots, retry after a lock and shutdown.
 - The [grid checks](../tests/conformance/software_grid.py) compare sorted results with Rust, inject failures on the fourth write and the final offscreen row, and verify that rows, FTS5 postings, readiness and history stay consistent. A successful paste uses one synchronous transaction and one history entry. The first edited row is revealed if it still matches.
 - The buttons undo and redo saved edits. Ctrl+Z and Ctrl+Y apply to text while editing and to transactions when no field has focus. The table uses the existing 32-entry transaction history.
@@ -148,6 +149,24 @@ Add `--baseline /path/to/older/book-software` to alternate execution order each 
 
 The printed directory contains `events.csv`, per-session logs and `summary.json`. Timings run from the request to the first or settled frame on the producer pipe. They include the 16 ms polling interval and exclude SDL presentation. The ready fraction counts completed prefetches divided by Page Up refills, excluding resident hits. In-flight reads still require a poll. Cancellation starts about 2 ms after observing the worker start. The driver times the restored frame separately from observing the worker discard an interrupted read. Already completed reads are excluded from interruption timings. Check sample counts and host CPU utilization before comparing runs.
 
+### Profiling sorted SQLite pages
+
+Use the same synthetic `run` directory. Build the [test observer](../tests/conformance/table_sql.c) separately from the normal producer. The object comparison checks that instrumentation is confined to the C host. The [driver](../tests/conformance/table_sql.py) runs in private session copies and verifies each destination against an independent SQL result.
+
+```sh
+runtime/rattle/paging/build.sh "$run/plain" --software
+runtime/rattle/paging/build.sh "$run/traced" --software "$PWD/tests/conformance/table_sql.c"
+cmp "$run/plain/desktop.object" "$run/traced/desktop.object"
+nice -n 19 python3 -BI tests/conformance/table_sql.py "$run" "$run/traced/desktop" --rounds 6
+```
+
+To compare revisions, build another observed producer with the same C file and pass `--baseline /path/to/older/traced/desktop`. Two sessions per build reverse the execution order. Each session warms up once and then repeats End, wheel up, Home and wheel down. The driver checks all eight visible rows after each move. Only applied reads enter `events.csv`. The raw log also records other statements, including speculative work.
+
+- `first_ms` measures SQLite statement execution through its first result row. This includes any index lookup and sort before that row.
+- `rest_ms` covers subsequent stepping, decoding, Rattle filtering and block assembly through statement finalization. It includes observer overhead. The corresponding `first_cpu_ms` and `rest_cpu_ms` columns measure CPU time on the reader thread. Neither interval measures the screen.
+- `rows`, `sorts`, `vm_steps` and `limited` report candidate rows consumed, SQLite sorts, virtual machine instructions and presence of a SQL limit.
+- `plans.json` and `summary.json` include separate controls for FTS5 counts, record lookups, full sorts and top-24 sorts. The controls run independently and their times overlap. Adding them would double-count work.
+
 ### Measuring input to presentation
 
 Use the same synthetic directory and the private Wayland test dependencies above, plus `wayland-protocols` with the stable presentation-time XML and a linker with GNU `--wrap` support. On a quiet Linux machine, run an even number of rounds to balance the order of polling and notification trials.
@@ -155,6 +174,8 @@ Use the same synthetic directory and the private Wayland test dependencies above
 ```sh
 nice -n 19 tests/conformance/table-latency.sh "$run" 6
 ```
+
+To compare two query implementations with notifications enabled on both sides, append the older uninstrumented `book-software` path as a third argument. The harness uses the same host, launcher and synthetic inputs and identifies the older producer as `baseline` in the CSV. Both versions must support the notification socket.
 
 The [driver](../tests/conformance/table_latency.py) creates a private headless Sway output using Pixman. Both modes use the same debug host, producer and 100,000 synthetic books. Each session tests source order and a 90,000-row result with text search, two column filters and two sort keys. After one warm-up sequence, it repeats End, a large upward wheel movement, Home and a large downward wheel movement twice. Each action waits for the destination page. The driver checks the final pixels of each case against synchronous replay and verifies the source digest.
 

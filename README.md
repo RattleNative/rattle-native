@@ -455,6 +455,8 @@ Try Page Down several times in **Library explorer**, then press End and Home. Th
 
 The software table uses keyset pagination where adjacent blocks overlap. For a filtered jump to the end, it can reuse the last matching ID found during counting. To compare page latency, prefetch readiness and cancellation on the synthetic Book fixture, follow [Measuring table paging](format/README.md#measuring-table-paging).
 
+For sorted, filtered pages, the worker can limit the sort using the largest gap between matches observed during counting. The [SQLite page profiler](format/README.md#profiling-sorted-sqlite-pages) measures first-row latency and the work needed to fill each page.
+
 On Linux, the software window wakes when the table worker publishes a result. The [input latency test](format/README.md#measuring-input-to-presentation) compares notifications with 16 ms polling, from SDL keyboard or wheel input to presentation on a private Wayland output.
 
 Try this in **Project tracker** with the original layout.
