@@ -463,7 +463,7 @@ The read-only table worker validates each snapshot once before it passes numeric
 
 In source order, the worker can reuse matches found while counting to fill the first page. The [first-page benchmark](format/README.md#measuring-the-first-search-page) measures how often SQLite runs the full-text query for different match distributions.
 
-The [short-search benchmark](format/README.md#measuring-short-searches) compares latency and private memory with the optional text cache switched off and on. The cache is off by default.
+For one- and two-character searches in source order, the worker checks every row but builds display records only for the first block of matches. The [short-search benchmark](format/README.md#measuring-short-searches) compares latency and private memory with the optional text cache switched off and on. The cache is off by default.
 
 On Linux, the software window wakes when the table worker publishes a result. The [input latency test](format/README.md#measuring-input-to-presentation) compares notifications with 16 ms polling, from SDL keyboard or wheel input to presentation on a private Wayland output.
 

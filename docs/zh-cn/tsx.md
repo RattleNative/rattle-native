@@ -89,7 +89,7 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [首屏搜索测试](../../format/README.md#measuring-the-first-search-page)会检查全局搜索在什么情况下能复用计数时找到的记录来填充第一页。
 
-[短字符串搜索测试](../../format/README.md#measuring-short-searches)会比较启用和停用文本缓存时的搜索延迟与进程私有内存用量。缓存默认关闭。
+按原始顺序搜索一到两个字符时，后台线程会检查每一行，只为首批匹配的数据构建完整的显示行。[短字符串搜索测试](../../format/README.md#measuring-short-searches)会比较启用和停用文本缓存时的搜索延迟与进程私有内存用量。缓存默认关闭。
 
 在 Linux 上，分页就绪时会立即通知窗口。[输入延迟测试](../../format/README.md#measuring-input-to-presentation)会与每 16 毫秒轮询一次的方式进行对比，测量从收到按键或鼠标滚轮事件到合成器呈现该页的时间。
 

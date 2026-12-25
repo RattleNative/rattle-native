@@ -89,7 +89,7 @@ La [prueba de rendimiento de los filtros numéricos](../../format/README.md#meas
 
 La [prueba de rendimiento de la primera página](../../format/README.md#measuring-the-first-search-page) comprueba cuándo se pueden reutilizar las filas encontradas durante el recuento de una búsqueda global para mostrar la primera página.
 
-La [prueba de búsquedas cortas](../../format/README.md#measuring-short-searches) compara la latencia y el uso de memoria privada del proceso con la caché de texto activada y desactivada. La caché está desactivada de forma predeterminada.
+Al buscar uno o dos caracteres en el orden original, el proceso de búsqueda comprueba todas las filas y solo prepara para su visualización el primer bloque de coincidencias. La [prueba de búsquedas cortas](../../format/README.md#measuring-short-searches) compara la latencia y el uso de memoria privada del proceso con la caché de texto activada y desactivada. La caché está desactivada de forma predeterminada.
 
 En Linux, la ventana recibe un aviso en cuanto la página está lista. La [prueba de latencia de entrada](../../format/README.md#measuring-input-to-presentation) compara este mecanismo con el sondeo cada 16 ms y mide cuánto tarda el compositor en mostrar la página tras recibir una pulsación de tecla o un giro de la rueda del ratón.
 

@@ -184,21 +184,33 @@ In `events.csv`, `fts_statements` counts SQL statements containing `MATCH`. `vm_
 
 ### Measuring short searches
 
-The asynchronous software table can keep lowercase text in memory for repeated one- and two-character searches. This experiment is off by default. To try it with the [synthetic books](../README.md#paged-books-with-scrollarea), set the variable for one window.
+By default, the asynchronous table worker scans the searchable text for one- and two-character queries without keeping a text cache. It checks every row, including numeric field types and hidden text, but builds full display records only for the first block of matches. This bounds the number of display records even for a common term. The scan still visits every row to compute the exact count.
+
+This optimization applies to the first block of a global search in source order, with no column filters or selection to restore. The worker counts Unicode scalar values after trimming and lowercasing. Sorting, paging and longer queries keep their usual paths, including FTS5 when available.
+
+Build the [filter observer](#measuring-numeric-filters) above. Use a quiet Linux host with access to the child process's `/proc/<pid>/smaps_rollup`.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/table_filter.py "$run" "$run/filter-timing/desktop" --short-scan --rounds 6
+```
+
+Each term (`ÉT`, `地`, `地圖`, `a` and `書架`) starts a fresh process with the cache disabled. The driver checks the count, first block size and visible rows. Add `--baseline /path/to/older/filter-timing/desktop` to alternate revisions each round. Reader startup is included in every measurement. The operating system may still cache database pages.
+
+#### Optional text cache
+
+For repeated short searches, the worker can keep lowercase text in memory. This experiment is off by default. To try it with the [synthetic books](../README.md#paged-books-with-scrollarea), set the variable for one window.
 
 ```sh
 RTN_TABLE_TEXT_CACHE=1 target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
 ```
 
-With the private Wayland test dependencies installed, run `RTN_TABLE_TEXT_CACHE=1 tests/conformance/table-window.sh "$run"` to type `地` and then `圖`. The test checks that the second search hits the cache and compares both screenshots with independent synchronous replays.
-
-The worker uses this path for the first block of a global search in source order, with no column filters or selection to restore. It counts Unicode scalar values after trimming and lowercasing. Sorting, paging and longer queries keep their usual paths, including FTS5 when available.
+With the private Wayland test dependencies installed, run `tests/conformance/table-window.sh "$run"` to type `地` and then `圖`. The test compares both screenshots with independent synchronous replays. Run it again with `RTN_TABLE_TEXT_CACHE=1` to check that the second search hits the cache.
 
 The first eligible search validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo invalidates that snapshot. A rollback leaves it usable. Canceled builds never publish partial data.
 
 The two buffers share an 8 MiB limit per reader, including unused capacity. If they exceed the budget, the worker drops the partial cache, finishes the search and streams later queries for that snapshot. The limit excludes other process memory and temporary allocations. The experiment adds no on-disk index.
 
-Build the [filter observer](#measuring-numeric-filters) above. Run the comparison on a quiet Linux host with access to the child process's `/proc/<pid>/smaps_rollup`.
+Use the same observer to compare repeated searches with caching off and on.
 
 ```sh
 nice -n 19 python3 -BI tests/conformance/table_filter.py "$run" "$run/filter-timing/desktop" --short-cache --rounds 6
@@ -206,7 +218,7 @@ nice -n 19 python3 -BI tests/conformance/table_filter.py "$run" "$run/filter-tim
 
 Each round starts two fresh sessions with the same executable, alternating which setting runs first. Immediate Enter searches cover `ÉT` on a cold reader, `地`, `地圖`, a frequent letter, a miss, an FTS5 query and a repeat of `ét`. The driver checks the count and visible rows against an independent scan, verifies the cache and index paths, and checks the source digest.
 
-In `events.csv`, `reserved` is buffer capacity in bytes. `private_kib` sums private clean and dirty pages after each result. `growth_kib` measures the change since that session's initial frame. Compare growth across settings to estimate the extra process memory. `frame_ms` includes opening the reader on the first search and excludes window presentation. `cpu_ms` measures worker CPU while the progress handler is installed. Check `busy_pct` before comparing medians in `summary.json`.
+For both short-search benchmarks, `reserved` in `events.csv` is buffer capacity in bytes. `private_kib` sums private clean and dirty pages after each result. `growth_kib` measures the change since that session's initial frame. Compare growth across settings to estimate the extra process memory. `frame_ms` includes opening the reader on the first search and excludes window presentation. `cpu_ms` measures worker CPU while the progress handler is installed. Check `busy_pct` before comparing medians in `summary.json`.
 
 ### Profiling sorted SQLite pages
 

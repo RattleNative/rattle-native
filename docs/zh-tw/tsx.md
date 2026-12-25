@@ -89,7 +89,7 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [首屏搜尋測試](../../format/README.md#measuring-the-first-search-page)會檢查全域搜尋在什麼情況下能沿用計數時找到的資料，直接填入第一頁。
 
-[短字串搜尋測試](../../format/README.md#measuring-short-searches)會比較啟用與停用文字快取時的搜尋延遲和程序私有記憶體用量。快取預設關閉。
+按原始順序搜尋一到兩個字元時，背景執行緒會檢查每一列，只為首批符合條件的資料建立完整的顯示列。[短字串搜尋測試](../../format/README.md#measuring-short-searches)會比較啟用與停用文字快取時的搜尋延遲和程序私有記憶體用量。快取預設關閉。
 
 在 Linux 上，分頁就緒時會立即通知視窗。[輸入延遲測試](../../format/README.md#measuring-input-to-presentation)會與每 16 毫秒輪詢一次的方式比較，量測從收到按鍵或滑鼠滾輪事件到合成器呈現該頁的時間。
 

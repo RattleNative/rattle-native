@@ -89,7 +89,7 @@ The [numeric filter benchmark](../../format/README.md#measuring-numeric-filters)
 
 The [first-page benchmark](../../format/README.md#measuring-the-first-search-page) checks when a global search can reuse matches from counting to fill the first page.
 
-The [short-search benchmark](../../format/README.md#measuring-short-searches) compares latency and private memory with the optional text cache switched off and on. The cache is off by default.
+For one- and two-character searches in source order, the worker checks every row but builds display records only for the first block of matches. The [short-search benchmark](../../format/README.md#measuring-short-searches) compares latency and private memory with the optional text cache switched off and on. The cache is off by default.
 
 On Linux, the window can wake as soon as a page is ready. The [input latency test](../../format/README.md#measuring-input-to-presentation) compares this with 16 ms polling and measures when the compositor presents the page after a key press or mouse wheel event.
 
