@@ -451,6 +451,8 @@ The three demo launchers save column order, hidden fields, pins and divider posi
 
 The demos run searches, sorts and column filters in the background. While **Loading…** appears, the rows and count still show the last completed query. Keep typing or change the sort to replace a pending request. Press Esc to cancel it. If a filter draft or input method is active, Esc dismisses that first. Wait for a new search or sort to finish before navigating the results.
 
+Global search waits for a 120 ms pause in typing. Press Enter to skip the remaining wait. During IME composition, confirm the text first.
+
 Try Page Down several times in **Library explorer**, then press End and Home. The table prefetches rows in the direction of travel. If a page is still loading, keep scrolling or using the arrow and paging keys to change the destination. Esc cancels the jump. Wait for the new rows before editing, pasting or using table undo and redo.
 
 The software table uses keyset pagination where adjacent blocks overlap. For a filtered jump to the end, it can reuse the last matching ID found during counting. To compare page latency, prefetch readiness and cancellation on the synthetic Book fixture, follow [Measuring table paging](format/README.md#measuring-table-paging).
@@ -950,7 +952,7 @@ Closing waits for accepted writes. A failure keeps the window open and cancels l
 
 #### Search while typing
 
-In `./rattle-native demo-paging`, type `Rust`. An amber underline marks the draft. After 120 ms without edits, a read-only worker searches SQLite. Another edit cancels the previous search. The table and count update together. If the query fails, the previous filter and results stay in place.
+In `./rattle-native demo-paging`, type `Rust`. An amber underline marks the draft. After 120 ms without edits, a read-only worker searches SQLite. Press Enter to skip the remaining wait. Another edit cancels the previous search. The table and count update together. If the query fails, the previous filter and results stay in place.
 
 | Pending · 100,000 books | Applied · 20,000 matches |
 | --- | --- |

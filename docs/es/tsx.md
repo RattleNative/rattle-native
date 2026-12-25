@@ -77,6 +77,8 @@ Las demos permiten [guardar la disposición y combinar filtros](../../README.md#
 
 Las demos ejecutan las búsquedas, la ordenación y los filtros en segundo plano. Mientras aparece **Loading…**, la tabla y el recuento muestran el último resultado. Sigue escribiendo para sustituir la búsqueda en curso o pulsa Esc para cancelarla. Espera a que se actualicen los resultados antes de editar las filas.
 
+La búsqueda global comienza tras una pausa de 120 ms al escribir. Pulsa Enter para omitir la espera restante. Si usas un método de entrada con composición, confirma primero el texto.
+
 Pulsa Av Pág varias veces para probar la precarga de filas en la dirección del desplazamiento. Mientras se carga la página, puedes cambiar el destino con la rueda o las teclas de navegación. Pulsa Esc para cancelar el salto.
 
 Pulsa Fin y después Re Pág para recorrer los resultados filtrados desde el final. La [prueba de rendimiento de la paginación](../../format/README.md#measuring-table-paging) mide la proporción de páginas precargadas a tiempo y la espera al cambiar de página.
@@ -169,7 +171,7 @@ Al cerrar la ventana, la aplicación espera a que terminen las escrituras acepta
 
 ### Buscar mientras escribes
 
-Ejecuta `./rattle-native demo-paging` y escribe `Rust`. Una línea de color ámbar indica que el texto aún no se ha aplicado. Tras 120 ms sin cambios, un hilo en segundo plano consulta SQLite en modo de solo lectura. Si sigues escribiendo, la búsqueda anterior se cancela. La tabla y el número de resultados se actualizan juntos. Si la consulta falla, se conservan el filtro y los resultados anteriores.
+Ejecuta `./rattle-native demo-paging` y escribe `Rust`. Una línea de color ámbar indica que el texto aún no se ha aplicado. Tras 120 ms sin cambios, un hilo en segundo plano consulta SQLite en modo de solo lectura. Pulsa Enter para omitir la espera restante. Si sigues escribiendo, la búsqueda anterior se cancela. La tabla y el número de resultados se actualizan juntos. Si la consulta falla, se conservan el filtro y los resultados anteriores.
 
 | Pendiente · 100 000 libros | Filtro aplicado · 20 000 resultados |
 | --- | --- |

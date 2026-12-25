@@ -77,6 +77,8 @@ Demo windows [remember the layout and support multiple filters](../../README.md#
 
 The demos run searches, sorts and filters in the background. While **Loading…** appears, the rows and count show the last completed query. Keep typing to replace the pending search or press Esc to cancel it. Wait for the results before editing rows.
 
+Global search waits for a 120 ms pause in typing. Press Enter to skip the remaining wait. During IME composition, confirm the text first.
+
 Press Page Down several times to try directional prefetch. While a page loads, the wheel and navigation keys still change the destination. Esc cancels the jump.
 
 Press End, then Page Up to browse the filtered results from the bottom. The [paging benchmark](../../format/README.md#measuring-table-paging) measures how often the next page is ready and how long a refill takes.
@@ -169,7 +171,7 @@ Closing waits for accepted writes. A failure keeps the window open and cancels l
 
 ### Search while typing
 
-In `./rattle-native demo-paging`, type `Rust`. An amber underline marks the draft. After 120 ms without edits, a read-only worker searches SQLite. Another edit cancels the previous search. The table and count update together. If the query fails, the previous filter and results stay in place.
+In `./rattle-native demo-paging`, type `Rust`. An amber underline marks the draft. After 120 ms without edits, a read-only worker searches SQLite. Press Enter to skip the remaining wait. Another edit cancels the previous search. The table and count update together. If the query fails, the previous filter and results stay in place.
 
 | Pending · 100,000 books | Applied · 20,000 matches |
 | --- | --- |
