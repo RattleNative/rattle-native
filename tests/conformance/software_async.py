@@ -429,24 +429,25 @@ with closing(sqlite3.connect(boundary)) as db:
             assert trace.count("text cache hit 8192") == (2 if width == 116 else 0)
 
 
-# A single-use reader defers the next build. Reuse restores eager
-# admission, including across undo and redo. FTS does not count as reuse.
+# One lookup before an edit must not delay the next build. A second
+# query reuses the new snapshot, while undo and redo invalidate it.
 with table("auto-history", cache="auto") as v:
     search(v, "a")
     v.send("press 200,180", "release 200,180", "edit commit 青0", "edit submit")
     assert "Saved" in v.frame
     for action, term, title, tag in [
-        (None, "青0", "青0", "auto defer"),
-        (None, "青", "青0", "cache built"),
-        ("undo", "a", "Book 000001", "cache built"),
-        ("redo", "青", "青0", "auto defer"),
+        (None, "青0", "青0", "built"),
+        (None, "青", "青0", "hit"),
+        ("undo", "a", "Book 000001", "built"),
+        ("redo", "青", "青0", "built"),
     ]:
         if action:
             v.send("history " + action)
         offset = v.log.stat().st_size
         search(v, term)
         assert v.rows()[0][1] == title
-        assert f"text {tag} 100000 " in v.log.read_bytes()[offset:].decode()
+        lines = v.log.read_bytes()[offset:].decode().splitlines()
+        assert [s.split()[:4] for s in lines if s.startswith("text ")] == [["text", "cache", tag, "100000"]]
         assert " · FTS5" in search(v, "Ada 青0")
         assert bool(v.rows()) == (title == "青0")
 
@@ -487,6 +488,21 @@ with table("auto-recover", source=boundary, cache="auto") as v:
     trace = v.log.read_text()
     assert "text auto defer 16384 8060923" in trace
     assert trace.count("text cache built 16384 ") == trace.count("text cache hit 16384") == 1
+
+
+# A successful measurement alone clears the budget miss for the next
+# snapshot, even if an edit arrives before the deferred build.
+with table("auto-recover-edit", source=boundary, cache="auto") as v:
+    search(v, "Bo")
+    assert "text auto budget 16384 " in v.log.read_text()
+    for title, tag in [("青0", "auto defer"), ("青1", "cache built")]:
+        v.send("press 200,180", "release 200,180", "edit commit " + title, "edit submit")
+        assert "Saved" in v.frame
+        offset = v.log.stat().st_size
+        assert "1–1 of 1" in search(v, title)
+        assert f"text {tag} 16384 " in v.log.read_bytes()[offset:].decode()
+    search(v, "青0")
+    assert not v.rows() and "text cache hit 16384" in v.log.read_text()
 
 
 with table("unknown-cache", cache="other") as v:

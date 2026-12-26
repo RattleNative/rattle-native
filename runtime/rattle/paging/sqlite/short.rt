@@ -11,8 +11,8 @@ const ROW_CHUNK: usize = 4096;
 const LIMIT: usize = 8 * 1024 * 1024;
 const ENTRY: usize = std::mem::size_of::<(usize, usize)>();
 
-// Per worker. A snapshot that saw only one lookup is evidence of edit
-// pressure. An over-budget snapshot must be remeasured before allocating.
+// Only budget misses require measuring a new snapshot before allocating.
+// A single lookup before an edit does not predict reuse after the edit.
 #[derive(Clone, Copy)]
 pub(crate) enum CacheHint { Sample, Measure }
 
@@ -95,7 +95,6 @@ impl Store {
                 let stmt = self.rows_by_id(&ids, " ORDER BY position")?;
                 result.rows = self.collect(stmt, query, true, 0, ids.len(), ScanUntil::Page)?.rows;
             }
-            self.next_cache = CacheHint::Sample;
             eprintln!("text cache hit {}", bodies.ends.len());
             return Ok(result);
         }
@@ -103,7 +102,7 @@ impl Store {
         if matches!(self.text_cache, TextCache::Auto) {
             if matches!(self.next_cache, CacheHint::Measure) || !self.predict_fit()? {
                 // Measure while completing the requested scan. No speculative
-                // allocations after an overflow or a single-use snapshot.
+                // allocations after an overflow or an unfavorable estimate.
                 let mut rows = 0usize;
                 let mut bytes = 0usize;
                 let result = self.scan_short(query, capacity, |_, body| {
@@ -112,16 +111,16 @@ impl Store {
                 })?;
                 self.check()?;
                 if cancelled() { return Err("SQLite interrupted"); }
-                self.next_cache = CacheHint::Measure;
+                self.text_cache = TextCache::Off;
                 if !fits(rows, bytes) {
-                    self.text_cache = TextCache::Off;
+                    self.next_cache = CacheHint::Measure;
                     eprintln!("text auto budget {} {}", rows, bytes);
-                } else if worth_caching(rows, bytes) {
-                    self.text_cache = TextCache::Cold;
-                    eprintln!("text auto defer {} {}", rows, bytes);
                 } else {
                     self.next_cache = CacheHint::Sample;
-                    self.text_cache = TextCache::Off;
+                    if worth_caching(rows, bytes) {
+                        self.text_cache = TextCache::Cold;
+                        eprintln!("text auto defer {} {}", rows, bytes);
+                    }
                 }
                 return Ok(result);
             }
@@ -146,9 +145,7 @@ impl Store {
         if cancelled() { return Err("SQLite interrupted"); }
         self.text_cache = match pending {
             Some(cache) => {
-                self.next_cache = if matches!(self.text_cache, TextCache::Auto) {
-                    CacheHint::Measure
-                } else { CacheHint::Sample };
+                self.next_cache = CacheHint::Sample;
                 eprintln!("text cache built {} {}", cache.ends.len(), cache.bytes());
                 TextCache::Ready(cache)
             }
