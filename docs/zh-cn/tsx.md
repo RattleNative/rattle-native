@@ -91,7 +91,7 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 按原始顺序搜索一到两个字符时，后台线程会检查每一行，只为首批匹配的数据构建完整的显示行。[短字符串搜索测试](../../format/README.md#measuring-short-searches)会比较启用和停用文本缓存时的搜索延迟与进程私有内存用量。缓存默认关闭。
 
-[缓存策略对比](../../format/README.md#comparing-cache-policies)会测试首次搜索时建立、第二次搜索时建立，以及根据数据行数决定是否建立缓存。
+[缓存策略对比](../../format/README.md#comparing-cache-policies)会测试首次搜索时建立、第二次搜索时建立，以及由 `auto` 根据数据行数、转为小写后的文本大小和两次编辑之间的查询次数决定何时建立缓存。
 
 [短字符串搜索压力测试](../../format/README.md#stress-testing-short-searches)涵盖长文本、隐藏列、连续编辑，以及缓存超出上限后的逐行扫描。
 

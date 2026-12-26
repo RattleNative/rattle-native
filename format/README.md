@@ -211,13 +211,17 @@ The asynchronous software table recognizes three experimental settings. Choose o
 | Unset or unrecognized | Scan every time without retaining text. |
 | `1` | Build during the first eligible search. Reuse from the second search onward. |
 | `second` | Complete one eligible scan without retaining text. Build during the next one and reuse from the third onward. |
-| `auto` | Build on the first eligible search if the source has at least 16,384 rows. Otherwise keep scanning. |
+| `auto` | Estimate the size of a cache and use recent searches to decide when to build it. |
 
-Only eligible short searches count. An interrupted or failed scan cannot advance `second`. The `auto` setting checks the indexed source position once per snapshot, regardless of how many matches the search returns. The experimental cutoff approximates a 16 ms scan at about one microsecond per synthetic row. Text length and hardware affect that cost.
+Only eligible short searches count. An interrupted or failed scan cannot advance `second`. Under `auto`, a table qualifies at 16,384 rows or 1 MiB of lowercase UTF-8 text, whichever comes first. Both thresholds are experimental. On a fresh reader the worker counts the source rows and samples up to 64 in source order. It estimates the text size after lowercasing and budgets for ID and offset pairs in groups of 4,096 rows plus up to 65,535 spare text bytes.
+
+If the estimate qualifies and fits, the first search builds the cache. Otherwise the worker measures the full size during the requested scan. If the measured data qualifies and fits, the next eligible search builds the cache. A misleading sample can delay a useful build or cause one bounded attempt.
 
 With the private Wayland test dependencies installed, run `tests/conformance/table-window.sh "$run"` to type `地` and then `圖`. The test compares both screenshots with independent synchronous replays. Set `RTN_TABLE_TEXT_CACHE` to test an enabled policy. The `second` case also presses Backspace to check reuse on a third search.
 
-A cache build validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo invalidates that snapshot and resets the policy. A rollback leaves it usable. Canceled builds never publish partial data.
+A cache build validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo discards that snapshot. A rollback leaves it usable. Canceled builds never publish partial data.
+
+Only `auto` carries a hint to the next reader in the same worker. After a single short search or a budget miss, the next reader measures during its first scan before allocating. A second eligible search on a qualifying snapshot restores the usual sampling policy for the next reader.
 
 The two buffers share an 8 MiB limit per reader, including unused capacity. If they exceed the budget, the worker drops the partial cache, finishes the search and streams later queries for that snapshot. The limit excludes other process memory and temporary allocations. The experiment adds no on-disk index.
 
@@ -251,22 +255,24 @@ Use the [stress driver](../tests/conformance/cache_stress.py) with the same synt
 nice -n 19 python3 -BI tests/conformance/cache_stress.py "$run" "$run/filter-timing/desktop" --rounds 4
 ```
 
+To compare with the earlier row-count policy, supply a timing observer built at `622fe7b` with `--baseline /path/to/previous/desktop --rounds 6`. This rotates three cases through each execution slot twice. The current observer runs with caching off and with `auto`. The previous observer runs with `auto` and appears as `previous` in the results. The summary includes the SHA-256 digest of each observer.
+
 Each fixture keeps the four visible columns. The hidden byte counts below include the spaces between hidden fields. The `long` and `split` fixtures have identical searchable text.
 
 | Fixture | Rows | Hidden text fields | Hidden UTF-8 bytes per row | Expected `auto` behavior |
 | --- | ---: | ---: | ---: | --- |
 | `compact` | 16,384 | 1 | 6 | Build and reuse |
-| `small` | 8,192 | 1 | 383 | Scan below the row cutoff |
+| `small` | 8,192 | 1 | 383 | Build and reuse based on text size |
 | `long` | 16,384 | 1 | 383 | Build and reuse |
 | `split` | 16,384 | 12 | 383 | Build and reuse |
-| `overflow` | 16,384 | 1 | 512 | Discard the partial cache |
-| `expanded` | 16,384 | 1 | 383 before lowercasing, 533 after | Discard the partial cache |
+| `overflow` | 16,384 | 1 | 512 | Scan without allocating cache buffers |
+| `expanded` | 16,384 | 1 | 383 before lowercasing, 533 after | Scan without allocating cache buffers |
 
-The `expanded` fixture uses 150 occurrences of U+0130. Lowercasing each one adds a UTF-8 byte. Cache capacity includes the normalized text of all string fields, IDs, offsets and spare space. A `limit` event disables further builds on that snapshot. Committing an edit resets the policy, so a later lookup can reach the limit again.
+The `expanded` fixture uses 150 occurrences of U+0130. Lowercasing each one adds a UTF-8 byte. Cache capacity includes the normalized text of all string fields, IDs, offsets and spare space. In `events.csv`, `budget` records a scan that rules out a build for this snapshot, `defer` postpones a build until the next eligible search, and `limit` records an actual partial build that reached the cap. The `overflow` and `expanded` fixtures should each produce five `budget` events and zero `limit` events under `auto`.
 
 Each session searches hidden text three times, then changes the first title four times with one immediate lookup after each save. Two more searches check reuse. FTS5 checks the previous and current titles and a phrase spanning the current title and a hidden field. Use `--check` instead of `--rounds` to repeat the headless regression's single `auto` pass. It checks results and cache decisions without a timing threshold.
 
-In `summary.json`, `workloads` reports the sum within each session before summarizing across rounds. Compare `reads_ms` for the first three searches and `rechecks_ms` for the four lookups following saves. `edits_ms` measures those four submissions separately. All timings end at the settled producer frame. In `events.csv`, `reserved` records retained cache capacity in bytes. A zero value after a failed build does not imply that the allocator returned the memory to the OS. Check `growth_kib` for the change in process private memory since the initial frame.
+In `summary.json`, `workloads` reports totals within each session before summarizing across rounds. Use `builds`, `deferred`, `skips` and `limits` to compare successful builds, delayed builds, budget decisions and partial builds that reached the cap. Compare `reads_ms` for the first three searches and `rechecks_ms` for the four lookups following saves. `edits_ms` measures those four submissions separately. All timings end at the settled producer frame. In `events.csv`, `reserved` records retained cache capacity in bytes. A zero value after a failed build does not imply that the allocator returned the memory to the OS. Check `growth_kib` for the change in process private memory since the initial frame.
 
 ### Profiling sorted SQLite pages
 
