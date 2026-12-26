@@ -2,8 +2,9 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
-from cache_window import CASES, LIMIT, cache_action, sample, summarize
+from cache_window import CASES, LIMIT, cache_action, check_edit, sample, summarize
 from latency_driver import wait_for_page
 
 
@@ -17,6 +18,27 @@ class WindowTrace(unittest.TestCase):
             lines, submit, present = wait_for_page(log, None, len(prior), "query applied ")
             self.assertNotIn("query applied 1", lines)
             self.assertEqual((submit, present), (150, 140))
+
+    def test_undo_waits_for_its_own_frame_before_opening_sqlite(self):
+        with tempfile.TemporaryDirectory() as directory, patch("cache_window.sqlite3.connect") as connect:
+            log = Path(directory) / "trace"
+            db = Path(directory) / "session.sqlite3"
+            log.write_text("input key 10\npage 0 100000 24 0\nsubmitted 4 30\n"
+                           "key state 0 pixels 24\npresented 3 31 0\n")
+
+            def deliver():
+                connect.assert_not_called()
+                with log.open("a") as trace:
+                    trace.write("presented 4 40 0\n")
+
+            proc = Mock()
+            proc.poll.side_effect = deliver
+            check_edit(db, [], False, log, proc, 0)
+            proc.poll.assert_called_once()
+            connect.assert_called_once_with(db.as_uri() + "?mode=ro", uri=True)
+            with self.assertRaises(AssertionError):
+                check_edit(db, [], True, log, proc, 0)
+            connect.assert_called_once()
 
     def test_burst_times_last_key_and_only_runs_final_draft(self):
         keys = [line for i in range(1, 5) for line in (f"input key {i * 35000000}", f"query queued {i}")]

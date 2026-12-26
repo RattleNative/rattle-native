@@ -33,7 +33,7 @@ def devices(run):
         pointer.wait(timeout=5)
 
 
-def wait_for_page(log, proc, offset, marker):
+def wait_for_page(log, proc, offset, marker, state="query state "):
     # Ignore feedback for any loading frame. Match the submitted frame
     # after the requested page was installed, even if feedback runs inline.
     for _ in range(500):
@@ -41,7 +41,7 @@ def wait_for_page(log, proc, offset, marker):
             trace.seek(offset)
             lines = trace.read().rpartition(b"\n")[0].decode().splitlines()
         matches = [i for i, line in enumerate(lines) if line.startswith(marker)]
-        if matches and any(line.startswith("query state ") for line in lines[matches[-1]:]):
+        if matches and any(line.startswith(state) for line in lines[matches[-1]:]):
             applied = matches[-1]
             submission, = [line for line in lines[applied:] if line.startswith("submitted ")]
             _, frame, stamp = submission.split()

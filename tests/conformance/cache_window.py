@@ -78,17 +78,17 @@ def records(db):
         "SELECT id,f2_title,f0_author,f1_pages FROM records ORDER BY position LIMIT 33")]
 
 
-def check_edit(path, expected, edited):
-    # Wait for the actual write, outside the next search's timing interval.
-    for _ in range(100):
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            db.execute("BEGIN")
-            if records(db) == expected:
-                ids = db.execute("SELECT rowid FROM rsh_fts_records WHERE body MATCH '青禾0'").fetchall()
-                assert {str(i) for i, in ids} == ({r[0] for r in expected[:32]} if edited else set())
-                return
-        time.sleep(.02)
-    raise AssertionError(path)
+def check_edit(path, expected, edited, log, proc, offset):
+    # A concurrent reader can block COMMIT in rollback journal mode. The
+    # synchronous write has returned when the host presents this key's frame.
+    lines, _, _ = wait_for_page(log, proc, offset, "input key ", state="key state ")
+    count = 99968 if edited else 100000
+    assert any(s.startswith("page ") and s.endswith(f" {count} 24 0") for s in lines), lines
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        assert records(db) == expected, path
+        ids = db.execute("SELECT rowid FROM rsh_fts_records WHERE body MATCH '青禾0'").fetchall()
+        assert {str(i) for i, in ids} == ({r[0] for r in expected[:32]} if edited else set())
 
 
 @lru_cache(maxsize=len(CASES))
@@ -164,10 +164,12 @@ class Session:
                 raise AssertionError("private clipboard mismatch")
             for key, command in [("v", f"paste {len(text.encode())}\n{text}"),
                                  ("z", "history undo"), ("y", "history redo")]:
+                offset = self.log.stat().st_size
                 chord("ctrl", key)
                 self.events.append(command)
                 edited = key != "z"
-                check_edit(self.edit, changed + original[32:] if edited else original, edited)
+                check_edit(self.edit, changed + original[32:] if edited else original, edited,
+                           self.log, self.proc, offset)
         finally:
             owner.terminate()
             owner.wait(timeout=5)
