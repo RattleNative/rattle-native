@@ -1,0 +1,29 @@
+--- a/src/filter.rt
++++ b/src/filter.rt
+@@ -172,3 +172,10 @@
+         let mut hint = CacheHint::Sample;
++        // Test only. A flat cache cannot patch multiple rows. Spend that
++        // rebuild on blocks and keep them through later read-only periods.
++        let mut promoted = false;
+         while let Some((generation, job, reopen)) = self.next() {
++            if !promoted && matches!(&reopen, Reopen::Rows(ids) if ids.len() > 1) {
++                promoted = true;
++                reader = None;
++            }
+             let prior = match reopen {
+@@ -187,3 +194,3 @@
+             } else { println!("filter start {}", generation); }
+-            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job, hint, prior);
++            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job, hint, prior, promoted);
+             let mut state = self.state.lock().unwrap();
+@@ -216,3 +223,3 @@
+         schema: Option<&Schema>, generation: u64, job: &Request, hint: CacheHint,
+-        prior: Option<(TextTransfer, Vec<usize>)>) -> Reply {
++        prior: Option<(TextTransfer, Vec<usize>)>, promoted: bool) -> Reply {
+     if reader.is_none() {
+@@ -224,3 +231,4 @@
+             if let Ok(policy) = std::env::var("RTN_TABLE_TEXT_CACHE") {
+-                store.configure_text_cache(&policy, hint);
++                let flat = policy == "adaptive" && !promoted;
++                store.configure_text_cache(if flat { "incremental" } else { &policy }, hint);
+                 if let Some((text, ids)) = prior {
