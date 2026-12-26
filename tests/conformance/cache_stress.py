@@ -86,9 +86,9 @@ def fixture(run, work, shape):
 def actions(shape, policy):
     # The two over-budget cases cannot fit even the normalized text alone.
     size, _, _ = SHAPES[shape]
-    if policy in ("auto", "deferred", "incremental") and shape in ("overflow", "expanded"):
+    if policy in ("auto", "deferred", "incremental", "chunked") and shape in ("overflow", "expanded"):
         return ["budget", "scan", "scan"] + ["budget"] * 4 + ["scan", "scan"]
-    if policy == "incremental":
+    if policy in ("incremental", "chunked"):
         return ["built", "hit", "hit"] + ["patch"] * 4 + ["hit", "hit"]
     if policy == "deferred":
         return ["built", "hit", "hit", "built", "defer", "defer", "defer", "built", "hit"]
@@ -104,7 +104,7 @@ def actions(shape, policy):
 def exercise(work, source, exe, log, shape, policy, hits, total):
     plan = iter(actions(shape, policy))
     size = SHAPES[shape][0]
-    setting = {"previous": "auto", "deferred": "auto", "incremental": "incremental", **POLICIES}[policy]
+    setting = {"previous": "auto", "deferred": "auto", "incremental": "incremental", "chunked": "chunked", **POLICIES}[policy]
     with producer(work, source, exe, log, setting) as (view, reader):
         initial = private_kib(view.proc.pid)
         reserved = 0
@@ -117,6 +117,8 @@ def exercise(work, source, exe, log, shape, policy, hits, total):
             tags = [s for s in lines if s.startswith(("text cache ", "text auto "))]
             patches = [s for s in lines if s.startswith("text patch ")]
             if action == "patch":
+                if policy == "chunked":
+                    assert "text blocks patched 1 1" in lines, lines
                 patch, = patches
                 assert patch.startswith(f"text patch applied {size} "), lines
                 reserved = int(patch.split()[4])
@@ -167,7 +169,7 @@ def main():
     parser.add_argument("observer", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rounds", type=int, default=4)
-    mode.add_argument("--check", action="store_true", help="verify auto and incremental once per layout")
+    mode.add_argument("--check", action="store_true", help="verify auto, incremental and chunked once per layout")
     compare = parser.add_mutually_exclusive_group()
     compare.add_argument("--baseline", type=Path, help="compare the previous row-only auto observer with off and auto")
     compare.add_argument("--deferred-baseline", type=Path, help="compare auto that deferred after a single lookup")
@@ -181,7 +183,7 @@ def main():
     rounds = 1 if args.check else args.rounds
     policies = list(POLICIES)
     if args.check:
-        policies = ["auto", "incremental"]
+        policies = ["auto", "incremental", "chunked"]
     elif args.incremental:
         policies = ["off", "auto", "incremental"]
     if baseline:
