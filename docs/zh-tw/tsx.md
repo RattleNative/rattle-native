@@ -97,6 +97,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 設定 `RTN_TABLE_TEXT_CACHE=incremental` 後，[實驗性快取](../../format/README.md#incremental-updates-after-a-save)可在儲存、復原或重做單一儲存格變更後，只更新受影響的資料列。
 
+[批次測試](../../format/README.md#chunked-updates-after-a-paste)以十萬筆資料比較 `RTN_TABLE_TEXT_CACHE=chunked` 與其他快取更新策略，涵蓋貼上 32 列、復原和重做。
+
 在 Linux 上，分頁就緒時會立即通知視窗。[輸入延遲測試](../../format/README.md#measuring-input-to-presentation)會與每 16 毫秒輪詢一次的方式比較，量測從收到按鍵或滑鼠滾輪事件到合成器呈現該頁的時間。
 
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。

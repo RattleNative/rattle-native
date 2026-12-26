@@ -204,7 +204,7 @@ For repeated short searches, the worker can keep lowercase text in memory. This 
 RTN_TABLE_TEXT_CACHE=1 target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
 ```
 
-The asynchronous software table recognizes four experimental settings. Choose one for the process that launches the table.
+The asynchronous software table recognizes five experimental settings. Choose one for the process that launches the table.
 
 | `RTN_TABLE_TEXT_CACHE` | Behavior for each reader snapshot |
 | --- | --- |
@@ -213,6 +213,7 @@ The asynchronous software table recognizes four experimental settings. Choose on
 | `second` | Complete one eligible scan without retaining text. Build during the next one and reuse from the third onward. |
 | `auto` | Build on the first eligible search when the estimated size qualifies and fits the budget. |
 | `incremental` | Use the `auto` thresholds and try to update an existing cache after one committed cell change. |
+| `chunked` | Store text in blocks of 256 source rows. Try to patch one committed transaction affecting up to 32 rows. |
 
 Only eligible short searches count. An interrupted or failed scan cannot advance `second`. Under `auto`, a table qualifies at 16,384 rows or 1 MiB of lowercase UTF-8 text, whichever comes first. Both thresholds are experimental. On a fresh reader the worker counts the source rows and samples up to 64 in source order. It estimates the text size after lowercasing and budgets for ID and offset pairs in groups of 4,096 rows plus up to 65,535 spare text bytes.
 
@@ -222,9 +223,9 @@ With the private Wayland test dependencies installed, run `tests/conformance/tab
 
 A cache build validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo discards that snapshot. A rollback leaves it usable. Canceled builds never publish partial data.
 
-Both `auto` and `incremental` remember a budget miss across snapshots in the same worker. After a miss, the next reader measures during its first scan before allocating. Once a full scan confirms the data fits, subsequent readers resume sampling, even if an edit precedes the deferred build. A single search between edits no longer delays the next build.
+`auto`, `incremental` and `chunked` remember a budget miss across snapshots in the same worker. After a miss, the next reader measures during its first scan before allocating. Once a full scan confirms the data fits, subsequent readers resume sampling, even if an edit precedes the deferred build. A single search between edits no longer delays the next build.
 
-The two buffers share an 8 MiB limit per reader, including unused capacity. If they exceed the budget, the worker drops the partial cache, finishes the search and streams later queries for that snapshot. The limit excludes other process memory and temporary allocations. The experiment adds no on-disk index.
+The cache buffers share an 8 MiB limit per reader, including unused capacity and the block directory in `chunked` mode. If they exceed the budget, the worker drops the partial cache, finishes the search and streams later queries for that snapshot. The limit excludes other process memory and temporary allocations. The experiment adds no on-disk index.
 
 #### Incremental updates after a save
 
@@ -241,6 +242,20 @@ nice -n 19 python3 -BI tests/conformance/table_filter.py "$run" "$run/filter-tim
 Each round starts two fresh sessions with the same executable, alternating which setting runs first. Immediate Enter searches cover `ÉT` on a cold reader, `地`, `地圖`, a frequent letter, a miss, an FTS5 query and a repeat of `ét`. The driver checks the count and visible rows against an independent scan, verifies the cache and index paths, and checks the source digest.
 
 For both short-search benchmarks, `reserved` in `events.csv` is buffer capacity in bytes. `private_kib` sums private clean and dirty pages after each result. `growth_kib` measures the change since that session's initial frame. Compare growth across settings to estimate the extra process memory. `frame_ms` includes opening the reader on the first search and excludes window presentation. `cpu_ms` measures worker CPU while the progress handler is installed. Check `busy_pct` before comparing medians in `summary.json`.
+
+#### Chunked updates after a paste
+
+With `RTN_TABLE_TEXT_CACHE=chunked`, the asynchronous software table uses the same admission thresholds as `auto`. Each block holds up to 256 consecutive source rows. The worker budgets for 256 ID and offset pairs and up to 1,023 spare text bytes per block. Directory capacity grows in groups of 64 blocks.
+
+After a save, paste, undo or redo, the worker receives the distinct IDs of the rows that actually changed. It reads those rows in source order and checks each ID against the cached position. A length change moves text and offsets only within that block. The worker publishes the cache only after every replacement succeeds and the snapshot passes validation. A second commit before the next request, an unexpected trigger, changed index readiness, a mismatch or a failed replacement discards the candidate. A rollback leaves the original snapshot usable. The 8 MiB limit applies across all blocks, including spare capacity.
+
+Use the [batch driver](../tests/conformance/cache_batch.py) with the synthetic 100,000-row Book fixture. It rotates `auto`, `incremental` and `chunked` through the same execution slots. Each session performs a single edit or a two-column paste into 32 rows, followed by undo and redo. The dense paste touches one block. The filtered paste touches 32 different blocks. Each write is followed by a short search and an FTS5 check. The last short search includes the partially filled final block.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/cache_batch.py "$run" "$run/filter-timing/desktop" --rounds 6
+```
+
+Use `--check` in place of `--rounds` for the headless regression pass with `chunked`. In `summary.json`, `writes_ms` totals the three submissions and `searches_ms` totals their first short searches. `combined_ms` includes both, excluding the cold build, selection, FTS5 checks and window presentation. `reserved` reports peak observed cache capacity at query completion. `growth_kib` measures private process memory growth after the redo search. Check host load in `events.csv` before interpreting timing differences.
 
 #### Comparing cache policies
 

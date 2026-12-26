@@ -471,6 +471,8 @@ The [short-search stress test](format/README.md#stress-testing-short-searches) c
 
 With `RTN_TABLE_TEXT_CACHE=incremental`, the [experimental cache](format/README.md#incremental-updates-after-a-save) can refresh a single row after a save, undo or redo.
 
+The [batch benchmark](format/README.md#chunked-updates-after-a-paste) compares `RTN_TABLE_TEXT_CACHE=chunked` with the other update strategies on 100,000 rows, including 32-row pastes, undo and redo.
+
 On Linux, the software window wakes when the table worker publishes a result. The [input latency test](format/README.md#measuring-input-to-presentation) compares notifications with 16 ms polling, from SDL keyboard or wheel input to presentation on a private Wayland output.
 
 Try this in **Project tracker** with the original layout.
