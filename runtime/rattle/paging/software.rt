@@ -99,6 +99,7 @@ impl View {
                 self.before_write();
                 match self.history.replay(&mut self.page, undo) {
                     Ok(Some(id)) => {
+                        if let Some(search) = &self.search { search.committed(self.history.replayed_id(undo)); }
                         self.selected = id;
                         self.notice = if undo { "Undone" } else { "Redone" };
                     }
@@ -137,7 +138,12 @@ impl View {
                 let spec = &self.model.spec;
                 let key = spec.columns[j].key.as_str();
                 match self.history.edit(&mut self.page, spec, &[(id, key, &self.draft)]) {
-                    Ok(changed) => self.finish(if changed { "Saved" } else { READY }),
+                    Ok(changed) => {
+                        if changed {
+                            if let Some(search) = &self.search { search.committed(Some(id)); }
+                        }
+                        self.finish(if changed { "Saved" } else { READY });
+                    }
                     Err(e) if e.reason == "rollback failed" => return Err(e.reason),
                     Err(e) => self.editor.error = Some(e.reason),
                 }

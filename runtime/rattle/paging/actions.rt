@@ -131,6 +131,9 @@ impl View {
         let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
         match self.history.paste_from(&mut self.page, &spec, &ids, text, snapshot.as_deref()) {
             Ok(changed) => {
+                if changed {
+                    if let Some(search) = &self.search { search.committed(None); }
+                }
                 self.finish(if changed { "Pasted" } else { "No changes" });
                 self.selected = ids[0];
                 let offset = spec.columns.iter().position(|c| c.editable).ok_or("missing editable column")?;

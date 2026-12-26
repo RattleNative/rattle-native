@@ -1,4 +1,4 @@
-// Optional storage for one read-only worker snapshot. Only normalized text,
+// Optional storage for the read-only worker. Only normalized text,
 // IDs and UTF-8 boundaries survive between queries. Display rows stay in SQLite.
 use super::{Checked, INVALID, Scan, ScanUntil, Source, Statement, Store, sqlite3_column_type};
 
@@ -69,9 +69,62 @@ impl Store {
         self.text_cache = match policy {
             "1" => TextCache::Cold,
             "second" => TextCache::Second,
-            "auto" => TextCache::Auto,
+            "auto" | "incremental" => TextCache::Auto,
             _ => TextCache::Off,
         };
+    }
+
+    // Read back the complete committed row, including hidden text. The old
+    // reader is retired unconditionally. Never carry its pages or statements.
+    pub(crate) fn patch_text_cache(&mut self, prior: &mut Store, id: u64) {
+        let TextCache::Ready(mut bodies) = std::mem::replace(&mut prior.text_cache, TextCache::Off) else { return; };
+        if prior.indexed != self.indexed || self.patch_row(&mut bodies, id).is_err() {
+            eprintln!("text patch discarded");
+            return;
+        }
+        eprintln!("text patch applied {} {}", bodies.ends.len(), bodies.bytes());
+        self.text_cache = TextCache::Ready(bodies);
+    }
+
+    fn patch_row(&mut self, bodies: &mut Bodies, id: u64) -> Checked<()> {
+        // Only the fixture's standard readiness triggers are known to leave
+        // all other records alone. Unknown schemas use the ordinary scan.
+        if self.db.scalar("SELECT count(*) FROM sqlite_master WHERE type='trigger'", None)? != 3 {
+            return Err(INVALID);
+        }
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            let sql = format!("CREATE TRIGGER rsh_fts_records_{} AFTER {} ON records\n                 BEGIN DELETE FROM rsh_fts_ready WHERE source='records'; END", event, event);
+            if self.db.scalar("SELECT count(*) FROM sqlite_master WHERE type='trigger' AND sql=?1", Some(&sql))? != 1 {
+                return Err(INVALID);
+            }
+        }
+        let i = bodies.ends.iter().position(|&(key, _)| key as u64 == id).ok_or(INVALID)?;
+        let start = if i == 0 { 0 } else { bodies.ends[i - 1].1 };
+        let end = bodies.ends[i].1;
+        let body = {
+            let stmt = self.rows_by_id(&[id as usize], "")?;
+            if !stmt.next()? || stmt.integer(0)? as u64 != id { return Err(INVALID); }
+            self.short_body(&stmt, &mut String::new())?
+        };
+        self.check()?;
+        let bytes = bodies.text.len() - (end - start) + body.len();
+        if !fits(bodies.ends.len(), bytes) {
+            self.next_cache = CacheHint::Measure;
+            return Err(INVALID);
+        }
+        if bytes > bodies.text.capacity() {
+            bodies.text.reserve_exact(bytes - bodies.text.len());
+            if bodies.bytes() > LIMIT { return Err(INVALID); }
+        }
+        // Only this row is decoded and normalized again. A length change
+        // still moves the UTF-8 suffix and adjusts its end offsets.
+        bodies.text.replace_range(start..end, &body);
+        if body.len() != end - start {
+            for (_, offset) in &mut bodies.ends[i..] {
+                *offset = *offset - (end - start) + body.len();
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn short_search(&mut self, query: &str, capacity: usize,

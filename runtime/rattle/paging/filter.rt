@@ -34,13 +34,17 @@ struct Request {
 
 type Reply = Checked<(Block<Record>, Option<u64>)>;
 
+// At most one confirmed edit may bridge two software reader snapshots.
+// A second commit before the next request loses the single-row guarantee.
+enum Reopen { Keep, Reload, Row(u64) }
+
 struct Mailbox {
     generation: u64,
     next: Option<Request>,
     reply: Option<(u64, Reply)>,
     active: bool,
     closed: bool,
-    reopen: bool,
+    reopen: Reopen,
 }
 
 pub struct Search {
@@ -51,7 +55,7 @@ pub struct Search {
 impl Search {
     pub fn new() -> Self {
         Self {
-            state: Mutex::new(Mailbox { generation: 0, next: None, reply: None, active: false, closed: false, reopen: false }),
+            state: Mutex::new(Mailbox { generation: 0, next: None, reply: None, active: false, closed: false, reopen: Reopen::Keep }),
             changed: Condvar::new(),
         }
     }
@@ -103,7 +107,16 @@ impl Search {
     // A commit from the UI connection invalidates the worker's data_version.
     // Editing starts only with a settled query. Reopen on the worker thread.
     pub fn reset_reader(&self) {
-        self.state.lock().unwrap().reopen = true;
+        self.state.lock().unwrap().reopen = Reopen::Reload;
+    }
+
+    pub fn committed(&self, id: Option<u64>) {
+        if std::env::var("RTN_TABLE_TEXT_CACHE").as_deref() != Ok("incremental") { return; }
+        let mut state = self.state.lock().unwrap();
+        state.reopen = match (&state.reopen, id) {
+            (Reopen::Keep, Some(id)) => Reopen::Row(id),
+            _ => Reopen::Reload,
+        };
     }
 
     // The session uses SQLite's rollback journal. Retire even a cancelled
@@ -126,7 +139,7 @@ impl Search {
         self.changed.notify_one();
     }
 
-    fn next(&self) -> Option<(u64, Request, bool)> {
+    fn next(&self) -> Option<(u64, Request, Reopen)> {
         let mut state = self.state.lock().unwrap();
         loop {
             if state.closed { return None; }
@@ -135,8 +148,7 @@ impl Search {
                 if let Some(left) = job.edited.as_ref().and_then(|t| Duration::from_millis(120).checked_sub(t.elapsed())) {
                     state = self.changed.wait_timeout(state, left).unwrap().0;
                 } else {
-                    let reopen = state.reopen;
-                    state.reopen = false;
+                    let reopen = std::mem::replace(&mut state.reopen, Reopen::Keep);
                     state.active = true;
                     return Some((state.generation, state.next.take().unwrap(), reopen));
                 }
@@ -152,17 +164,21 @@ impl Search {
 
     pub fn serve(&self, path: &str, format: &str, visible: usize, schema: Option<Schema>) {
         let mut reader: Option<Cache<Store>> = None;
-        // Only an admission hint crosses snapshots, never IDs, strings or pages.
+        // Always retire pages on commit. Only incremental mode can transfer text.
         let mut hint = CacheHint::Sample;
         while let Some((generation, job, reopen)) = self.next() {
-            if reopen { reader = None; }
+            let prior = match reopen {
+                Reopen::Keep => None,
+                Reopen::Reload => { reader = None; None },
+                Reopen::Row(id) => reader.take().map(|page| (page, id)),
+            };
             // A software table writes only while settled. The next request
             // observes those commits through this reader's own data_version.
             if schema.is_some() {
                 if reader.as_ref().is_some_and(|p| p.source().check().is_err()) { reader = None; }
                 eprintln!("query start {}", generation);
             } else { println!("filter start {}", generation); }
-            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job, hint);
+            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job, hint, prior);
             let mut state = self.state.lock().unwrap();
             state.active = false;
             self.changed.notify_all();
@@ -190,7 +206,8 @@ impl Search {
 }
 
 fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: usize,
-        schema: Option<&Schema>, generation: u64, job: &Request, hint: CacheHint) -> Reply {
+        schema: Option<&Schema>, generation: u64, job: &Request, hint: CacheHint,
+        prior: Option<(Cache<Store>, u64)>) -> Reply {
     if reader.is_none() {
         let mut store = match schema {
             Some(fields) => Store::open_schema(path, format, fields.clone())?,
@@ -199,6 +216,11 @@ fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: us
         if schema.is_some() {
             if let Ok(policy) = std::env::var("RTN_TABLE_TEXT_CACHE") {
                 store.configure_text_cache(&policy, hint);
+                if policy == "incremental" {
+                    if let Some((mut page, id)) = prior {
+                        store.patch_text_cache(page.source_mut(), id);
+                    }
+                }
             }
         }
         *reader = Some(Cache::new(store, visible)?);

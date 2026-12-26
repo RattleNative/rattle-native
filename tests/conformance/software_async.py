@@ -505,6 +505,183 @@ with table("auto-recover-edit", source=boundary, cache="auto") as v:
     assert not v.rows() and "text cache hit 16384" in v.log.read_text()
 
 
+# Single-row reuse is opt-in. Compare the visible page, SQLite and FTS5
+# independently, including a lowercase expansion and a non-leading row.
+def stored_title(label, key, title, present):
+    path = out / label / "table/books.sqlite3"
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("SELECT f2_title FROM records WHERE id=?", (key,)).fetchone() == (title,)
+        assert db.execute("SELECT format FROM rsh_fts_ready WHERE source='records'").fetchone() == (version,)
+        for term, expected in [("青i\u0307", present), ("book 000002", not present)]:
+            found = db.execute("SELECT rowid FROM rsh_fts_records WHERE rowid=? AND body MATCH ?", (key, term)).fetchall()
+            assert found == ([(int(key),)] if expected else [])
+
+
+with table("incremental-history", cache="incremental") as v:
+    search(v, "Bo")
+    original_rows = v.rows()
+    key = original_rows[1][0]
+    assert original_rows[1][1] == "Book 000002"
+    v.send("press 200,220", "release 200,220", "edit commit 青İ", "edit submit")
+    assert "Saved" in v.frame
+    for action, present in [(None, True), ("undo", False), ("redo", True)]:
+        if action:
+            v.send("history " + action)
+        stored_title("incremental-history", key, "青İ" if present else "Book 000002", present)
+        assert " · FTS5" in search(v, "青i\u0307")
+        assert bool(v.rows()) == present
+        search(v, "İ")
+        assert [r[:2] for r in v.rows()] == ([(key, "青İ")] if present else [])
+    search(v, "Bo")
+    assert v.rows()[:7] == original_rows[:1] + original_rows[2:]
+    trace = v.log.read_text()
+    assert trace.count("text cache built ") == 1 and trace.count("text patch applied 100000 ") == 3
+
+
+# A canceled request may retire its reply, but not the committed edit.
+with table("incremental-cancel", "text", cache="incremental") as v:
+    search(v, "Bo")
+    v.send("press 200,180", "release 200,180", "edit commit 青0", "edit submit")
+    assert "Saved" in v.frame
+    v.send("tab", "edit select", "edit commit 青", "edit submit")
+    v.wait("paused text")
+    v.send("clear")
+    v.wait("query discarded 2")
+    search(v, "青0")
+    assert [r[1] for r in v.rows()] == ["青0"]
+    trace = v.log.read_text()
+    assert trace.count("text patch applied ") == 1 and trace.count("text cache built ") == 1
+
+
+# Even a completed patch cannot bypass the UI connection's version check.
+with table("incremental-stale", cache="incremental") as v:
+    search(v, "Bo")
+    v.send("press 200,180", "release 200,180", "edit commit 青0", "edit submit")
+    assert "Saved" in v.frame
+    before = v.rows()
+    v.send("tab", "edit select", "edit commit 青", "edit submit")
+    v.wait("query ready 2")
+    with closing(sqlite3.connect(out / "incremental-stale/table/books.sqlite3")) as other:
+        other.execute("UPDATE records SET f2_title='青1' WHERE position=1")
+        other.commit()
+    assert "SQLite snapshot changed" in v.settle() and v.rows() == before
+    assert "text patch applied " in v.log.read_text()
+
+
+# No-op saves leave the reader intact. Numeric changes update visible
+# values without introducing digits into the searchable text.
+with table("incremental-number", cache="incremental") as v:
+    search(v, "Bo")
+    v.send("press 730,180", "release 730,180", "edit commit 1", "edit submit")
+    search(v, "B")
+    assert "text patch " not in v.log.read_text()
+    v.send("press 730,180", "release 730,180", "edit commit 4999", "edit submit")
+    assert "Saved" in v.frame
+    search(v, "Bo")
+    assert v.rows()[0][-1] == "4999"
+    search(v, "49")
+    assert all("49" in title for _, title, _, _ in v.rows())
+    trace = v.log.read_text()
+    assert trace.count("text patch applied ") == 1 and trace.count("text cache built ") == 1
+
+
+# Two commits without an intervening request must not patch only the last ID.
+with table("incremental-multiple", cache="incremental") as v:
+    search(v, "Bo")
+    for title in ["青0", "青1"]:
+        v.send("press 200,180", "release 200,180", "edit commit " + title, "edit submit")
+        assert "Saved" in v.frame
+    search(v, "青")
+    assert [r[1] for r in v.rows()] == ["青0", "青1"]
+    trace = v.log.read_text()
+    assert trace.count("text cache built ") == 2 and "text patch " not in trace
+
+
+# Pasting, undoing and redoing a multi-row batch use fresh snapshots.
+with table("incremental-paste", cache="incremental") as v:
+    search(v, "Bo")
+    values = "青0\n青1"
+    v.send("press 200,180", "release 200,220", f"paste {len(values.encode())}\n{values}")
+    assert "Pasted" in v.frame
+    for action, present in [(None, True), ("undo", False), ("redo", True)]:
+        if action:
+            v.send("history " + action)
+        search(v, "青" if present else "青0")
+        assert [r[1] for r in v.rows()] == (["青0", "青1"] if present else [])
+    trace = v.log.read_text()
+    assert trace.count("text cache built ") == 4 and "text patch " not in trace
+
+
+# The paste anchor is unchanged. Only the second row belongs to the
+# replayed transaction, so undo and redo must patch that row's ID.
+with table("incremental-anchor", cache="incremental") as v:
+    search(v, "Bo")
+    values = "Book 000001\n青1"
+    v.send("press 200,180", "release 200,220", f"paste {len(values.encode())}\n{values}")
+    assert "Pasted" in v.frame
+    for action, present in [(None, True), ("undo", False), ("redo", True)]:
+        if action:
+            v.send("history " + action)
+        search(v, "青" if present else "青1")
+        assert [r[1] for r in v.rows()] == (["青1"] if present else [])
+    trace = v.log.read_text()
+    assert trace.count("text cache built ") == 2 and trace.count("text patch applied ") == 2
+
+
+# Abort after the text and its postings changed, before readiness is restored.
+rollback = out / "incremental-fault.sqlite3"
+with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(rollback)) as db:
+    src.backup(db)
+    db.execute("""CREATE TRIGGER fail_ready BEFORE INSERT ON rsh_fts_ready
+                  BEGIN SELECT RAISE(ABORT, 'fault'); END""")
+with table("incremental-rollback", source=rollback, cache="incremental") as v:
+    search(v, "Bo")
+    key = v.rows()[1][0]
+    v.send("press 200,220", "release 200,220", "edit commit 青İ", "edit submit")
+    assert "invalid: SQLite store" in v.frame
+    v.send("clear")
+    assert "Nothing to undo" in v.send("history undo")
+    stored_title("incremental-rollback", key, "Book 000002", False)
+    search(v, "青")
+    assert not v.rows()
+    trace = v.log.read_text()
+    assert "text cache hit 100000" in trace and "text patch " not in trace
+
+
+# An extra trigger can change another row. Use a non-indexed fixture to
+# observe that side effect independently of the editor's own FTS updates.
+with closing(sqlite3.connect(rollback)) as db:
+    db.execute("DROP TRIGGER fail_ready")
+    db.execute("DELETE FROM rsh_fts_ready")
+    db.execute("""CREATE TRIGGER side_effect AFTER UPDATE ON records WHEN NEW.position=0
+                  BEGIN UPDATE records SET f2_title='青1' WHERE position=1; END""")
+    db.commit()
+with table("incremental-trigger", source=rollback, cache="incremental") as v:
+    search(v, "Bo")
+    v.send("press 200,180", "release 200,180", "edit commit 青0", "edit submit")
+    assert "Saved" in v.frame
+    search(v, "青")
+    assert [r[1] for r in v.rows()] == ["青0", "青1"]
+    trace = v.log.read_text()
+    assert "text patch discarded" in trace and trace.count("text cache built ") == 2
+
+
+# Grow past the conservative budget. The committed result must survive
+# the discarded cache, and the next search must stream the same data.
+with closing(sqlite3.connect(boundary)) as db:
+    db.execute("UPDATE records SET f0_author=printf('%0480d',id) WHERE position=0")
+    db.commit()
+with table("incremental-budget", source=boundary, cache="incremental") as v:
+    search(v, "Bo")
+    v.send("press 200,180", "release 200,180", "edit commit 青青abcdefgh", "edit submit")
+    assert "Saved" in v.frame
+    for term in ["青", "青青"]:
+        assert "1–1 of 1" in search(v, term)
+    trace = v.log.read_text()
+    assert "text patch discarded" in trace and "text auto budget 16384 " in trace
+    assert "text cache hit" not in trace and "text cache limit" not in trace
+
+
 with table("unknown-cache", cache="other") as v:
     for term in ["地", "地圖", "ÉT"]:
         assert "1–8 of 100" in search(v, term)
