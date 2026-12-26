@@ -93,6 +93,10 @@ def exercise(run, books, exe, log, policy, shape, records):
         yield query("tail", "圖", expected, "hit")
 
 
+def cache_trace(samples):
+    return [(x["case"], x["action"], x["reserved"]) for x in samples]
+
+
 def check_readers(log, opens=5):
     # The initial read-only fixture copy and each subsequent query reader
     # must close successfully before the next opens, including at shutdown.
@@ -149,6 +153,7 @@ def main():
             groups = {policy: [] for policy in policies}
             for trial in range(rounds):
                 shift = trial % len(policies)
+                block_traces = {}
                 for policy in policies[shift:] + policies[:shift]:
                     log = out / f"{shape}-{policy}-{trial}.log"
                     observer, setting = (baseline, "chunked") if policy == "previous" else (exe, policy)
@@ -157,6 +162,8 @@ def main():
                     end, rest = cpu()
                     if args.check_readers:
                         summary["readers"][f"{shape}/{policy}"] = check_readers(log)
+                        if policy in ("chunked", "adaptive"):
+                            block_traces[policy] = cache_trace(samples)
                     busy = round(100 * (1 - (rest - idle) / max(1, end - tick)), 2)
                     for sample in samples:
                         writer.writerow(dict(trial=trial, shape=shape, policy=policy, busy_pct=busy, **sample))
@@ -170,6 +177,8 @@ def main():
                                                growth_kib=edits[-1]["growth_kib"],
                                                after_cold_kib=edits[-1]["growth_kib"] - samples[0]["growth_kib"],
                                                reserved=max(s["reserved"] for s in samples)))
+                if args.check_readers:
+                    assert block_traces["adaptive"] == block_traces["chunked"], (shape, block_traces)
             for policy, group in groups.items():
                 summary["workloads"][f"{shape}/{policy}"] = {
                     key: describe([trial[key] for trial in group]) for key in group[0]}

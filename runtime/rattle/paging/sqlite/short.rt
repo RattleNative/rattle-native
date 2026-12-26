@@ -10,6 +10,7 @@ const TEXT_CHUNK: usize = 65536;
 const ROW_CHUNK: usize = 4096;
 const BLOCK_ROWS: usize = 256;
 const BLOCK_GROWTH: usize = 1024;
+const SCRATCH_LIMIT: usize = 128 * 1024;
 const HEADER: usize = std::mem::size_of::<String>();
 const LIMIT: usize = 8 * 1024 * 1024;
 const ENTRY: usize = std::mem::size_of::<(usize, usize)>();
@@ -73,6 +74,48 @@ pub(super) struct Storage {
 enum Text {
     Flat(String),
     Chunked(Vec<String>),
+}
+
+// One temporary buffer per adaptive build. Track the same capacity that
+// appending directly would request, including slack at the end of a block.
+#[derive(Default)]
+struct BlockBuilder {
+    scratch: String,
+    planned: usize,
+}
+
+impl BlockBuilder {
+    fn append(&mut self, cache: &mut Storage, rows: usize, id: usize, body: &str) -> bool {
+        let pos = cache.rows();
+        if pos >= rows { return false; }
+        if pos % BLOCK_ROWS == 0 {
+            self.planned = 0;
+        } else if self.planned > SCRATCH_LIMIT {
+            // This block already spilled into its destination string.
+            return cache.append(id, body);
+        }
+
+        let end = self.scratch.len() + body.len();
+        if end > self.planned {
+            self.planned = self.scratch.len() + body.len().max(BLOCK_GROWTH);
+        }
+        if cache.reserved + self.planned > LIMIT { return false; }
+        if self.planned > SCRATCH_LIMIT || pos + 1 == rows || (pos + 1) % BLOCK_ROWS == 0 {
+            let Text::Chunked(parts) = &mut cache.text else { return false; };
+            if parts.len() == parts.capacity() { return false; }
+            let mut part = String::new();
+            if !Storage::grow(&mut part, self.planned, &mut cache.reserved) { return false; }
+            part.push_str(&self.scratch);
+            part.push_str(body);
+            parts.push(part);
+            self.scratch.clear();
+        } else {
+            if self.scratch.capacity() == 0 { self.scratch.reserve_exact(SCRATCH_LIMIT); }
+            self.scratch.push_str(body);
+        }
+        cache.ends.push((id, end));
+        true
+    }
 }
 
 impl Storage {
@@ -352,13 +395,19 @@ impl Store {
         }
         let adaptive = matches!(self.cache_policy, CachePolicy::Adaptive);
         let mut pending = Some(Storage::new(layout));
+        let mut builder = BlockBuilder::default();
         let mut bytes = 0usize;
         let result = self.scan_short(query, capacity, |id, body| {
             if adaptive { bytes = bytes.saturating_add(body.len()); }
             if let Some(cache) = &mut pending {
-                if !cache.append(id, body) { pending = None; }
+                let ok = match layout {
+                    Layout::Chunked(rows) if adaptive => builder.append(cache, rows, id, body),
+                    _ => cache.append(id, body),
+                };
+                if !ok { pending = None; }
             }
         })?;
+        drop(builder);
         self.check()?;
         if cancelled() { return Err("SQLite interrupted"); }
         if let Layout::Chunked(planned_rows) = layout {

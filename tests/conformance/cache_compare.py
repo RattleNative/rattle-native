@@ -11,7 +11,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cache_batch import LIMIT, paste_command
+from cache_batch import LIMIT, cache_trace, paste_command
 from cache_stress import build_fixture, fixture, SHAPES
 from table_filter import measure, process_kib, producer
 from table_paging import cpu, describe, digest, timeout
@@ -22,7 +22,7 @@ from table_paging import cpu, describe, digest, timeout
 EDGES = {f"{rows}x{width}": (rows, 1, width - 16)
          for rows in (16384, 16385) for width in (491, 492)}
 LAYOUTS = {**{name: SHAPES[name] for name in ("long", "split", "expanded")},
-           "mixed": (16384, 6, None), **EDGES}
+           "mixed": (16384, 6, None), "wide-blocks": (16385, 3, None), **EDGES}
 # Independent expectations for the current 64-bit allocation rules.
 ADMITTED = {"16384x492": {"auto"}, "16385x491": {"chunked"}, "16385x492": set(), "expanded": set()}
 
@@ -36,6 +36,14 @@ def make_layout(run, work, shape):
         marker = "星河" if pos % 128 == 0 else "海洋"
         if shape == "mixed":
             return author, title, ["İ", "日本語", "한글", "Été", "x" * (1 + pos % 480), marker]
+        if shape == "wide-blocks":
+            # Keep the sampled prefix small. Block two fills exactly 128 KiB
+            # (512 bytes per row). Block three spills before its second hit.
+            if 256 <= pos < 512:
+                return "Ada", f"Book {pos + 1:06}", ["x" * 164, "y" * 164, "z" * 160 + marker]
+            length = 350 if 512 <= pos < 768 else 43
+            suffix = "界" if pos == 640 else "尾" if pos == size - 1 else ""
+            return author, title, ["x" * length, "y" * length, "z" * length + marker + suffix]
         # Author, title and two separators occupy 16 bytes.
         return "Ada", f"Book {pos + 1:06}", ["x" * (width - 6) + marker]
 
@@ -117,6 +125,9 @@ def exercise(work, db, exe, log, shape, policy, hits, total):
 
         yield query("cold", "星", hits, fresh)
         yield query("warm", "河", hits, warm)
+        if shape == "wide-blocks":
+            yield query("spill", "界", [hits[5]], warm)
+            yield query("restore", "星河", hits, warm)
         fixed = shape in EDGES or shape == "expanded"
         first, second = [list(changes(hits, i, fixed)) for i in (0, 1)]
         paste = paste_command(view, reader, first)
@@ -136,6 +147,9 @@ def exercise(work, db, exe, log, shape, policy, hits, total):
         yield query("old-fts", "青禾0", [], "fts")
         yield query("new-fts", "青禾1", second, "fts")
         yield query("hidden", "星河", second + hits[32:], warm)
+        if shape == "wide-blocks":
+            yield query("updated-spill", "界", [second[5]], warm)
+            yield query("tail", "尾", hits[-1:], warm)
         check_store(edit, second + hits[32:], 1)
 
 
@@ -177,11 +191,14 @@ def main():
                 groups = {policy: [] for policy in policies}
                 for trial in range(rounds):
                     shift = trial % len(policies)
+                    block_traces = {}
                     for policy in policies[shift:] + policies[:shift]:
                         log = out / f"{shape}-{policy}-{trial}.log"
                         start, idle = cpu()
                         samples = list(exercise(work, source, exe, log, shape, policy, hits, total))
                         end, rest = cpu()
+                        if policy in ("chunked", "adaptive"):
+                            block_traces[policy] = cache_trace(samples)
                         busy = round(100 * (1 - (rest - idle) / max(1, end - start)), 2)
                         for sample in samples:
                             writer.writerow(dict(trial=trial, shape=shape, policy=policy, busy_pct=busy, **sample))
@@ -194,6 +211,8 @@ def main():
                             writes_ms=writes, searches_ms=searches, combined_ms=writes + searches,
                             cold_kib=samples[0]["growth_kib"], final_kib=samples[-1]["growth_kib"],
                             reserved=max(x["reserved"] for x in samples)))
+                    if "adaptive" in block_traces and block_traces["chunked"][0][1] == "built":
+                        assert block_traces["adaptive"] == block_traces["chunked"], (shape, block_traces)
                 assert digest(source) == original
                 for policy, group in groups.items():
                     summary["workloads"][f"{shape}/{policy}"] = {
