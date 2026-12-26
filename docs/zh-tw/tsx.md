@@ -101,6 +101,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [快取比較測試](../../format/README.md#comparing-batch-cache-policies)涵蓋長文字、混合欄位與 8 MiB 預算邊界。部分資料表只有其中一種快取配置能容納。
 
+設定 `RTN_TABLE_TEXT_CACHE=adaptive` 可試用自適應快取。系統優先採用分塊配置，只有平坦配置符合預算時就改用平坦配置，兩者都超出預算時則直接掃描。預設行為維持不變。
+
 [讀取連線記憶體測試](../../format/README.md#measuring-sqlite-reader-memory)會檢查 SQLite 是否先關閉舊的讀取連線，再開啟新連線。
 
 在 Linux 上，分頁就緒時會立即通知視窗。[輸入延遲測試](../../format/README.md#measuring-input-to-presentation)會與每 16 毫秒輪詢一次的方式比較，量測從收到按鍵或滑鼠滾輪事件到合成器呈現該頁的時間。

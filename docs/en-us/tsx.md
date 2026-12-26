@@ -101,6 +101,8 @@ The [batch benchmark](../../format/README.md#chunked-updates-after-a-paste) comp
 
 The [cache comparison](../../format/README.md#comparing-batch-cache-policies) checks long text, mixed fields and the 8 MiB boundary. Some tables fit only one of the two cache layouts.
 
+Set `RTN_TABLE_TEXT_CACHE=adaptive` to try the experimental policy. It prefers blocks, falls back to a flat buffer if only that fits, and scans without caching when both exceed the budget. The default is unchanged.
+
 The [reader memory check](../../format/README.md#measuring-sqlite-reader-memory) verifies that the previous SQLite reader closes before its replacement opens.
 
 On Linux, the window can wake as soon as a page is ready. The [input latency test](../../format/README.md#measuring-input-to-presentation) compares this with 16 ms polling and measures when the compositor presents the page after a key press or mouse wheel event.

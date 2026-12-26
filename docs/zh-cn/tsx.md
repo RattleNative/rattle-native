@@ -101,6 +101,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [缓存对比测试](../../format/README.md#comparing-batch-cache-policies)涵盖长文本、混合字段和 8 MiB 预算边界。部分数据表只能采用其中一种缓存布局。
 
+设置 `RTN_TABLE_TEXT_CACHE=adaptive` 可试用自适应缓存。系统优先使用分块布局，只有平坦布局符合预算时才改用平坦布局，两者都超出预算时直接扫描。默认行为保持不变。
+
 [读取连接内存测试](../../format/README.md#measuring-sqlite-reader-memory)会检查 SQLite 是否先关闭旧的读取连接，再打开新连接。
 
 在 Linux 上，分页就绪时会立即通知窗口。[输入延迟测试](../../format/README.md#measuring-input-to-presentation)会与每 16 毫秒轮询一次的方式进行对比，测量从收到按键或鼠标滚轮事件到合成器呈现该页的时间。

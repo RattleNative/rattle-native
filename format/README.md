@@ -214,6 +214,7 @@ The asynchronous software table recognizes five experimental settings. Choose on
 | `auto` | Build on the first eligible search when the estimated size qualifies and fits the budget. |
 | `incremental` | Use the `auto` thresholds and try to update an existing cache after one committed cell change. |
 | `chunked` | Store text in blocks of 256 source rows. Try to patch one committed transaction affecting up to 32 rows. |
+| `adaptive` | Prefer blocks when the estimate fits, then try flat storage. Scan without caching if neither fits. |
 
 Only eligible short searches count. An interrupted or failed scan cannot advance `second`. Under `auto`, a table qualifies at 16,384 rows or 1 MiB of lowercase UTF-8 text, whichever comes first. Both thresholds are experimental. On a fresh reader the worker counts the source rows and samples up to 64 in source order. It estimates the text size after lowercasing and budgets for ID and offset pairs in groups of 4,096 rows plus up to 65,535 spare text bytes.
 
@@ -223,7 +224,7 @@ With the private Wayland test dependencies installed, run `tests/conformance/tab
 
 A cache build validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo discards that snapshot. A rollback leaves it usable. Canceled builds never publish partial data.
 
-`auto`, `incremental` and `chunked` remember a budget miss across snapshots in the same worker. After a miss, the next reader measures during its first scan before allocating. Once a full scan confirms the data fits, subsequent readers resume sampling, even if an edit precedes the deferred build. A single search between edits no longer delays the next build.
+`auto`, `incremental`, `chunked` and `adaptive` remember a budget miss across snapshots in the same worker. After a miss, the next reader measures during its first scan before allocating. Once a full scan confirms the data fits, subsequent readers resume sampling, even if an edit precedes the deferred build. A single search between edits no longer delays the next build.
 
 The cache buffers share an 8 MiB limit per reader, including unused capacity and the block directory in `chunked` mode. If they exceed the budget, the worker drops the partial cache, finishes the search and streams later queries for that snapshot. The limit excludes other process memory and temporary allocations. The experiment adds no on-disk index.
 
@@ -259,7 +260,7 @@ Use `--check` in place of `--rounds` for one pass with `chunked` and no timing t
 
 #### Measuring SQLite reader memory
 
-When `incremental` or `chunked` patches an existing cache, the worker takes the text buffers and index readiness flag out of the previous reader. It closes that connection before opening its replacement. The UI writer stays open. The new reader still checks the schema, triggers, affected rows and snapshot before using the patched cache.
+When `incremental`, `chunked` or `adaptive` patches an existing cache, the worker takes the text buffers and index readiness flag out of the previous reader. It closes that connection before opening its replacement. The UI writer stays open. The new reader still checks the schema, triggers, affected rows and snapshot before using the patched cache.
 
 The headless regression builds a separate SQLite observer with the same Rattle object. Use the paged evidence directory from `tests/conformance/run.sh --regression` to rerun the connection check.
 
@@ -267,7 +268,7 @@ The headless regression builds a separate SQLite observer with the same Rattle o
 python3 -BI tests/conformance/cache_batch.py "$run" "$run/reader-test/desktop" --check-readers
 ```
 
-The check runs both patch policies and requires five read-only connections to open and close in sequence per session. One copies the fixture. The worker uses one for the cold query and one after each of the three writes. The logs record the event, live readers on the calling thread, their combined SQLite page cache bytes, current SQLite heap bytes and process-wide SQLite heap high-water mark. In `summary.json`, `cache_sample_max` covers only the open and close checkpoints. `sqlite_peak` includes the writer and the initial fixture copy.
+The check runs all three patch policies and requires five read-only connections to open and close in sequence per session. One copies the fixture. The worker uses one for the cold query and one after each of the three writes. The logs record the event, live readers on the calling thread, their combined SQLite page cache bytes, current SQLite heap bytes and process-wide SQLite heap high-water mark. In `summary.json`, `cache_sample_max` covers only the open and close checkpoints. `sqlite_peak` includes the writer and the initial fixture copy.
 
 For timings, use the regular timing observer. Supply `--baseline /path/to/previous/desktop --rounds 8` to add the earlier `chunked` executable as `previous` and rotate four settings through all four slots twice. The summary records both executable digests. `cold_growth_kib` and `growth_kib` measure private memory growth from the first frame through the cold search and redo search respectively. `after_cold_kib` measures the difference within each session. `huge_delta_kib` in `events.csv` tracks the change in Linux `AnonHugePages` since the first frame when available. Compare `cold_growth_kib` with `huge_delta_kib` on the `cold` rows when evaluating allocation changes. Linux can back a partially filled heap segment with an entire huge page. These figures overlap and should not be added together. The 8 MiB limit covers only the text cache buffers and directory.
 
@@ -322,22 +323,31 @@ nice -n 19 python3 -BI tests/conformance/cache_stress.py "$run" "$run/filter-tim
 
 In `summary.json`, `workloads` reports totals within each session before summarizing across rounds. Use `builds`, `patches`, `deferred`, `skips` and `limits` to compare successful builds, single-row updates, delayed builds, budget decisions and partial builds that reached the cap. Compare `reads_ms` for the first three searches, `rechecks_ms` for the four lookups following saves, and `resume_ms` for the last two short searches. `short_ms` totals all nine short searches within each session. It excludes FTS5 and the four saves, which `edits_ms` measures separately. A policy that builds on every qualifying snapshot can spend more time on the four rechecks to make both subsequent searches cache hits. All timings end at the settled producer frame. In `events.csv`, `reserved` records retained cache capacity in bytes. A zero value after a failed build does not imply that the allocator returned the memory to the OS. Check `growth_kib` for the change in process private memory since the initial frame.
 
+#### Experimental adaptive text cache
+
+Set `RTN_TABLE_TEXT_CACHE=adaptive` on the asynchronous software table to try automatic layout selection. The default and `auto` keep their existing behavior. The worker uses the same minimum row and text thresholds as `auto`. It checks the 256-row block estimate first, then the flat estimate against the same 8 MiB budget. A successful build logs `text adaptive chunked` or `text adaptive flat`.
+
+If neither estimate fits, the worker measures the full snapshot while answering the search. A qualifying layout can then be built on the next eligible search. If an underestimated block build runs out of space, the worker drops it and completes the scan. It schedules one flat build on the next eligible search if the measured text fits. The worker never needs both layouts in memory at once.
+
+Block updates follow the same validation and rollback rules as `chunked`. After a commit to a flat snapshot the worker makes a fresh choice on the next eligible search. Two commits without an intervening search also require a fresh choice. These rules apply only to the worker's in-memory cache.
+
 #### Comparing batch cache policies
 
-The [comparison driver](../tests/conformance/cache_compare.py) alternates `auto` and `chunked` on separate copies of the same Book data. Use an even number of rounds for balanced ordering. The headless regression uses `--check` for one pass without timing thresholds.
+The [comparison driver](../tests/conformance/cache_compare.py) alternates `auto` and `chunked` on separate copies of the same Book data. Use an even number of rounds for balanced ordering. Add `--adaptive` to rotate all three policies and use a multiple of three rounds for balanced ordering. The headless regression uses `--check` to run all three once without timing thresholds.
 
 ```sh
 nice -n 19 python3 -BI tests/conformance/cache_compare.py "$run" "$run/filter-timing/desktop" --rounds 8
+nice -n 19 python3 -BI tests/conformance/cache_compare.py "$run" "$run/filter-timing/desktop" --adaptive --rounds 6
 ```
 
 The driver reuses the `long`, `split` and `expanded` fixtures. The `mixed` fixture adds six hidden fields with variable-length text, multiple scripts and a character that expands during lowercasing. Four more fixtures vary the source row count and the normalized UTF-8 length of each row independently. The following outcomes apply to the current 64-bit layout with an 8 MiB cache budget.
 
-| Rows | Bytes per row | `auto` | `chunked` |
-| ---: | ---: | --- | --- |
-| 16,384 | 491 | Build | Build |
-| 16,384 | 492 | Build | Scan |
-| 16,385 | 491 | Scan | Build |
-| 16,385 | 492 | Scan | Scan |
+| Rows | Bytes per row | `auto` | `chunked` | `adaptive` |
+| ---: | ---: | --- | --- | --- |
+| 16,384 | 491 | Build | Build | Blocks |
+| 16,384 | 492 | Build | Scan | Flat |
+| 16,385 | 491 | Scan | Build | Blocks |
+| 16,385 | 492 | Scan | Scan | Scan |
 
 For 16,384 rows of 492 bytes, `auto` allows 262,144 bytes for row entries and 65,535 spare text bytes. The total is one byte below the cap. The 64 blocks in `chunked` each need a 24-byte string header and an allowance of 1,023 spare bytes. That estimate exceeds the cap by 1,472 bytes. Adding one row to the 491-byte case reserves another 4,096 entries in `auto`, while `chunked` needs just one more entry and one more block. A scan in this table means the reader declined to build after measuring the snapshot.
 

@@ -101,6 +101,8 @@ La [prueba de edición por lotes](../../format/README.md#chunked-updates-after-a
 
 La [comparación de cachés](../../format/README.md#comparing-batch-cache-policies) abarca textos largos, campos mixtos y el límite de 8 MiB. Algunas tablas solo caben en una de las dos estructuras de caché.
 
+Configura `RTN_TABLE_TEXT_CACHE=adaptive` para probar la política experimental. Da prioridad a los bloques y usa un búfer plano si es la única opción que cabe en el presupuesto. Si ambas opciones superan el límite, recorre los datos sin caché. El comportamiento predeterminado se mantiene.
+
 La [prueba de memoria de las conexiones de lectura](../../format/README.md#measuring-sqlite-reader-memory) comprueba que la conexión de lectura anterior de SQLite se cierre antes de abrir la siguiente.
 
 En Linux, la ventana recibe un aviso en cuanto la página está lista. La [prueba de latencia de entrada](../../format/README.md#measuring-input-to-presentation) compara este mecanismo con el sondeo cada 16 ms y mide cuánto tarda el compositor en mostrar la página tras recibir una pulsación de tecla o un giro de la rueda del ratón.
