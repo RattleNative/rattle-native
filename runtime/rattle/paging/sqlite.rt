@@ -2,7 +2,7 @@
 // The caller supplies the index format from the matching Rust fixture writer.
 pub mod write;
 mod short;
-pub(crate) use short::CacheHint;
+pub(crate) use short::{CacheHint, TextTransfer};
 use crate::{Checked, cache::{Block, Cache, Count, Plan, Row, Source}};
 use std::collections::BTreeMap;
 use std::ptr::{null, null_mut};

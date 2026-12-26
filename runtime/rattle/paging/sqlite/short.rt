@@ -154,6 +154,13 @@ impl Storage {
     }
 }
 
+// Only normalized text and the readiness bit survive a reader replacement.
+// This transfer owns no SQLite connection, statements or display rows.
+pub(crate) struct TextTransfer {
+    data: Storage,
+    indexed: bool,
+}
+
 impl Store {
     pub(crate) fn configure_text_cache(&mut self, policy: &str, hint: CacheHint) {
         if self.writer_format.is_some() { return; }
@@ -167,11 +174,14 @@ impl Store {
         };
     }
 
-    // Read back the complete committed row, including hidden text. The old
-    // reader is retired unconditionally. Never carry its pages or statements.
-    pub(crate) fn patch_text_cache(&mut self, prior: &mut Store, ids: &[usize]) {
-        let TextCache::Ready(mut data) = std::mem::replace(&mut prior.text_cache, TextCache::Off) else { return; };
-        if prior.indexed != self.indexed || self.patch_rows(&mut data, ids).is_err() {
+    pub(crate) fn take_text_cache(&mut self) -> Option<TextTransfer> {
+        let TextCache::Ready(data) = std::mem::replace(&mut self.text_cache, TextCache::Off) else { return None; };
+        Some(TextTransfer { data, indexed: self.indexed })
+    }
+
+    pub(crate) fn patch_text_cache(&mut self, prior: TextTransfer, ids: &[usize]) {
+        let TextTransfer { mut data, indexed } = prior;
+        if indexed != self.indexed || self.patch_rows(&mut data, ids).is_err() {
             eprintln!("text patch discarded");
             return;
         }
