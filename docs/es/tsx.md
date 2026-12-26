@@ -99,6 +99,8 @@ Con `RTN_TABLE_TEXT_CACHE=incremental`, la [caché experimental](../../format/RE
 
 La [prueba de edición por lotes](../../format/README.md#chunked-updates-after-a-paste) compara `RTN_TABLE_TEXT_CACHE=chunked` con otras estrategias de actualización de la caché en una tabla de 100 000 filas al pegar 32 filas, deshacer y rehacer.
 
+La [prueba de memoria de las conexiones de lectura](../../format/README.md#measuring-sqlite-reader-memory) comprueba que la conexión de lectura anterior de SQLite se cierre antes de abrir la siguiente.
+
 En Linux, la ventana recibe un aviso en cuanto la página está lista. La [prueba de latencia de entrada](../../format/README.md#measuring-input-to-presentation) compara este mecanismo con el sondeo cada 16 ms y mide cuánto tarda el compositor en mostrar la página tras recibir una pulsación de tecla o un giro de la rueda del ratón.
 
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.

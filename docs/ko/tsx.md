@@ -99,6 +99,8 @@ End를 누른 다음 Page Up을 누르면 필터링된 결과의 끝에서부터
 
 [일괄 편집 벤치마크](../../format/README.md#chunked-updates-after-a-paste)는 10만 행의 데이터에서 32개 행 붙여넣기, 실행 취소, 다시 실행을 통해 `RTN_TABLE_TEXT_CACHE=chunked`와 다른 캐시 갱신 방식을 비교합니다.
 
+[읽기 연결 메모리 테스트](../../format/README.md#measuring-sqlite-reader-memory)는 새 SQLite 읽기 연결을 열기 전에 이전 연결이 닫히는지 확인합니다.
+
 Linux에서는 페이지가 준비되면 창에 즉시 알림을 보냅니다. [입력 지연 테스트](../../format/README.md#measuring-input-to-presentation)에서는 키 입력이나 마우스 휠 이벤트를 받은 시점부터 컴포지터가 페이지를 표시할 때까지 걸리는 시간을 측정하고 16밀리초 간격으로 폴링할 때와 비교합니다.
 
 Shift를 누른 채 열 머리글을 클릭하거나 Ctrl+Shift+S를 누르면 정렬 기준 추가, 내림차순 변경, 해제 순으로 전환됩니다. 숫자는 우선순위입니다. Ctrl을 누른 채 열 머리글을 클릭하거나 셀에서 Ctrl+F를 누른 뒤 문자열 일부나 정수 비교식(예시 `>=14`)을 입력하고 Enter를 누르세요. 모든 조건에 맞는 행만 표시됩니다. 빈 값으로 제출하면 해당 조건이 해제됩니다. 편집을 마친 후 Ctrl+Shift+F를 누르면 모든 열 필터가 해제됩니다.

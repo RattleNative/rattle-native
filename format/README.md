@@ -255,7 +255,21 @@ Use the [batch driver](../tests/conformance/cache_batch.py) with the synthetic 1
 nice -n 19 python3 -BI tests/conformance/cache_batch.py "$run" "$run/filter-timing/desktop" --rounds 6
 ```
 
-Use `--check` in place of `--rounds` for the headless regression pass with `chunked`. In `summary.json`, `writes_ms` totals the three submissions and `searches_ms` totals their first short searches. `combined_ms` includes both, excluding the cold build, selection, FTS5 checks and window presentation. `reserved` reports peak observed cache capacity at query completion. `growth_kib` measures private process memory growth after the redo search. Check host load in `events.csv` before interpreting timing differences.
+Use `--check` in place of `--rounds` for one pass with `chunked` and no timing thresholds. In `summary.json`, `writes_ms` totals the three submissions and `searches_ms` totals their first short searches. `combined_ms` includes both, excluding the cold build, selection, FTS5 checks and window presentation. `reserved` reports peak observed cache capacity at query completion. `growth_kib` measures private process memory growth after the redo search. Check host load in `events.csv` before interpreting timing differences.
+
+#### Measuring SQLite reader memory
+
+When `incremental` or `chunked` patches an existing cache, the worker takes the text buffers and index readiness flag out of the previous reader. It closes that connection before opening its replacement. The UI writer stays open. The new reader still checks the schema, triggers, affected rows and snapshot before using the patched cache.
+
+The headless regression builds a separate SQLite observer with the same Rattle object. Use the paged evidence directory from `tests/conformance/run.sh --regression` to rerun the connection check.
+
+```sh
+python3 -BI tests/conformance/cache_batch.py "$run" "$run/reader-test/desktop" --check-readers
+```
+
+The check runs both patch policies and requires five read-only connections to open and close in sequence per session. One copies the fixture. The worker uses one for the cold query and one after each of the three writes. The logs record the event, live readers on the calling thread, their combined SQLite page cache bytes, current SQLite heap bytes and process-wide SQLite heap high-water mark. In `summary.json`, `cache_sample_max` covers only the open and close checkpoints. `sqlite_peak` includes the writer and the initial fixture copy.
+
+For timings, use the regular timing observer. Supply `--baseline /path/to/previous/desktop --rounds 8` to add the earlier `chunked` executable as `previous` and rotate four settings through all four slots twice. The summary records both executable digests. `cold_growth_kib` and `growth_kib` measure private memory growth from the first frame through the cold search and redo search respectively. `after_cold_kib` measures the difference within each session. `huge_delta_kib` in `events.csv` tracks the change in Linux `AnonHugePages` since the first frame when available. These figures overlap and should not be added together. The 8 MiB limit covers only the text cache buffers and directory.
 
 #### Comparing cache policies
 
