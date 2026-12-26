@@ -204,7 +204,7 @@ For repeated short searches, the worker can keep lowercase text in memory. This 
 RTN_TABLE_TEXT_CACHE=1 target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
 ```
 
-The asynchronous software table recognizes five experimental settings. Choose one for the process that launches the table.
+Choose one of the following experimental cache settings for the process that launches the asynchronous software table.
 
 | `RTN_TABLE_TEXT_CACHE` | Behavior for each reader snapshot |
 | --- | --- |
@@ -523,7 +523,7 @@ Each round opens two fresh windows in alternating order. One unsets `RTN_TABLE_T
 | `edited` | Paste titles and page counts into 32 rows, undo, redo, then search for `青` | 32 rows, one patched block with `adaptive` |
 | `fts` | Search for `青禾0` | 32 rows via FTS5 in both modes |
 
-Most samples start at Enter, about 20 ms after typing. The burst starts at Backspace and includes the 120 ms quiet period. Each sample ends at presentation of the matching result page. Editing time is excluded. The driver checks the rows and FTS5 entries after each write, compares every captured page with synchronous replay and verifies the original database digest.
+Most samples start at Enter, about 20 ms after typing. The burst starts at Backspace and includes the 120 ms quiet period. Each sample ends at presentation of the matching result page. Editing time is excluded. After each paste, undo or redo, the driver waits for the corresponding frame before reading the rows and FTS5 entries. This keeps the test reader from blocking SQLite commits. The driver compares every captured search page with synchronous replay and verifies the original database digest.
 
 In `events.csv`, `producer_kib` and `host_kib` measure private clean and dirty pages after the result. `growth_kib` measures producer growth since the first frame. These are snapshots, so transient peaks can be higher. CPU utilization covers input and the wait for the page. In `summary.json`, a negative `paired_delta_ms` means lower presentation latency with `adaptive` in the median pairwise difference. With eight rounds, p95 is the largest sample per case and mode. The initial query uses a fresh process with no guarantee of a cold OS page cache. Later cases share that session, including the final indexed search.
 
