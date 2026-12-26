@@ -132,7 +132,7 @@ impl View {
         match self.history.paste_from(&mut self.page, &spec, &ids, text, snapshot.as_deref()) {
             Ok(changed) => {
                 if changed {
-                    if let Some(search) = &self.search { search.committed(None); }
+                    if let Some(search) = &self.search { search.committed(&self.history, false, true); }
                 }
                 self.finish(if changed { "Pasted" } else { "No changes" });
                 self.selected = ids[0];

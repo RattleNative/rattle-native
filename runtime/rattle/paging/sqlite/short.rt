@@ -8,6 +8,10 @@ const AUTO_BYTES: usize = 1024 * 1024;
 const SAMPLE: usize = 64;
 const TEXT_CHUNK: usize = 65536;
 const ROW_CHUNK: usize = 4096;
+const BLOCK_ROWS: usize = 256;
+const BLOCK_GROWTH: usize = 1024;
+const DIRECTORY_GROWTH: usize = 64;
+const HEADER: usize = std::mem::size_of::<Bodies>();
 const LIMIT: usize = 8 * 1024 * 1024;
 const ENTRY: usize = std::mem::size_of::<(usize, usize)>();
 
@@ -20,8 +24,13 @@ fn worth_caching(rows: usize, bytes: usize) -> bool {
     rows >= AUTO_ROWS || bytes >= AUTO_BYTES
 }
 
-fn fits(rows: usize, bytes: usize) -> bool {
+fn fits(rows: usize, bytes: usize, chunked: bool) -> bool {
     if rows > LIMIT / ENTRY || bytes > LIMIT { return false; }
+    if chunked {
+        let blocks = (rows + BLOCK_ROWS - 1) / BLOCK_ROWS;
+        let slots = (blocks + DIRECTORY_GROWTH - 1) / DIRECTORY_GROWTH * DIRECTORY_GROWTH;
+        return slots * HEADER + blocks * (BLOCK_ROWS * ENTRY + BLOCK_GROWTH - 1) + bytes <= LIMIT;
+    }
     let slots = (rows + ROW_CHUNK - 1) / ROW_CHUNK * ROW_CHUNK;
     // Reserve room for a partially used final text chunk.
     slots * ENTRY + bytes + TEXT_CHUNK - 1 <= LIMIT
@@ -32,7 +41,7 @@ pub(super) enum TextCache {
     Second,
     Auto,
     Cold,
-    Ready(Bodies),
+    Ready(Storage),
 }
 
 #[derive(Default)]
@@ -44,21 +53,104 @@ pub(super) struct Bodies {
 impl Bodies {
     fn bytes(&self) -> usize { self.text.capacity() + ENTRY * self.ends.capacity() }
 
-    fn append(&mut self, id: usize, body: &str) -> bool {
+    fn append(&mut self, id: usize, body: &str, limit: usize, rows: usize, growth: usize) -> bool {
         // Grow in bounded chunks. Charge spare capacity to the same budget.
         if self.ends.len() == self.ends.capacity() {
-            if self.bytes() + ENTRY * ROW_CHUNK > LIMIT { return false; }
-            self.ends.reserve_exact(ROW_CHUNK);
+            if self.bytes() + ENTRY * rows > limit { return false; }
+            self.ends.reserve_exact(rows);
         }
         if self.text.len() + body.len() > self.text.capacity() {
-            let extra = body.len().max(TEXT_CHUNK);
-            if self.ends.capacity() * ENTRY + self.text.len() + extra > LIMIT { return false; }
+            let extra = body.len().max(growth);
+            if self.ends.capacity() * ENTRY + self.text.len() + extra > limit { return false; }
             self.text.reserve_exact(extra);
         }
-        if self.bytes() > LIMIT { return false; }
+        if self.bytes() > limit { return false; }
         self.text.push_str(body);
         self.ends.push((id, self.text.len()));
         true
+    }
+
+    // Updates are applied to detached storage. Any error discards the
+    // entire candidate, even if an earlier row was already replaced.
+    fn replace(&mut self, index: usize, body: &str, limit: usize) -> Checked<()> {
+        let start = if index == 0 { 0 } else { self.ends[index - 1].1 };
+        let end = self.ends[index].1;
+        let len = self.text.len() - (end - start) + body.len();
+        if len > self.text.capacity() {
+            if len + self.ends.capacity() * ENTRY > limit { return Err(INVALID); }
+            self.text.reserve_exact(len - self.text.len());
+            if self.bytes() > limit { return Err(INVALID); }
+        }
+        self.text.replace_range(start..end, body);
+        if body.len() != end - start {
+            for (_, offset) in &mut self.ends[index..] {
+                *offset = *offset - (end - start) + body.len();
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Blocks {
+    parts: Vec<Bodies>,
+    rows: usize,
+    reserved: usize,
+}
+
+impl Blocks {
+    fn append(&mut self, id: usize, body: &str) -> bool {
+        if self.rows % BLOCK_ROWS == 0 {
+            if self.parts.len() == self.parts.capacity() {
+                if self.reserved + DIRECTORY_GROWTH * HEADER > LIMIT { return false; }
+                let old = self.parts.capacity();
+                self.parts.reserve_exact(DIRECTORY_GROWTH);
+                self.reserved += (self.parts.capacity() - old) * HEADER;
+                if self.reserved > LIMIT { return false; }
+            }
+            self.parts.push(Bodies::default());
+        }
+        let part = self.parts.last_mut().unwrap();
+        let others = self.reserved - part.bytes();
+        if !part.append(id, body, LIMIT - others, BLOCK_ROWS, BLOCK_GROWTH) { return false; }
+        self.reserved = others + part.bytes();
+        self.rows += 1;
+        true
+    }
+}
+
+pub(super) enum Storage {
+    Flat(Bodies),
+    Chunked(Blocks),
+}
+
+impl Storage {
+    fn append(&mut self, id: usize, body: &str) -> bool {
+        match self {
+            Self::Flat(data) => data.append(id, body, LIMIT, ROW_CHUNK, TEXT_CHUNK),
+            Self::Chunked(data) => data.append(id, body),
+        }
+    }
+
+    fn parts(&self) -> &[Bodies] {
+        match self {
+            Self::Flat(data) => std::slice::from_ref(data),
+            Self::Chunked(data) => &data.parts,
+        }
+    }
+
+    fn rows(&self) -> usize {
+        match self {
+            Self::Flat(data) => data.ends.len(),
+            Self::Chunked(data) => data.rows,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Flat(data) => data.bytes(),
+            Self::Chunked(data) => data.reserved,
+        }
     }
 }
 
@@ -66,27 +158,28 @@ impl Store {
     pub(crate) fn configure_text_cache(&mut self, policy: &str, hint: CacheHint) {
         if self.writer_format.is_some() { return; }
         self.next_cache = hint;
+        self.chunked = policy == "chunked";
         self.text_cache = match policy {
             "1" => TextCache::Cold,
             "second" => TextCache::Second,
-            "auto" | "incremental" => TextCache::Auto,
+            "auto" | "incremental" | "chunked" => TextCache::Auto,
             _ => TextCache::Off,
         };
     }
 
     // Read back the complete committed row, including hidden text. The old
     // reader is retired unconditionally. Never carry its pages or statements.
-    pub(crate) fn patch_text_cache(&mut self, prior: &mut Store, id: u64) {
-        let TextCache::Ready(mut bodies) = std::mem::replace(&mut prior.text_cache, TextCache::Off) else { return; };
-        if prior.indexed != self.indexed || self.patch_row(&mut bodies, id).is_err() {
+    pub(crate) fn patch_text_cache(&mut self, prior: &mut Store, ids: &[usize]) {
+        let TextCache::Ready(mut data) = std::mem::replace(&mut prior.text_cache, TextCache::Off) else { return; };
+        if prior.indexed != self.indexed || self.patch_rows(&mut data, ids).is_err() {
             eprintln!("text patch discarded");
             return;
         }
-        eprintln!("text patch applied {} {}", bodies.ends.len(), bodies.bytes());
-        self.text_cache = TextCache::Ready(bodies);
+        eprintln!("text patch applied {} {}", data.rows(), data.bytes());
+        self.text_cache = TextCache::Ready(data);
     }
 
-    fn patch_row(&mut self, bodies: &mut Bodies, id: u64) -> Checked<()> {
+    fn patch_rows(&mut self, data: &mut Storage, ids: &[usize]) -> Checked<()> {
         // Only the fixture's standard readiness triggers are known to leave
         // all other records alone. Unknown schemas use the ordinary scan.
         if self.db.scalar("SELECT count(*) FROM sqlite_master WHERE type='trigger'", None)? != 3 {
@@ -98,32 +191,60 @@ impl Store {
                 return Err(INVALID);
             }
         }
-        let i = bodies.ends.iter().position(|&(key, _)| key as u64 == id).ok_or(INVALID)?;
-        let start = if i == 0 { 0 } else { bodies.ends[i - 1].1 };
-        let end = bodies.ends[i].1;
-        let body = {
-            let stmt = self.rows_by_id(&[id as usize], "")?;
-            if !stmt.next()? || stmt.integer(0)? as u64 != id { return Err(INVALID); }
-            self.short_body(&stmt, &mut String::new())?
-        };
-        self.check()?;
-        let bytes = bodies.text.len() - (end - start) + body.len();
-        if !fits(bodies.ends.len(), bytes) {
-            self.next_cache = CacheHint::Measure;
-            return Err(INVALID);
-        }
-        if bytes > bodies.text.capacity() {
-            bodies.text.reserve_exact(bytes - bodies.text.len());
-            if bodies.bytes() > LIMIT { return Err(INVALID); }
-        }
-        // Only this row is decoded and normalized again. A length change
-        // still moves the UTF-8 suffix and adjusts its end offsets.
-        bodies.text.replace_range(start..end, &body);
-        if body.len() != end - start {
-            for (_, offset) in &mut bodies.ends[i..] {
-                *offset = *offset - (end - start) + body.len();
+        match data {
+            Storage::Flat(bodies) => {
+                if ids.len() != 1 { return Err(INVALID); }
+                let i = bodies.ends.iter().position(|&(key, _)| key == ids[0]).ok_or(INVALID)?;
+                let start = if i == 0 { 0 } else { bodies.ends[i - 1].1 };
+                let end = bodies.ends[i].1;
+                let body = {
+                    let stmt = self.rows_by_id(ids, "")?;
+                    if !stmt.next()? || stmt.integer(0)? != ids[0] { return Err(INVALID); }
+                    self.short_body(&stmt, &mut String::new())?
+                };
+                if !fits(bodies.ends.len(), bodies.text.len() - (end - start) + body.len(), false) {
+                    self.next_cache = CacheHint::Measure;
+                    return Err(INVALID);
+                }
+                bodies.replace(i, &body, LIMIT)?;
+                self.check()
             }
+            Storage::Chunked(blocks) => self.patch_blocks(blocks, ids),
         }
+    }
+
+    fn patch_blocks(&mut self, blocks: &mut Blocks, ids: &[usize]) -> Checked<()> {
+        if ids.is_empty() || ids.len() > 32 { return Err(INVALID); }
+        // Source positions are dense and stable for cell edits. Check the ID
+        // at each position instead of scanning the entire cache for every ID.
+        let mut select = "SELECT id".to_string();
+        for field in &self.schema.fields { select.push_str(&format!(",{}", field.sql)); }
+        select.push_str(",position FROM records");
+        let stmt = self.select_ids(&select, ids, " ORDER BY position")?;
+        let mut text = String::new();
+        let mut changed = 0;
+        let mut touched = 0;
+        let mut last = None;
+        while stmt.next()? {
+            let pos = stmt.integer((1 + self.schema.fields.len()) as i32)?;
+            let block = pos / BLOCK_ROWS;
+            let slot = pos % BLOCK_ROWS;
+            let part = blocks.parts.get_mut(block).ok_or(INVALID)?;
+            if part.ends.get(slot).map(|e| e.0) != Some(stmt.integer(0)?) { return Err(INVALID); }
+            let body = self.short_body(&stmt, &mut text)?;
+            let others = blocks.reserved - part.bytes();
+            if part.replace(slot, &body, LIMIT - others).is_err() {
+                drop(stmt);
+                self.next_cache = CacheHint::Measure;
+                return Err(INVALID);
+            }
+            blocks.reserved = others + part.bytes();
+            if last != Some(block) { touched += 1; last = Some(block); }
+            changed += 1;
+        }
+        if changed != ids.len() { return Err(INVALID); }
+        self.check()?;
+        eprintln!("text blocks patched {} {}", changed, touched);
         Ok(())
     }
 
@@ -133,22 +254,24 @@ impl Store {
             let mut result = Scan::default();
             let mut stride = 0;
             let mut ids = Vec::new();
-            let mut start = 0;
-            for (i, &(id, end)) in bodies.ends.iter().enumerate() {
-                if i % 256 == 0 && cancelled() { return Err("SQLite interrupted"); }
-                stride += 1;
-                if bodies.text[start..end].contains(query) {
-                    result.accept(id as u64, ScanUntil::End, stride);
-                    stride = 0;
-                    if ids.len() < capacity { ids.push(id); }
+            for part in bodies.parts() {
+                let mut start = 0;
+                for (i, &(id, end)) in part.ends.iter().enumerate() {
+                    if i % 256 == 0 && cancelled() { return Err("SQLite interrupted"); }
+                    stride += 1;
+                    if part.text[start..end].contains(query) {
+                        result.accept(id as u64, ScanUntil::End, stride);
+                        stride = 0;
+                        if ids.len() < capacity { ids.push(id); }
+                    }
+                    start = end;
                 }
-                start = end;
             }
             if !ids.is_empty() {
                 let stmt = self.rows_by_id(&ids, " ORDER BY position")?;
                 result.rows = self.collect(stmt, query, true, 0, ids.len(), ScanUntil::Page)?.rows;
             }
-            eprintln!("text cache hit {}", bodies.ends.len());
+            eprintln!("text cache hit {}", bodies.rows());
             return Ok(result);
         }
 
@@ -165,7 +288,7 @@ impl Store {
                 self.check()?;
                 if cancelled() { return Err("SQLite interrupted"); }
                 self.text_cache = TextCache::Off;
-                if !fits(rows, bytes) {
+                if !fits(rows, bytes, self.chunked) {
                     self.next_cache = CacheHint::Measure;
                     eprintln!("text auto budget {} {}", rows, bytes);
                 } else {
@@ -188,7 +311,9 @@ impl Store {
             }
             return Ok(result);
         }
-        let mut pending = Some(Bodies::default());
+        let mut pending = Some(if self.chunked {
+            Storage::Chunked(Blocks::default())
+        } else { Storage::Flat(Bodies::default()) });
         let result = self.scan_short(query, capacity, |id, body| {
             if let Some(cache) = &mut pending {
                 if !cache.append(id, body) { pending = None; }
@@ -199,7 +324,7 @@ impl Store {
         self.text_cache = match pending {
             Some(cache) => {
                 self.next_cache = CacheHint::Sample;
-                eprintln!("text cache built {} {}", cache.ends.len(), cache.bytes());
+                eprintln!("text cache built {} {}", cache.rows(), cache.bytes());
                 TextCache::Ready(cache)
             }
             None => {
@@ -215,14 +340,14 @@ impl Store {
     // or trigger one bounded attempt. The full scan remains authoritative.
     fn predict_fit(&self) -> Checked<bool> {
         let rows = self.db.scalar("SELECT count(*) FROM records", None)?;
-        if rows == 0 || !fits(rows, 0) { return Ok(false); }
+        if rows == 0 || !fits(rows, 0, self.chunked) { return Ok(false); }
         let sql = format!("{} ORDER BY position LIMIT {}", self.schema.select, SAMPLE);
         let stmt = self.db.prepare(&sql, None)?;
         let mut text = String::new();
         let mut bytes = 0usize;
         while stmt.next()? { bytes += self.short_body(&stmt, &mut text)?.len(); }
         let estimate = bytes.saturating_mul(rows) / rows.min(SAMPLE);
-        Ok(worth_caching(rows, estimate) && fits(rows, estimate))
+        Ok(worth_caching(rows, estimate) && fits(rows, estimate, self.chunked))
     }
 
     fn short_body(&self, stmt: &Statement, text: &mut String) -> Checked<String> {

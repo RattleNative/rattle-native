@@ -278,6 +278,7 @@ pub struct Store {
     // Per read-only connection. A changed data_version retires the reader.
     validated: std::cell::Cell<Option<bool>>,
     text_cache: short::TextCache,
+    chunked: bool,
     pub(crate) next_cache: CacheHint,
 }
 
@@ -317,7 +318,7 @@ impl Store {
         }
         let indexed = db.scalar("SELECT EXISTS(SELECT 1 FROM rsh_fts_ready WHERE source='records' AND format=?1)", Some(format)).unwrap_or(0) == 1
             && db.prepare(MATCH, None).is_ok();
-        Ok(Self { db, version, indexed, schema, text_cache: short::TextCache::Off, next_cache: CacheHint::Sample, validated: std::cell::Cell::new(None), filters: Vec::new(), order: "position".to_string(), writer_format: if editing { Some(format.to_string()) } else { None } })
+        Ok(Self { db, version, indexed, schema, text_cache: short::TextCache::Off, chunked: false, next_cache: CacheHint::Sample, validated: std::cell::Cell::new(None), filters: Vec::new(), order: "position".to_string(), writer_format: if editing { Some(format.to_string()) } else { None } })
     }
 
     pub fn filters(&self) -> &[Filter] { &self.filters }
@@ -450,7 +451,11 @@ impl Store {
     }
 
     fn rows_by_id<'a>(&'a self, ids: &[usize], suffix: &str) -> Checked<Statement<'a>> {
-        let sql = format!("{} WHERE id IN ({}){}", self.schema.select, vec!["?"; ids.len()].join(","), suffix);
+        self.select_ids(&self.schema.select, ids, suffix)
+    }
+
+    fn select_ids<'a>(&'a self, select: &str, ids: &[usize], suffix: &str) -> Checked<Statement<'a>> {
+        let sql = format!("{} WHERE id IN ({}){}", select, vec!["?"; ids.len()].join(","), suffix);
         let stmt = self.db.prepare(&sql, None)?;
         for (i, id) in ids.iter().enumerate() { stmt.bind_int(i as i32 + 1, *id as i64)?; }
         Ok(stmt)

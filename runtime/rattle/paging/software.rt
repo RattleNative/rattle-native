@@ -99,7 +99,7 @@ impl View {
                 self.before_write();
                 match self.history.replay(&mut self.page, undo) {
                     Ok(Some(id)) => {
-                        if let Some(search) = &self.search { search.committed(self.history.replayed_id(undo)); }
+                        if let Some(search) = &self.search { search.committed(&self.history, undo, false); }
                         self.selected = id;
                         self.notice = if undo { "Undone" } else { "Redone" };
                     }
@@ -140,7 +140,7 @@ impl View {
                 match self.history.edit(&mut self.page, spec, &[(id, key, &self.draft)]) {
                     Ok(changed) => {
                         if changed {
-                            if let Some(search) = &self.search { search.committed(Some(id)); }
+                            if let Some(search) = &self.search { search.committed(&self.history, false, false); }
                         }
                         self.finish(if changed { "Saved" } else { READY });
                     }

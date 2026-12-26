@@ -242,11 +242,20 @@ impl History {
         self.edit_from(page, spec, &edits, snapshot)
     }
 
-    // Called only after a successful replay. The anchor may be a no-op
-    // paste cell, so identify the actual change on the applied side.
-    pub fn replayed_id(&self, undo: bool) -> Option<u64> {
-        let batch = self.entries.get(if undo { self.cursor } else { self.cursor.checked_sub(1)? })?;
-        if batch.changes.len() == 1 { Some(batch.changes[0].id) } else { None }
+    // Read the committed side of the cursor. A paste anchor can be a no-op,
+    // and a single row may have several changed cells.
+    pub fn changed_ids(&self, undo: bool, batch: bool) -> Option<Vec<usize>> {
+        let entry = self.entries.get(if undo { self.cursor } else { self.cursor.checked_sub(1)? })?;
+        if !batch && entry.changes.len() != 1 { return None; }
+        let mut ids = Vec::new();
+        for change in &entry.changes {
+            let id = change.id as usize;
+            if !ids.contains(&id) {
+                if ids.len() == 32 { return None; }
+                ids.push(id);
+            }
+        }
+        Some(ids)
     }
 
     pub fn replay(&mut self, page: &mut Cache<Store>, undo: bool) -> Checked<Option<u64>> {

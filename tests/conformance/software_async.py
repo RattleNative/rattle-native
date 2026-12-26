@@ -682,6 +682,105 @@ with table("incremental-budget", source=boundary, cache="incremental") as v:
     assert "text cache hit" not in trace and "text cache limit" not in trace
 
 
+# Thirty-two rows and two cells per row. Verify every committed row
+# and posting, including rows outside the viewport, after each replay.
+def first_batch(view):
+    search(view, "Bo")
+    view.send("nav down", "nav right", "extend right", "extend right")
+    for step in ["extend pagedown"] * 4 + ["extend up"]:
+        if "query-pending" in view.send(step):
+            view.settle()
+    assert "32 × 3 selected" in view.frame
+    text = "\n".join(f"青河0{i:02}İ\t{4000 + i}" for i in range(32))
+    view.send(f"paste {len(text.encode())}\n{text}")
+
+
+def check_batch(label, changed):
+    path = out / label / "table/books.sqlite3"
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("SELECT format FROM rsh_fts_ready WHERE source='records'").fetchone() == (version,)
+        rows = db.execute("SELECT id,f2_title,f1_pages FROM records ORDER BY position LIMIT 33").fetchall()
+        for i, (key, title, pages) in enumerate(rows):
+            new = changed and i < 32
+            original = f"Book {i + 1:06}"
+            assert (title, pages) == ((f"青河0{i:02}İ", 4000 + i) if new else (original, i + 1))
+            for term, present in [(original.lower(), not new), (f"青河0{i:02}i\u0307", new)]:
+                hits = db.execute("SELECT rowid FROM rsh_fts_records WHERE rowid=? AND body MATCH ?",
+                                  (key, term)).fetchall()
+                assert hits == ([(key,)] if present else [])
+
+
+with table("chunked-history", cache="chunked") as v:
+    first_batch(v)
+    assert "Pasted" in v.frame
+    for action, changed in [(None, True), ("undo", False), ("redo", True)]:
+        if action:
+            v.send("history " + action)
+        check_batch("chunked-history", changed)
+        search(v, "青" if changed else "青河")
+        assert [r[1] for r in v.rows()] == ([f"青河0{i:02}İ" for i in range(8)] if changed else [])
+    trace = v.log.read_text()
+    assert trace.count("text blocks patched 32 1") == 3 and trace.count("text cache built ") == 1
+
+
+# One no-op and two edits in a paste should patch only two rows.
+# A second commit before the next request forces a fresh reader instead.
+with table("chunked-noop", cache="chunked") as v:
+    search(v, "Bo")
+    values = "Book 000001\n青0\n青1"
+    v.send("press 200,180", "release 200,260", f"paste {len(values.encode())}\n{values}")
+    assert "Pasted" in v.frame
+    search(v, "青")
+    assert [r[1] for r in v.rows()] == ["青0", "青1"]
+    v.send("history undo", "history redo")
+    search(v, "青1")
+    assert [r[1] for r in v.rows()] == ["青1"]
+    trace = v.log.read_text()
+    assert trace.count("text blocks patched 2 1") == trace.count("text patch applied ") == 1
+    assert trace.count("text cache built ") == 2
+
+
+# Abort on the last numeric change, after all 32 text updates and postings.
+failed_batch = out / "failed-batch.sqlite3"
+with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(failed_batch)) as db:
+    src.backup(db)
+    db.execute("""CREATE TRIGGER fail_last BEFORE UPDATE OF f1_pages ON records WHEN OLD.position=31
+                  BEGIN SELECT RAISE(ABORT, 'fault'); END""")
+with table("chunked-rollback", source=failed_batch, cache="chunked") as v:
+    first_batch(v)
+    assert "invalid: SQLite store" in v.frame
+    assert "Nothing to undo" in v.send("history undo")
+    check_batch("chunked-rollback", False)
+    search(v, "青")
+    assert not v.rows()
+    trace = v.log.read_text()
+    assert "text cache hit 100000" in trace and "text patch " not in trace
+
+
+# A narrow first block admits a near-limit cache. The first replacement
+# fits but the whole paste cannot. A partial patch must never be published.
+near_limit = out / "chunked-full.sqlite3"
+with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(near_limit)) as db:
+    src.backup(db)
+    db.execute("DELETE FROM records WHERE position>=16384")
+    db.execute("UPDATE records SET f0_author=printf('%0*d',CASE WHEN position<256 THEN 458 ELSE 484 END,id)")
+    db.commit()
+with table("chunked-full", source=near_limit, cache="chunked") as v:
+    search(v, "Bo")
+    reserved, = [int(s.split()[4]) for s in v.log.read_text().splitlines() if s.startswith("text cache built ")]
+    assert 350 < 8388608 - reserved < 2600
+    values = "\n".join(["青" * 120] * 8)
+    v.send("nav down", "nav right", *(["extend down"] * 7))
+    assert "8 × 1 selected" in v.frame
+    v.send(f"paste {len(values.encode())}\n{values}")
+    assert "Pasted" in v.frame
+    assert "1–8 of 8" in search(v, "青")
+    assert "1–8 of 8" in search(v, "青青")
+    trace = v.log.read_text()
+    assert "text patch discarded" in trace and "text auto budget 16384 " in trace
+    assert "text cache hit" not in trace and "text blocks patched" not in trace
+
+
 with table("unknown-cache", cache="other") as v:
     for term in ["地", "地圖", "ÉT"]:
         assert "1–8 of 100" in search(v, term)
