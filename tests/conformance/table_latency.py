@@ -12,6 +12,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).parent))
 from table_paging import cpu, digest
+from latency_driver import devices, send, type_keys, verify_output, wait_for_page
 from software_driver import header as sort_header, rule
 
 fixtures, run = map(Path, sys.argv[1:3])
@@ -20,20 +21,10 @@ control = sys.argv[4] if len(sys.argv) > 4 else "poll"
 assert control in ("poll", "baseline")
 modes = (control, "notify")
 assert 1 <= rounds <= 50
-assert Path(os.environ["XDG_RUNTIME_DIR"]) == run == Path(os.environ["SWAYSOCK"]).parent
-assert os.environ["WAYLAND_DISPLAY"] == "wayland-1" and "WAYLAND_SOCKET" not in os.environ
-assert (run / "wayland-1").is_socket()
+verify_output(run)
 bundle = fixtures / "book-grid.rshb"
 books = fixtures / "viewer/table/books.sqlite3"
 original = digest(books)
-
-
-def send(*args):
-    subprocess.run(args, check=True, timeout=5)
-
-
-def type_keys(*args):
-    send("wtype", "-s", "60", *args, "-s", "60")
 
 
 def header(x, modifier=None):
@@ -100,26 +91,6 @@ def check_pixels(case, folder):
     assert subprocess.check_output(["magick", image, "-depth", "8", "RGB:-"], timeout=5) == expected, image
 
 
-def wait_for_page(log, proc, offset, marker):
-    # Ignore feedback for any loading frame. Match the submitted frame
-    # after the requested page was installed, even if feedback runs inline.
-    for _ in range(500):
-        with log.open("rb") as trace:
-            trace.seek(offset)
-            lines = trace.read().rpartition(b"\n")[0].decode().splitlines()
-        matches = [i for i, line in enumerate(lines) if line.startswith(marker)]
-        if matches and any(line.startswith("query state ") for line in lines[matches[-1]:]):
-            applied = matches[-1]
-            submission, = [line for line in lines[applied:] if line.startswith("submitted ")]
-            _, frame, stamp = submission.split()
-            feedback = [s for s in lines if s.startswith(f"presented {frame} ")]
-            if feedback:
-                return lines, int(stamp), int(feedback[0].split()[2])
-        assert proc.poll() is None, log.read_text()
-        time.sleep(.01)
-    raise AssertionError(lines)
-
-
 def measure(log, proc, command, expected, count):
     offset = log.stat().st_size
     if command in ("End", "Home"):
@@ -182,9 +153,7 @@ def session(mode, trial, output):
                 proc.wait(timeout=5)
 
 
-keyboard = subprocess.Popen(["wtype", "-s", "1200000"])
-pointer = subprocess.Popen([run / "click", "12", "12", "park"], stdin=subprocess.PIPE)
-try:
+with devices(run):
     with (run / "events.csv").open("w") as f:
         output = csv.writer(f)
         output.writerow("mode trial case command via submit_ms present_ms busy_pct load1".split())
@@ -192,11 +161,6 @@ try:
             for mode in (modes if trial % 2 == 0 else reversed(modes)):
                 session(mode, trial, output)
                 f.flush()
-finally:
-    pointer.stdin.close()
-    keyboard.terminate()
-    keyboard.wait(timeout=5)
-    pointer.wait(timeout=5)
 assert digest(books) == original
 
 with (run / "events.csv").open() as f:
