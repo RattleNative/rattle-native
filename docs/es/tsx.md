@@ -101,7 +101,7 @@ La [prueba de edición por lotes](../../format/README.md#chunked-updates-after-a
 
 La [comparación de cachés](../../format/README.md#comparing-batch-cache-policies) abarca textos largos, campos mixtos y el límite de 8 MiB. Algunas tablas solo caben en una de las dos estructuras de caché.
 
-Configura `RTN_TABLE_TEXT_CACHE=adaptive` para probar la política experimental. Da prioridad a los bloques y usa un búfer plano si es la única opción que cabe en el presupuesto. Si ambas opciones superan el límite, recorre los datos sin caché. El comportamiento predeterminado se mantiene.
+Configura `RTN_TABLE_TEXT_CACHE=adaptive` para probar la política experimental. Da prioridad a los bloques y usa un búfer plano si es la única opción que cabe en el presupuesto. Si ambas opciones superan el límite, recorre los datos sin caché. El comportamiento predeterminado se mantiene. Al construir la caché por bloques, el hilo de trabajo reutiliza un único búfer temporal de hasta 128 KiB y lo libera al terminar el recorrido.
 
 La [prueba de larga duración de la caché](../../format/README.md#long-running-cache-sessions) mide el uso de memoria en una misma sesión al editar, deshacer, rehacer y sustituir conexiones de lectura repetidamente. Usa `--baseline` para comparar dos versiones de `adaptive` en ambos órdenes y comprobar que cada búsqueda toma la misma decisión de caché y reserva la misma cantidad de bytes.
 

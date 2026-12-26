@@ -101,7 +101,7 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [快取比較測試](../../format/README.md#comparing-batch-cache-policies)涵蓋長文字、混合欄位與 8 MiB 預算邊界。部分資料表只有其中一種快取配置能容納。
 
-設定 `RTN_TABLE_TEXT_CACHE=adaptive` 可試用自適應快取。系統優先採用分塊配置，只有平坦配置符合預算時就改用平坦配置，兩者都超出預算時則直接掃描。預設行為維持不變。
+設定 `RTN_TABLE_TEXT_CACHE=adaptive` 可試用自適應快取。系統優先採用分塊配置，只有平坦配置符合預算時就改用平坦配置，兩者都超出預算時則直接掃描。預設行為維持不變。建立分塊快取時，背景執行緒會重複使用一個上限為 128 KiB 的暫存緩衝區，掃描結束後即釋放。
 
 [快取長時間測試](../../format/README.md#long-running-cache-sessions)會在同一個表格工作階段反覆編輯、復原、重做及更換讀取連線，追蹤記憶體用量。加上 `--baseline` 可交換兩個 `adaptive` 版本的執行順序，逐次核對搜尋時的快取決策與保留位元組數。
 

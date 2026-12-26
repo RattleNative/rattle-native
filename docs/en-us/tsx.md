@@ -101,7 +101,7 @@ The [batch benchmark](../../format/README.md#chunked-updates-after-a-paste) comp
 
 The [cache comparison](../../format/README.md#comparing-batch-cache-policies) checks long text, mixed fields and the 8 MiB boundary. Some tables fit only one of the two cache layouts.
 
-Set `RTN_TABLE_TEXT_CACHE=adaptive` to try the experimental policy. It prefers blocks, falls back to a flat buffer if only that fits, and scans without caching when both exceed the budget. The default is unchanged.
+Set `RTN_TABLE_TEXT_CACHE=adaptive` to try the experimental policy. It prefers blocks, falls back to a flat buffer if only that fits, and scans without caching when both exceed the budget. The default is unchanged. During a block build, the worker reuses one temporary buffer of up to 128 KiB and releases it at the end of the scan.
 
 The [cache soak test](../../format/README.md#long-running-cache-sessions) tracks memory across repeated edits, undo, redo and reader replacement in one long-lived table session. Use `--baseline` to compare two `adaptive` builds in both orders and check that each search makes the same cache decision and reserves the same number of bytes.
 

@@ -327,6 +327,10 @@ In `summary.json`, `workloads` reports totals within each session before summari
 
 Set `RTN_TABLE_TEXT_CACHE=adaptive` on the asynchronous software table to try automatic layout selection. The default and `auto` keep their existing behavior. The worker uses the same minimum row and text thresholds as `auto`. It checks the 256-row block estimate first, then the flat estimate against the same 8 MiB budget. A successful build logs `text adaptive chunked` or `text adaptive flat`.
 
+During a block build, the worker reuses one temporary string of up to 128 KiB. It tracks the capacity that `chunked` would request as rows arrive. When a block fills or the last row arrives, the worker reserves that capacity once and copies the text into its destination. If the planned capacity exceeds 128 KiB, it copies the pending text and appends further rows of that block directly. The next block can use the temporary string again.
+
+The temporary string is separate from the 8 MiB retained cache budget. Its lifetime ends with the scan, including on interruption or error. The worker checks the snapshot and cancellation status before publishing the completed cache. The headless tests cancel a build at this point on 100,000 books and require a fresh build followed by a cache hit.
+
 If neither estimate fits, the worker measures the full snapshot while answering the search. A qualifying layout can then be built on the next eligible search. If an underestimated block build runs out of space, the worker drops it and completes the scan. It schedules one flat build on the next eligible search if the measured text fits. The worker never needs both layouts in memory at once.
 
 Block updates follow the same validation and rollback rules as `chunked`. After a commit to a flat snapshot the worker makes a fresh choice on the next eligible search. Two commits without an intervening search also require a fresh choice. These rules apply only to the worker's in-memory cache.
@@ -339,6 +343,8 @@ The [comparison driver](../tests/conformance/cache_compare.py) alternates `auto`
 nice -n 19 python3 -BI tests/conformance/cache_compare.py "$run" "$run/filter-timing/desktop" --rounds 8
 nice -n 19 python3 -BI tests/conformance/cache_compare.py "$run" "$run/filter-timing/desktop" --adaptive --rounds 6
 ```
+
+The `wide-blocks` fixture fills one block with exactly 128 KiB, exceeds that size in the next block and ends with a single-row block. Searches locate a row beyond the temporary buffer boundary before and after edits and check the final row. Whenever both policies build blocks, the driver compares the cache action and reserved bytes for every search under `adaptive` and `chunked`. The [reader check](#measuring-sqlite-reader-memory) also compares these values on 100,000 rows for single edits, dense pastes and scattered pastes.
 
 The driver reuses the `long`, `split` and `expanded` fixtures. The `mixed` fixture adds six hidden fields with variable-length text, multiple scripts and a character that expands during lowercasing. Four more fixtures vary the source row count and the normalized UTF-8 length of each row independently. The following outcomes apply to the current 64-bit layout with an 8 MiB cache budget.
 
