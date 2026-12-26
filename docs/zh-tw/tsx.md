@@ -99,6 +99,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [批次測試](../../format/README.md#chunked-updates-after-a-paste)以十萬筆資料比較 `RTN_TABLE_TEXT_CACHE=chunked` 與其他快取更新策略，涵蓋貼上 32 列、復原和重做。 `chunked` 模式會將列 ID 和偏移量存入同一個陣列。每個區塊最多包含 256 列，並各自保留文字緩衝區。
 
+[快取比較測試](../../format/README.md#comparing-batch-cache-policies)涵蓋長文字、混合欄位與 8 MiB 預算邊界。部分資料表只有其中一種快取配置能容納。
+
 [讀取連線記憶體測試](../../format/README.md#measuring-sqlite-reader-memory)會檢查 SQLite 是否先關閉舊的讀取連線，再開啟新連線。
 
 在 Linux 上，分頁就緒時會立即通知視窗。[輸入延遲測試](../../format/README.md#measuring-input-to-presentation)會與每 16 毫秒輪詢一次的方式比較，量測從收到按鍵或滑鼠滾輪事件到合成器呈現該頁的時間。

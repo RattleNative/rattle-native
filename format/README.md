@@ -322,6 +322,29 @@ nice -n 19 python3 -BI tests/conformance/cache_stress.py "$run" "$run/filter-tim
 
 In `summary.json`, `workloads` reports totals within each session before summarizing across rounds. Use `builds`, `patches`, `deferred`, `skips` and `limits` to compare successful builds, single-row updates, delayed builds, budget decisions and partial builds that reached the cap. Compare `reads_ms` for the first three searches, `rechecks_ms` for the four lookups following saves, and `resume_ms` for the last two short searches. `short_ms` totals all nine short searches within each session. It excludes FTS5 and the four saves, which `edits_ms` measures separately. A policy that builds on every qualifying snapshot can spend more time on the four rechecks to make both subsequent searches cache hits. All timings end at the settled producer frame. In `events.csv`, `reserved` records retained cache capacity in bytes. A zero value after a failed build does not imply that the allocator returned the memory to the OS. Check `growth_kib` for the change in process private memory since the initial frame.
 
+#### Comparing batch cache policies
+
+The [comparison driver](../tests/conformance/cache_compare.py) alternates `auto` and `chunked` on separate copies of the same Book data. Use an even number of rounds for balanced ordering. The headless regression uses `--check` for one pass without timing thresholds.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/cache_compare.py "$run" "$run/filter-timing/desktop" --rounds 8
+```
+
+The driver reuses the `long`, `split` and `expanded` fixtures. The `mixed` fixture adds six hidden fields with variable-length text, multiple scripts and a character that expands during lowercasing. Four more fixtures vary the source row count and the normalized UTF-8 length of each row independently. The following outcomes apply to the current 64-bit layout with an 8 MiB cache budget.
+
+| Rows | Bytes per row | `auto` | `chunked` |
+| ---: | ---: | --- | --- |
+| 16,384 | 491 | Build | Build |
+| 16,384 | 492 | Build | Scan |
+| 16,385 | 491 | Scan | Build |
+| 16,385 | 492 | Scan | Scan |
+
+For 16,384 rows of 492 bytes, `auto` allows 262,144 bytes for row entries and 65,535 spare text bytes. The total is one byte below the cap. The 64 blocks in `chunked` each need a 24-byte string header and an allowance of 1,023 spare bytes. That estimate exceeds the cap by 1,472 bytes. Adding one row to the 491-byte case reserves another 4,096 entries in `auto`, while `chunked` needs just one more entry and one more block. A scan in this table means the reader declined to build after measuring the snapshot.
+
+Each session filters on hidden text, pastes changes into 32 rows across 16 blocks, undoes and redoes the paste, then issues another undo and redo without an intervening search. The next search must start fresh. A second paste replaces the first set of titles. Independent SQLite and FTS5 reads check all edited rows, including those outside the viewport. The fixed-width fixtures keep normalized lengths constant through these edits.
+
+In `summary.json`, `cold_ms` and `warm_ms` cover the first two short searches. `combined_ms` sums the time for the first paste, undo, redo and replacement paste, including the first short search after each write. It excludes selection, FTS5 checks, the paired commits and window presentation. `cold_kib` and `final_kib` report private memory growth from the first frame. Check `busy_pct` and `huge_delta_kib` in `events.csv` before interpreting differences.
+
 ### Profiling sorted SQLite pages
 
 Use the same synthetic `run` directory. Build the [test observer](../tests/conformance/table_sql.c) separately from the normal producer. The object comparison checks that instrumentation is confined to the C host. The [driver](../tests/conformance/table_sql.py) runs in private session copies and verifies each destination against an independent SQL result.

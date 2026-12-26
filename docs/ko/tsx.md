@@ -99,6 +99,8 @@ End를 누른 다음 Page Up을 누르면 필터링된 결과의 끝에서부터
 
 [일괄 편집 벤치마크](../../format/README.md#chunked-updates-after-a-paste)는 10만 행의 데이터에서 32개 행 붙여넣기, 실행 취소, 다시 실행을 통해 `RTN_TABLE_TEXT_CACHE=chunked`와 다른 캐시 갱신 방식을 비교합니다. `chunked` 모드에서는 행 ID와 오프셋을 하나의 배열에 저장합니다. 각 블록은 최대 256개 행을 포함하며 별도의 텍스트 버퍼를 사용합니다.
 
+[캐시 비교 테스트](../../format/README.md#comparing-batch-cache-policies)는 긴 텍스트, 여러 유형의 필드, 8 MiB 한도 부근의 동작을 확인합니다. 일부 테이블은 두 캐시 구조 중 하나를 사용할 때만 한도 안에 들어갑니다.
+
 [읽기 연결 메모리 테스트](../../format/README.md#measuring-sqlite-reader-memory)는 새 SQLite 읽기 연결을 열기 전에 이전 연결이 닫히는지 확인합니다.
 
 Linux에서는 페이지가 준비되면 창에 즉시 알림을 보냅니다. [입력 지연 테스트](../../format/README.md#measuring-input-to-presentation)에서는 키 입력이나 마우스 휠 이벤트를 받은 시점부터 컴포지터가 페이지를 표시할 때까지 걸리는 시간을 측정하고 16밀리초 간격으로 폴링할 때와 비교합니다.

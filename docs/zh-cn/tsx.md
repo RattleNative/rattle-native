@@ -99,6 +99,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [批量测试](../../format/README.md#chunked-updates-after-a-paste)使用十万条数据对比 `RTN_TABLE_TEXT_CACHE=chunked` 与其他缓存更新策略，涵盖粘贴 32 行、撤销和重做。 `chunked` 模式将行 ID 和偏移量存入同一个数组。每个块最多包含 256 行，并使用独立的文本缓冲区。
 
+[缓存对比测试](../../format/README.md#comparing-batch-cache-policies)涵盖长文本、混合字段和 8 MiB 预算边界。部分数据表只能采用其中一种缓存布局。
+
 [读取连接内存测试](../../format/README.md#measuring-sqlite-reader-memory)会检查 SQLite 是否先关闭旧的读取连接，再打开新连接。
 
 在 Linux 上，分页就绪时会立即通知窗口。[输入延迟测试](../../format/README.md#measuring-input-to-presentation)会与每 16 毫秒轮询一次的方式进行对比，测量从收到按键或鼠标滚轮事件到合成器呈现该页的时间。

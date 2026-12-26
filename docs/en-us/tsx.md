@@ -99,6 +99,8 @@ With `RTN_TABLE_TEXT_CACHE=incremental`, the [experimental cache](../../format/R
 
 The [batch benchmark](../../format/README.md#chunked-updates-after-a-paste) compares `RTN_TABLE_TEXT_CACHE=chunked` with the other update strategies on 100,000 rows, including 32-row pastes, undo and redo. In `chunked` mode, the cache stores row IDs and offsets in one array. Each block of up to 256 rows keeps its own text buffer.
 
+The [cache comparison](../../format/README.md#comparing-batch-cache-policies) checks long text, mixed fields and the 8 MiB boundary. Some tables fit only one of the two cache layouts.
+
 The [reader memory check](../../format/README.md#measuring-sqlite-reader-memory) verifies that the previous SQLite reader closes before its replacement opens.
 
 On Linux, the window can wake as soon as a page is ready. The [input latency test](../../format/README.md#measuring-input-to-presentation) compares this with 16 ms polling and measures when the compositor presents the page after a key press or mouse wheel event.

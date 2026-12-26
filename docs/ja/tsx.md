@@ -99,6 +99,8 @@ End を押してから Page Up を押すと、絞り込んだ結果の末尾か�
 
 [一括編集のベンチマーク](../../format/README.md#chunked-updates-after-a-paste)では、10 万行のデータで 32 行の貼り付け、取り消し、やり直しを行い、`RTN_TABLE_TEXT_CACHE=chunked` と他のキャッシュ更新方式を比較します。 `chunked` モードでは、行 ID とオフセットを 1 つの配列に格納します。最大 256 行のブロックごとに、個別のテキストバッファを確保します。
 
+[キャッシュの比較テスト](../../format/README.md#comparing-batch-cache-policies)では、長いテキスト、複数の種類のフィールド、8 MiB の上限付近での動作を確認します。テーブルによっては、一方のキャッシュ形式だけが上限内に収まります。
+
 [読み取り接続のメモリテスト](../../format/README.md#measuring-sqlite-reader-memory)では、SQLite の新しい読み取り接続を開く前に、古い接続が閉じられることを確認します。
 
 Linux では、ページの準備ができるとウィンドウに通知が届きます。[入力遅延テスト](../../format/README.md#measuring-input-to-presentation)では、キー入力やマウスホイールの操作を受け取ってからコンポジターがページを表示するまでの時間を測り、16 ミリ秒ごとのポーリングと比較します。
