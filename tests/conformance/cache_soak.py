@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+from itertools import groupby
 from pathlib import Path
 import signal
 import sqlite3
@@ -16,7 +17,7 @@ from table_filter import measure, process_kib, producer
 from table_paging import cpu, digest, timeout
 
 
-def exercise(work, source, exe, log, shape, policy, hits, cycles, writer):
+def exercise(work, source, exe, log, shape, policy, hits, cycles, writer, session):
     adaptive = policy == "adaptive"
     mixed = shape == "mixed"
     baseline = "blocks" if mixed and adaptive else "flat"
@@ -38,8 +39,8 @@ def exercise(work, source, exe, log, shape, policy, hits, cycles, writer):
         def query(phase, term, expected, action):
             nonlocal reserved, snapshot
             view.send("tab", "edit select")
-            _, lines = measure(view, reader, phase, ["edit commit " + term, "edit submit"],
-                               len(expected), expected[:8], action in ("fts", "retired"))
+            sample, lines = measure(view, reader, phase, ["edit commit " + term, "edit submit"],
+                                    len(expected), expected[:8], action in ("fts", "retired"))
             # Commits retire the old reader on the next request. There is
             # one replacement even when multiple commits preceded the query.
             events = [line.split() for line in lines if line.startswith("reader ")]
@@ -75,7 +76,7 @@ def exercise(work, source, exe, log, shape, policy, hits, cycles, writer):
                     reserved = 0
             private, huge = process_kib(pid)
             writer.writerow([shape, policy, cycle, commits, phase, action, len(expected),
-                             reserved, private, huge, closed])
+                             reserved, private, huge, closed, session, sample["cpu_ms"]])
             if phase == "rebuild":
                 memory.append(private)
 
@@ -141,10 +142,54 @@ def exercise(work, source, exe, log, shape, policy, hits, cycles, writer):
     return result
 
 
+def sessions(observer, baseline):
+    if baseline is None:
+        return [("auto", "auto", observer), ("adaptive", "adaptive", observer)]
+    # Reverse the order in the second pair. Each slot starts a fresh worker.
+    return [("baseline-1", "adaptive", baseline), ("candidate-1", "adaptive", observer),
+            ("candidate-2", "adaptive", observer), ("baseline-2", "adaptive", baseline)]
+
+
+def compare_buffers(path, cycles):
+    # An allocation-only experiment must preserve the exact cache capacity
+    # and decision at every checkpoint. Memory and CPU are observations.
+    results = {}
+    window = min(16, cycles // 2)
+    with path.open(newline="") as stream:
+        groups = groupby(csv.DictReader(stream), lambda r: (r["shape"], r["session"]))
+        for shape in ("mixed", "16384x492"):
+            reference = None
+            for name, _, _ in sessions("candidate", "baseline"):
+                key, rows = next(groups, (None, ()))
+                assert key == (shape, name), (shape, name, key)
+                rows = list(rows)
+                assert len(rows) == 1 + 7 * cycles, (key, len(rows))
+                fields = ("cycle", "commits", "phase", "action", "matches", "reserved")
+                events = [tuple(r[k] for k in fields) for r in rows]
+                if reference is None:
+                    reference = events
+                else:
+                    for actual, expected in zip(events, reference):
+                        assert actual == expected, (key, actual, expected)
+                # The boundary case builds blocks on shrink, then returns to flat.
+                last = rows[-7 * window:]
+                block = [r for r in last if r["action"] == "blocks"]
+                retired = [r for r in last if r["action"] == "retired"]
+                assert len(block) == len(retired) == window, key
+                results[f"{shape}/{name}"] = dict(
+                    block_kib=statistics.median(int(r["private_kib"]) for r in block),
+                    block_cpu_ms=statistics.median(float(r["cpu_ms"]) for r in block),
+                    retired_kib=statistics.median(int(r["private_kib"]) for r in retired))
+        assert next(groups, None) is None, "unexpected comparison session"
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("observer", type=Path, help="reader-test executable")
+    parser.add_argument("--baseline", type=Path,
+                        help="compare adaptive buffer allocation with another reader-test build")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--cycles", type=int, default=128)
     mode.add_argument("--check", action="store_true", help="run two cycles per session")
@@ -154,30 +199,40 @@ def main():
     signal.signal(signal.SIGALRM, timeout)
     cycles = 2 if args.check else args.cycles
     run, exe = args.fixtures.resolve(), args.observer.resolve()
+    baseline = args.baseline.resolve() if args.baseline else None
     books = run / "viewer/table/books.sqlite3"
     out = Path(tempfile.mkdtemp(prefix="soak.", dir=run))
     print("Soak evidence:", out, flush=True)
     summary = dict(books=digest(books), observer=digest(exe), sqlite=sqlite3.sqlite_version,
                    cycles=cycles, sessions={})
+    if baseline:
+        summary["baseline"] = digest(baseline)
     with (out / "events.csv").open("w", buffering=1, newline="") as stream:
         writer = csv.writer(stream)
         columns = "shape policy cycle commits phase action matches reserved private_kib huge_kib sqlite_after_close_bytes"
-        writer.writerow(columns.split())
+        writer.writerow(columns.split() + ["session", "cpu_ms"])
         for shape in ["mixed", "16384x492"]:
             with tempfile.TemporaryDirectory(dir=out) as tmp:
                 work = Path(tmp)
                 source, hits, _ = make_layout(run, work, shape)
                 original = digest(source)
-                for policy in ["auto", "adaptive"]:
-                    log = out / f"{shape}-{policy}.log"
+                for name, policy, binary in sessions(exe, baseline):
+                    log = out / f"{shape}-{name}.log"
                     tick, idle = cpu()
-                    result = exercise(work, source, exe, log, shape, policy, hits, cycles, writer)
+                    result = exercise(work, source, binary, log, shape, policy, hits, cycles, writer, name)
                     end, rest = cpu()
                     result["busy_pct"] = round(100 * (1 - (rest - idle) / max(1, end - tick)), 2)
-                    summary["sessions"][f"{shape}/{policy}"] = result
+                    summary["sessions"][f"{shape}/{name}"] = result
                     assert digest(source) == original
-                    print(f"PASS {shape} {policy} {cycles} cycles, SQLite, FTS5 and reader retirement", flush=True)
+                    print(f"PASS {shape} {name} {cycles} cycles, SQLite, FTS5 and reader retirement", flush=True)
     assert digest(books) == summary["books"]
+    assert digest(exe) == summary["observer"]
+    if baseline:
+        assert digest(baseline) == summary["baseline"]
+        comparison = compare_buffers(out / "events.csv", cycles)
+        for key, metrics in comparison.items():
+            summary["sessions"][key].update(metrics)
+        print("PASS identical cache decisions and capacities across both orders")
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
