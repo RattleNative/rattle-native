@@ -479,6 +479,8 @@ Set `RTN_TABLE_TEXT_CACHE=adaptive` to try the experimental policy. It prefers b
 
 The [row length experiment](format/README.md#row-length-distributions) compares flat and block storage when the same average length hides different distributions.
 
+The [search and edit experiment](format/README.md#search-and-edit-histories) measures what it costs to switch from flat storage to blocks on the first batch edit. Only the test build makes this switch.
+
 The [cache soak test](format/README.md#long-running-cache-sessions) tracks memory across repeated edits, undo, redo and reader replacement in one long-lived table session. Use `--baseline` to compare two `adaptive` builds in both orders and check that each search makes the same cache decision and reserves the same number of bytes.
 
 The [reader memory check](format/README.md#measuring-sqlite-reader-memory) verifies that the previous SQLite reader closes before its replacement opens.

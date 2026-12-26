@@ -105,6 +105,8 @@ Configura `RTN_TABLE_TEXT_CACHE=adaptive` para probar la política experimental.
 
 El [experimento de longitud de las filas](../../format/README.md#row-length-distributions) compara la memoria y el tiempo de búsqueda con un búfer plano o por bloques para distintas distribuciones con la misma media.
 
+El [experimento de búsqueda y edición](../../format/README.md#search-and-edit-histories) mide el costo de pasar de un búfer plano a bloques en la primera edición por lotes. Solo la versión de prueba realiza este cambio.
+
 La [prueba de larga duración de la caché](../../format/README.md#long-running-cache-sessions) mide el uso de memoria en una misma sesión al editar, deshacer, rehacer y sustituir conexiones de lectura repetidamente. Usa `--baseline` para comparar dos versiones de `adaptive` en ambos órdenes y comprobar que cada búsqueda toma la misma decisión de caché y reserva la misma cantidad de bytes.
 
 La [prueba de memoria de las conexiones de lectura](../../format/README.md#measuring-sqlite-reader-memory) comprueba que la conexión de lectura anterior de SQLite se cierre antes de abrir la siguiente.

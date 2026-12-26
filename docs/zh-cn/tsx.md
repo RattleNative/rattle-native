@@ -105,6 +105,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [数据行长度实验](../../format/README.md#row-length-distributions)比较平均长度相同、分布不同时，平坦和分块布局的内存用量与搜索时间。
 
+[搜索与编辑实验](../../format/README.md#search-and-edit-histories)测量首次批量编辑时从平坦缓存切换到分块缓存的开销。只有测试版本会这样切换。
+
 [缓存长时间测试](../../format/README.md#long-running-cache-sessions)在同一个表格会话中反复编辑、撤销、重做和更换读取连接，跟踪内存使用情况。添加 `--baseline` 可交换两个 `adaptive` 版本的运行顺序，逐次核对搜索时的缓存决策和预留字节数。
 
 [读取连接内存测试](../../format/README.md#measuring-sqlite-reader-memory)会检查 SQLite 是否先关闭旧的读取连接，再打开新连接。

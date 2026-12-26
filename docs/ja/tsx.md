@@ -105,6 +105,8 @@ End を押してから Page Up を押すと、絞り込んだ結果の末尾か�
 
 [行の長さの実験](../../format/README.md#row-length-distributions)では、平均が同じで分布が異なるデータを使い、フラット形式とブロック形式のメモリ使用量と検索時間を比較します。
 
+[検索と編集の実験](../../format/README.md#search-and-edit-histories)では、初回の一括編集でフラット形式からブロック形式に切り替えるコストを測定します。この切り替えはテスト版でのみ行います。
+
 [キャッシュの長時間テスト](../../format/README.md#long-running-cache-sessions)では、同じテーブルで編集、取り消し、やり直し、読み取り接続の切り替えを繰り返し、メモリ使用量を追跡します。`--baseline` を指定すると、2 つの `adaptive` ビルドの実行順を入れ替え、検索ごとにキャッシュの判断と確保したバイト数が一致するかを確認できます。
 
 [読み取り接続のメモリテスト](../../format/README.md#measuring-sqlite-reader-memory)では、SQLite の新しい読み取り接続を開く前に、古い接続が閉じられることを確認します。

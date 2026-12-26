@@ -391,6 +391,33 @@ A [separate regression](../tests/conformance/software_async.py) exercises a case
 
 `cold_ms` and `warm_ms` cover the first two searches. `edit_search_ms` sums the first short searches after a save or paste, undo, redo and, for the hidden field fixtures, a replacement paste. It excludes the writes, FTS5 queries, paired commits and window presentation. Compare workloads with the same number of edits. `cold_bytes` is reserved cache capacity. `cold_kib` and `final_kib` are private memory growth from the initial frame. Review the median host load in `busy_pct` and the individual runs in `events.csv`.
 
+#### Search and edit histories
+
+The [activity experiment](../tests/conformance/cache_activity.py) asks whether waiting for evidence of batch edits saves memory or search time. Each worker starts with an empty cache. The controls use `incremental` (flat) and `adaptive` (blocks on both fixtures). The [test-only patch](../tests/conformance/cache_activity.patch) changes a copy of the worker in the regression directory. The driver labels this third build `sticky`. It has no public setting.
+
+The prototype starts flat and can patch one row. When the worker first receives multiple changed IDs from one committed transaction, it discards the flat buffer and uses `adaptive` for the rest of that session. It sees only the changes available when a request starts. Two commits before a search force a fresh reader and rebuild without supplying row IDs. A quiet period never switches the worker back to flat.
+
+Each session runs 16 short searches on a private copy. The compact fixture has 100,000 rows and one hidden field. The mixed fixture has 16,384 rows and six hidden fields. Both fit either layout within 8 MiB. A paste changes 32 rows across 16 blocks.
+
+| Session | Operations between searches | Rebuilds after the initial build (flat / blocks / prototype) |
+| --- | --- | --- |
+| Read-only | Search hidden text throughout. | 0 / 0 / 0 |
+| Occasional | Save one cell, undo and redo with four reads between writes. | 0 / 0 / 0 |
+| Dense | Paste two batches and exercise undo and redo for ten transactions in total. | 10 / 0 / 1 |
+| Transition | Save one cell, undo, paste, read eight times, then pair undo and redo before the next search. Finish with separate undo and redo searches. | 4 / 1 / 2 |
+
+The headless regression checks the cache trace, visible rows, result counts, SQLite records, FTS5 postings and reader lifetimes. It imposes no timing thresholds. To measure without SQLite lifetime probes, use the paged evidence directory from `tests/conformance/run.sh --regression` and the same Rattle toolchain.
+
+```sh
+trial=$(mktemp -d "$run/activity-timing.XXXXXX")
+cp -R "$run/activity-reader/src" "$trial/"
+runtime/rattle/platform/linux/link.sh "$trial" src/main.rt paging "$PWD/tests/conformance/table_filter.c" --queries
+cmp "$trial/desktop.object" "$run/activity-reader/desktop.object"
+nice -n 19 python3 -BI tests/conformance/cache_activity.py "$run" "$run/filter-trace/desktop" "$trial/desktop" --rounds 6
+```
+
+Each group of six rounds uses all six policy orders. In `summary.json`, `searches_ms` is the median of the 16-search totals. `post_write_ms` sums only the first short search after each write or pair. `first_paste_search_ms` isolates the first opportunity to switch. These times include opening the reader and applying patches. They exclude writes, FTS5 checks and window presentation. Compare private memory growth from the initial frame in `cold_kib` and `final_kib` with reserved cache bytes in `events.csv`. Review `busy_pct` and `huge_delta_kib` for individual sessions before interpreting small differences.
+
 #### Long-running cache sessions
 
 The [cache soak test](../tests/conformance/cache_soak.py) runs `auto` and `adaptive` in separate processes using the SQLite reader probe. Each process holds one table open across all cycles. Use the paged evidence directory from `tests/conformance/run.sh --regression`.

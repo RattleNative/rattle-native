@@ -105,6 +105,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [資料列長度實驗](../../format/README.md#row-length-distributions)比較平均長度相同、分布不同時，平坦與分塊配置的記憶體用量和搜尋時間。
 
+[搜尋與編輯實驗](../../format/README.md#search-and-edit-histories)量測首次批次編輯時從平坦快取切換到分塊快取的成本。只有測試版本會這樣切換。
+
 [快取長時間測試](../../format/README.md#long-running-cache-sessions)會在同一個表格工作階段反覆編輯、復原、重做及更換讀取連線，追蹤記憶體用量。加上 `--baseline` 可交換兩個 `adaptive` 版本的執行順序，逐次核對搜尋時的快取決策與保留位元組數。
 
 [讀取連線記憶體測試](../../format/README.md#measuring-sqlite-reader-memory)會檢查 SQLite 是否先關閉舊的讀取連線，再開啟新連線。
