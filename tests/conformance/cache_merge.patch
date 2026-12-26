@@ -1,0 +1,29 @@
+--- a/src/filter.rt
++++ b/src/filter.rt
+@@ -37,2 +37,2 @@
+-// At most one committed transaction may bridge two reader snapshots.
++// Test only. Collect distinct IDs until the next reader request.
+ enum Reopen { Keep, Reload, Rows(Vec<usize>) }
+@@ -112,3 +112,4 @@
+     pub fn committed(&self, history: &crate::sqlite::write::History, undo: bool, paste: bool) {
+-        let ids = match std::env::var("RTN_TABLE_TEXT_CACHE").as_deref() {
++        let policy = std::env::var("RTN_TABLE_TEXT_CACHE");
++        let ids = match policy.as_deref() {
+             Ok("incremental") if paste => None,
+@@ -119,4 +120,15 @@
+         let mut state = self.state.lock().unwrap();
+-        state.reopen = match (&state.reopen, ids) {
++        // Leave Reload latched on overflow, even if another commit follows.
++        let prior = std::mem::replace(&mut state.reopen, Reopen::Reload);
++        state.reopen = match (prior, ids) {
+             (Reopen::Keep, Some(ids)) => Reopen::Rows(ids),
++            (Reopen::Rows(mut pending), Some(ids)) if matches!(policy.as_deref(), Ok("adaptive")) => {
++                for id in ids {
++                    if !pending.contains(&id) {
++                        if pending.len() == 32 { return; }
++                        pending.push(id);
++                    }
++                }
++                Reopen::Rows(pending)
++            }
+             _ => Reopen::Reload,
