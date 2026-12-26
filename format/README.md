@@ -355,6 +355,22 @@ Each session filters on hidden text, pastes changes into 32 rows across 16 block
 
 In `summary.json`, `cold_ms` and `warm_ms` cover the first two short searches. `combined_ms` sums the time for the first paste, undo, redo and replacement paste, including the first short search after each write. It excludes selection, FTS5 checks, the paired commits and window presentation. `cold_kib` and `final_kib` report private memory growth from the first frame. Check `busy_pct` and `huge_delta_kib` in `events.csv` before interpreting differences.
 
+#### Long-running cache sessions
+
+The [cache soak test](../tests/conformance/cache_soak.py) runs `auto` and `adaptive` in separate processes using the SQLite reader probe. Each process holds one table open across all cycles. Use the paged evidence directory from `tests/conformance/run.sh --regression`.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/cache_soak.py "$run" "$run/reader-test/desktop" --cycles 128
+```
+
+The mixed layout alternates two sets of titles and numbers in a 32-row paste. It checks the previous and replacement rows with undo, redo, short searches and FTS5. After 32 pastes, further cycles exercise history eviction. The boundary layout starts with 16,384 rows of 492 normalized bytes each. Growing a title forces a scan. Undo restores eligibility for flat storage. Shortening a title in the sampled prefix lets `adaptive` build blocks.
+
+Both layouts also commit multiple changes without searching. The next FTS5 request must replace the reader without building a text cache. A short search then rebuilds it. Each cycle requires four new readers. The test checks their order and the final close. The headless regression runs two cycles per session with `--check`. It has no time or memory trend thresholds.
+
+Compare the same phase across cycles in `events.csv`. At `retire`, the old reader has closed and the replacement has only served FTS5. At `rebuild`, the replacement holds a text cache. The driver tracks cache capacity in bytes from the observed cache events and reader transitions. `sqlite_after_close_bytes` samples SQLite allocations across the process immediately after closing a reader. The writer can still hold pages. `private_kib` includes memory retained by the allocator, and `huge_kib` reports Linux anonymous huge pages when available. These measurements overlap.
+
+In `summary.json`, `first_kib` and `last_kib` compare median private memory after rebuilding over the first and last 16 cycles, or half the session for shorter runs. `max_kib` is the largest sample at that phase. A stable retained allocation can be reused. These samples alone cannot prove that every allocation was freed.
+
 ### Profiling sorted SQLite pages
 
 Use the same synthetic `run` directory. Build the [test observer](../tests/conformance/table_sql.c) separately from the normal producer. The object comparison checks that instrumentation is confined to the C host. The [driver](../tests/conformance/table_sql.py) runs in private session copies and verifies each destination against an independent SQL result.
