@@ -91,7 +91,7 @@ The [first-page benchmark](../../format/README.md#measuring-the-first-search-pag
 
 For one- and two-character searches in source order, the worker checks every row but builds display records only for the first block of matches. The [short-search benchmark](../../format/README.md#measuring-short-searches) compares latency and private memory with the optional text cache switched off and on. The cache is off by default.
 
-The [policy comparison](../../format/README.md#comparing-cache-policies) tests building on the first or second search and using `auto` to decide based on row count, lowercase text size and reuse between edits.
+The [policy comparison](../../format/README.md#comparing-cache-policies) tests building on the first or second search and using `auto` to decide based on row count, lowercase text size and the cache budget.
 
 The [short-search stress test](../../format/README.md#stress-testing-short-searches) checks long text, hidden columns, repeated edits and fallback at the cache limit.
 

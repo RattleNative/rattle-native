@@ -91,7 +91,7 @@ La [prueba de rendimiento de la primera página](../../format/README.md#measurin
 
 Al buscar uno o dos caracteres en el orden original, el proceso de búsqueda comprueba todas las filas y solo prepara para su visualización el primer bloque de coincidencias. La [prueba de búsquedas cortas](../../format/README.md#measuring-short-searches) compara la latencia y el uso de memoria privada del proceso con la caché de texto activada y desactivada. La caché está desactivada de forma predeterminada.
 
-La [comparación de estrategias](../../format/README.md#comparing-cache-policies) evalúa la creación de la caché en la primera búsqueda, en la segunda o en modo `auto`, que tiene en cuenta el número de filas, el tamaño del texto en minúsculas y la cantidad de búsquedas entre ediciones.
+La [comparación de estrategias](../../format/README.md#comparing-cache-policies) evalúa la creación de la caché en la primera búsqueda, en la segunda o en modo `auto`, que tiene en cuenta el número de filas, el tamaño del texto en minúsculas y el límite de memoria de la caché.
 
 La [prueba de carga de búsquedas cortas](../../format/README.md#stress-testing-short-searches) comprueba el comportamiento con textos largos, columnas ocultas, ediciones sucesivas y búsquedas al alcanzar el límite de la caché.
 

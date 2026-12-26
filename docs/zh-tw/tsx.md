@@ -91,7 +91,7 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 按原始順序搜尋一到兩個字元時，背景執行緒會檢查每一列，只為首批符合條件的資料建立完整的顯示列。[短字串搜尋測試](../../format/README.md#measuring-short-searches)會比較啟用與停用文字快取時的搜尋延遲和程序私有記憶體用量。快取預設關閉。
 
-[快取策略比較](../../format/README.md#comparing-cache-policies)會測試首次搜尋就建立、第二次搜尋才建立，以及由 `auto` 根據資料列數、轉小寫後的文字大小與兩次編輯之間的查詢次數決定何時建立快取。
+[快取策略比較](../../format/README.md#comparing-cache-policies)會測試首次搜尋就建立、第二次搜尋才建立，以及由 `auto` 根據資料列數、轉小寫後的文字大小與快取容量上限決定何時建立快取。
 
 [短字串搜尋壓力測試](../../format/README.md#stress-testing-short-searches)涵蓋長文字、隱藏欄位、連續編輯，以及快取超出上限後的逐列掃描。
 
