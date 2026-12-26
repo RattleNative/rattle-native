@@ -244,14 +244,14 @@ impl History {
 
     // Read the committed side of the cursor. A paste anchor can be a no-op,
     // and a single row may have several changed cells.
-    pub fn changed_ids(&self, undo: bool, batch: bool) -> Option<Vec<usize>> {
+    // Merge into the pending set now, while the entry is still in history.
+    pub fn changed_ids(&self, undo: bool, batch: bool, mut ids: Vec<usize>) -> Option<Vec<usize>> {
         let entry = self.entries.get(if undo { self.cursor } else { self.cursor.checked_sub(1)? })?;
         if !batch && entry.changes.len() != 1 { return None; }
-        let mut ids = Vec::new();
         for change in &entry.changes {
             let id = change.id as usize;
             if !ids.contains(&id) {
-                if ids.len() == 32 { return None; }
+                if ids.len() == super::PATCH_ROWS { return None; }
                 ids.push(id);
             }
         }

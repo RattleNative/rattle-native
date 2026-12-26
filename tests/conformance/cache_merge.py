@@ -33,20 +33,24 @@ def check_store(path, original, expected, version):
             assert {str(i) for i, in ids} == {r[0] for r in expected if term in r[1]}, term
 
 
-def cache_event(lines, patch, reserved):
+def cache_event(lines, patch, reserved, policy="adaptive"):
     tags = [line for line in lines if line.startswith("text ")]
     if patch is None:
-        assert len(tags) == 2 and tags[0] == "text adaptive chunked", lines
+        if policy == "adaptive":
+            assert tags and tags.pop(0) == "text adaptive chunked", lines
+        assert len(tags) == 1, lines
+        detail = tags[0]
         prefix = "text cache built 100000 "
         action = "build"
     else:
         rows, blocks = patch
         assert reserved and len(tags) == 3 and tags[0] == f"text blocks patched {rows} {blocks}", lines
         assert tags[2] == "text cache hit 100000", lines
+        detail = tags[1]
         prefix = "text patch applied 100000 "
         action = "patch"
-    assert tags[1].startswith(prefix), lines
-    value = int(tags[1][len(prefix):])
+    assert detail.startswith(prefix), lines
+    value = int(detail[len(prefix):])
     assert 0 < value <= LIMIT
     return action, value
 
@@ -55,8 +59,8 @@ def titled(row, title):
     return row[0], title, row[2], row[3]
 
 
-def exercise(run, source, exe, log, case, original, total, merged):
-    with producer(run, source, exe, log, "adaptive") as (view, reader):
+def exercise(run, source, exe, log, case, original, total, merged, policy, check):
+    with producer(run, source, exe, log, policy) as (view, reader):
         initial, huge = process_kib(view.proc.pid)
         edit = Path(view.proc.args[3]) / "table/books.sqlite3"
         version = (run / "index-format.txt").read_text().strip()
@@ -88,7 +92,11 @@ def exercise(run, source, exe, log, case, original, total, merged):
             else:
                 selected = [r for r in expected if "青" in r[1]]
                 sample, lines = query(name, "青", selected)
-            action, reserved = cache_event(lines, patch if merged or commits == 1 else None, reserved)
+            if check:
+                events = [line.split()[1] for line in lines if line.startswith("reader ")]
+                assert events == (["closing", "closed", "open"] if commits else ["open"]), lines
+            expected_patch = patch if merged or commits == 1 else None
+            action, reserved = cache_event(lines, expected_patch, reserved, policy)
             private, h = process_kib(view.proc.pid)
             if commits:
                 check_store(edit, original, expected, version)
@@ -215,8 +223,9 @@ def compare(run, source, case, args, out, writer):
             log = out / f"{case}-{trial}-{name}.log"
             merged = name == "merged"
             exe = args.candidate if merged else args.observer
+            policy = "adaptive" if merged else args.control
             start, idle = cpu()
-            samples = list(exercise(run, source, exe, log, case, original, total, merged))
+            samples = list(exercise(run, source, exe, log, case, original, total, merged, policy, args.check))
             end, rest = cpu()
             busy = round(100 * (1 - (rest - idle) / max(1, end - start)), 2)
             if args.check:
@@ -239,7 +248,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
     parser.add_argument("observer", type=Path)
-    parser.add_argument("candidate", type=Path)
+    parser.add_argument("candidate", type=Path, nargs="?",
+                        help="compare this adaptive build with a pre-merge adaptive observer")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rounds", type=int, default=6)
     mode.add_argument("--check", action="store_true", help="one pair using the SQLite reader probes")
@@ -250,11 +260,15 @@ def main():
         parser.error("expected an even number of rounds from 2 to 50")
     signal.signal(signal.SIGALRM, timeout)
     run = args.fixtures.resolve()
-    args.observer, args.candidate = args.observer.resolve(), args.candidate.resolve()
+    # One executable compares policies on the same block-capable fixture.
+    # Keep the two-executable comparison for historical measurements.
+    args.control = "adaptive" if args.candidate else "chunked"
+    args.observer = args.observer.resolve()
+    args.candidate = args.candidate.resolve() if args.candidate else args.observer
     books = run / "viewer/table/books.sqlite3"
     out = Path(tempfile.mkdtemp(prefix="merge.", dir=run))
     print("Merge evidence:", out, flush=True)
-    summary = dict(books=digest(books), observer=digest(args.observer), candidate=digest(args.candidate),
+    summary = dict(books=digest(books), control=args.control, observer=digest(args.observer), candidate=digest(args.candidate),
                    sqlite=sqlite3.sqlite_version, rounds=args.rounds, reader_check=args.check, workloads={})
     with (out / "events.csv").open("w", newline="") as stream, tempfile.TemporaryDirectory(dir=out) as tmp:
         fault = Path(tmp) / "fault.sqlite3"

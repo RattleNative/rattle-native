@@ -5,6 +5,12 @@ from cache_merge import LIMIT, cache_event
 
 
 class CacheMerge(unittest.TestCase):
+    def test_same_binary_control_has_no_adaptive_layout_tag(self):
+        built = ["text cache built 100000 3204403"]
+        self.assertEqual(cache_event(built, None, 0, "chunked"), ("build", 3204403))
+        with self.assertRaises(AssertionError):
+            cache_event(["text adaptive chunked"] + built, None, 0, "chunked")
+
     def test_repeated_rows_and_block_counts(self):
         tail = ["text patch applied 100000 3204403", "text cache hit 100000"]
         tags = ["text blocks patched 32 1"] + tail

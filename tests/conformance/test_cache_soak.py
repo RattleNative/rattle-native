@@ -17,8 +17,8 @@ class BufferComparison(unittest.TestCase):
             for slot, name in enumerate(("baseline-1", "candidate-1", "candidate-2", "baseline-2")):
                 for i in range(15):
                     cycle, phase = divmod(i - 1, 7)
-                    block = 6 if shape == "mixed" else 4
-                    action = {block: "blocks", 5: "retired"}.get(phase, "flat")
+                    actions = {5: "fts-patch", 6: "hit"} if shape == "mixed" else {4: "blocks", 5: "retired"}
+                    action = actions.get(phase, "flat")
                     self.rows.append([shape, name, cycle + 1, i, phase, action, 1, 100,
                                       1000 * slot + i, i / 2])
 

@@ -1,5 +1,6 @@
 """Exercise cache retirement and reuse in long-lived synthetic Book sessions."""
 import argparse
+from contextlib import closing
 import csv
 import json
 from itertools import groupby
@@ -17,10 +18,20 @@ from table_filter import measure, process_kib, producer
 from table_paging import cpu, digest, timeout
 
 
+def boundary_rows(path):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        return [tuple(map(str, row)) for row in db.execute(
+            "SELECT id,f2_title,f0_author,f1_pages FROM records ORDER BY position LIMIT 32 OFFSET 1")]
+
+
 def exercise(work, source, exe, log, shape, policy, hits, cycles, writer, session):
     adaptive = policy == "adaptive"
     mixed = shape == "mixed"
     baseline = "blocks" if mixed and adaptive else "flat"
+    if not mixed:
+        # After shrinking row zero, Bo selects rows 1..16383. Pasting into
+        # the first 32 gives an independent 33rd ID when we undo the shrink.
+        others = boundary_rows(source)
     memory = []
     with producer(work, source, exe, log, policy) as (view, reader):
         pid = view.proc.pid
@@ -36,11 +47,12 @@ def exercise(work, source, exe, log, shape, policy, hits, cycles, writer, sessio
             assert notice in frame, frame
             commits += 1
 
-        def query(phase, term, expected, action):
+        def query(phase, term, expected, action, count=None):
             nonlocal reserved, snapshot
+            count = len(expected) if count is None else count
             view.send("tab", "edit select")
             sample, lines = measure(view, reader, phase, ["edit commit " + term, "edit submit"],
-                                    len(expected), expected[:8], action in ("fts", "retired"))
+                                    count, expected[:8], action in ("fts", "retired", "fts-patch"))
             # Commits retire the old reader on the next request. There is
             # one replacement even when multiple commits preceded the query.
             events = [line.split() for line in lines if line.startswith("reader ")]
@@ -51,20 +63,25 @@ def exercise(work, source, exe, log, shape, policy, hits, cycles, writer, sessio
             closed = next((int(e[4]) for e in events if e[1] == "closed"), None)
             snapshot = commits
             tags = [line for line in lines if line.startswith("text ")]
-            if action in ("blocks", "flat", "patch"):
-                if action == "patch":
+            if action in ("blocks", "flat", "patch", "fts-patch"):
+                patch = action in ("patch", "fts-patch")
+                if patch:
                     assert tags[:1] == ["text blocks patched 32 16"], lines
-                    assert tags[-1:] == ["text cache hit 16384"], lines
-                    tags = tags[1:-1]
+                    tags = tags[1:]
+                    if action == "patch":
+                        assert tags[-1:] == ["text cache hit 16384"], lines
+                        tags = tags[:-1]
                 elif adaptive:
                     layout = "chunked" if action == "blocks" else "flat"
                     assert tags[:1] == ["text adaptive " + layout], lines
                     tags = tags[1:]
                 tag, = tags
-                prefix = "text patch applied" if action == "patch" else "text cache built"
+                prefix = "text patch applied" if patch else "text cache built"
                 assert tag.startswith(prefix + " 16384 "), lines
                 reserved = int(tag.split()[-1])
                 assert 0 < reserved <= LIMIT
+            elif action == "hit":
+                assert reserved and tags == ["text cache hit 16384"], lines
             elif action in ("budget", "defer"):
                 size = 8060931 if action == "budget" else 8060928
                 assert tags == [f"text auto {action} 16384 {size}"], lines
@@ -75,9 +92,9 @@ def exercise(work, source, exe, log, shape, policy, hits, cycles, writer, sessio
                     # Paired commits force a new reader. FTS5 does not build text storage.
                     reserved = 0
             private, huge = process_kib(pid)
-            writer.writerow([shape, policy, cycle, commits, phase, action, len(expected),
+            writer.writerow([shape, policy, cycle, commits, phase, action, count,
                              reserved, private, huge, closed, session, sample["cpu_ms"]])
-            if phase == "rebuild":
+            if phase == "resume":
                 memory.append(private)
 
         query("cold", "星", hits, baseline)
@@ -116,20 +133,21 @@ def exercise(work, source, exe, log, shape, policy, hits, cycles, writer, sessio
                 query("undo", "河", hits, "flat")
                 view.send("press 200,180", "release 200,180", "edit commit 青0")
                 write("edit submit", "Saved")
-                query("shrink", "青", [(key, "青0", author, pages)], "blocks" if adaptive else "flat")
-                write("history undo", "Undone")
+                query("shrink", "Bo", others, "blocks" if adaptive else "flat", count=16383)
 
-            # No search between these commits. Even a patchable cache must
-            # retire before a new reader handles the FTS5 request.
+            # FTS5 opens exactly one replacement. Only the mixed adaptive
+            # session can retain its blocks across these transactions.
             if mixed:
                 write("history undo", "Undone")
                 write("history redo", "Redone")
-                query("retire", f"青禾{batch}", rows, "retired")
+                query("retire", f"青禾{batch}", rows, "fts-patch" if adaptive else "retired")
             else:
-                write("history redo", "Redone")
+                write(paste_command(view, reader, list(changes(others, 0, True))), "Pasted")
+                write("history undo", "Undone")
                 write("history undo", "Undone")
                 query("retire", "Book 000001", hits[:1], "retired")
-            query("rebuild", "星", previous, baseline)
+                assert boundary_rows(edit) == others
+            query("resume", "星", previous, "hit" if mixed and adaptive else baseline)
             check_store(edit, previous, batch)
 
     # Fixture copy, cold search, then four reader replacements per cycle.
@@ -171,10 +189,11 @@ def compare_buffers(path, cycles):
                 else:
                     for actual, expected in zip(events, reference):
                         assert actual == expected, (key, actual, expected)
-                # The boundary case builds blocks on shrink, then returns to flat.
+                # Mixed sessions retain patched blocks through the indexed
+                # query. Boundary sessions build blocks on shrink only.
                 last = rows[-7 * window:]
-                block = [r for r in last if r["action"] == "blocks"]
-                retired = [r for r in last if r["action"] == "retired"]
+                block = [r for r in last if r["action"] == ("hit" if shape == "mixed" else "blocks")]
+                retired = [r for r in last if r["action"] == ("fts-patch" if shape == "mixed" else "retired")]
                 assert len(block) == len(retired) == window, key
                 results[f"{shape}/{name}"] = dict(
                     block_kib=statistics.median(int(r["private_kib"]) for r in block),

@@ -214,7 +214,7 @@ The asynchronous software table recognizes five experimental settings. Choose on
 | `auto` | Build on the first eligible search when the estimated size qualifies and fits the budget. |
 | `incremental` | Use the `auto` thresholds and try to update an existing cache after one committed cell change. |
 | `chunked` | Store text in blocks of 256 source rows. Try to patch one committed transaction affecting up to 32 rows. |
-| `adaptive` | Prefer blocks when the estimate fits, then try flat storage. Scan without caching if neither fits. |
+| `adaptive` | Prefer blocks and combine changes to up to 32 distinct rows across commits. Fall back to flat storage or a scan if needed. |
 
 Only eligible short searches count. An interrupted or failed scan cannot advance `second`. Under `auto`, a table qualifies at 16,384 rows or 1 MiB of lowercase UTF-8 text, whichever comes first. Both thresholds are experimental. On a fresh reader the worker counts the source rows and samples up to 64 in source order. It estimates the text size after lowercasing and budgets for ID and offset pairs in groups of 4,096 rows plus up to 65,535 spare text bytes.
 
@@ -333,7 +333,7 @@ The temporary string is separate from the 8 MiB retained cache budget. Its lifet
 
 If neither estimate fits, the worker measures the full snapshot while answering the search. A qualifying layout can then be built on the next eligible search. If an underestimated block build runs out of space, the worker drops it and completes the scan. It schedules one flat build on the next eligible search if the measured text fits. The worker never needs both layouts in memory at once.
 
-Block updates follow the same validation and rollback rules as `chunked`. After a commit to a flat snapshot the worker makes a fresh choice on the next eligible search. Two commits without an intervening search also require a fresh choice. These rules apply only to the worker's in-memory cache.
+Block updates follow the same validation and rollback rules as `chunked`. Between reader requests, `adaptive` [combines up to 32 distinct row IDs](#combining-committed-row-ids) across commits. A flat snapshot still requires a fresh choice on the next eligible search after a commit. These rules apply only to the worker's in-memory cache.
 
 #### Comparing batch cache policies
 
@@ -344,7 +344,7 @@ nice -n 19 python3 -BI tests/conformance/cache_compare.py "$run" "$run/filter-ti
 nice -n 19 python3 -BI tests/conformance/cache_compare.py "$run" "$run/filter-timing/desktop" --adaptive --rounds 6
 ```
 
-The `wide-blocks` fixture fills one block with exactly 128 KiB, exceeds that size in the next block and ends with a single-row block. Searches locate a row beyond the temporary buffer boundary before and after edits and check the final row. Whenever both policies build blocks, the driver compares the cache action and reserved bytes for every search under `adaptive` and `chunked`. The [reader check](#measuring-sqlite-reader-memory) also compares these values on 100,000 rows for single edits, dense pastes and scattered pastes.
+The `wide-blocks` fixture fills one block with exactly 128 KiB, exceeds that size in the next block and ends with a single-row block. Searches locate a row beyond the temporary buffer boundary before and after edits and check the final row. When both policies build blocks, the driver requires identical cache actions and reserved bytes until the paired commits. It checks each policy’s response to the pair and requires the subsequent actions to agree. Reusing blocks can leave different spare capacity than rebuilding them. The [reader check](#measuring-sqlite-reader-memory) also compares these values on 100,000 rows for single edits, dense pastes and scattered pastes.
 
 The driver reuses the `long`, `split` and `expanded` fixtures. The `mixed` fixture adds six hidden fields with variable-length text, multiple scripts and a character that expands during lowercasing. Four more fixtures vary the source row count and the normalized UTF-8 length of each row independently. The following outcomes apply to the current 64-bit layout with an 8 MiB cache budget.
 
@@ -357,13 +357,13 @@ The driver reuses the `long`, `split` and `expanded` fixtures. The `mixed` fixtu
 
 For 16,384 rows of 492 bytes, `auto` allows 262,144 bytes for row entries and 65,535 spare text bytes. The total is one byte below the cap. The 64 blocks in `chunked` each need a 24-byte string header and an allowance of 1,023 spare bytes. That estimate exceeds the cap by 1,472 bytes. Adding one row to the 491-byte case reserves another 4,096 entries in `auto`, while `chunked` needs just one more entry and one more block. A scan in this table means the reader declined to build after measuring the snapshot.
 
-Each session filters on hidden text, pastes changes into 32 rows across 16 blocks, undoes and redoes the paste, then issues another undo and redo without an intervening search. The next search must start fresh. A second paste replaces the first set of titles. Independent SQLite and FTS5 reads check all edited rows, including those outside the viewport. The fixed-width fixtures keep normalized lengths constant through these edits.
+Each session filters on hidden text, pastes changes into 32 rows across 16 blocks, undoes and redoes the paste, then issues another undo and redo without an intervening search. Only `adaptive` can reuse cached blocks for the next search. A second paste replaces the first set of titles. Independent SQLite and FTS5 reads check all edited rows, including those outside the viewport. The fixed-width fixtures keep normalized lengths constant through these edits.
 
 In `summary.json`, `cold_ms` and `warm_ms` cover the first two short searches. `combined_ms` sums the time for the first paste, undo, redo and replacement paste, including the first short search after each write. It excludes selection, FTS5 checks, the paired commits and window presentation. `cold_kib` and `final_kib` report private memory growth from the first frame. Check `busy_pct` and `huge_delta_kib` in `events.csv` before interpreting differences.
 
 #### Row length distributions
 
-The [distribution experiment](../tests/conformance/cache_distribution.py) compares two existing policies on synthetic inputs that fit both layouts. Each session uses a fixed policy. `auto` builds a flat buffer and rebuilds it after changes. `adaptive` builds blocks and patches single transactions. The length rules below run offline on the initial snapshot. They do not change the runtime or measure the cost of sampling in SQLite.
+The [distribution experiment](../tests/conformance/cache_distribution.py) compares two existing policies on synthetic inputs that fit both layouts. Each session uses a fixed policy. `auto` builds a flat buffer and rebuilds it after changes. `adaptive` builds blocks and patches the affected rows across transactions. The length rules below run offline on the initial snapshot. They do not change the runtime or measure the cost of sampling in SQLite.
 
 ```sh
 nice -n 19 python3 -BI tests/conformance/cache_distribution.py "$run" "$run/filter-timing/desktop" --rounds 8
@@ -395,7 +395,7 @@ A [separate regression](../tests/conformance/software_async.py) exercises a case
 
 The [activity experiment](../tests/conformance/cache_activity.py) asks whether waiting for evidence of batch edits saves memory or search time. Each worker starts with an empty cache. The controls use `incremental` (flat) and `adaptive` (blocks on both fixtures). The [test-only patch](../tests/conformance/cache_activity.patch) changes a copy of the worker in the regression directory. The driver labels this third build `sticky`. It has no public setting.
 
-The prototype starts flat and can patch one row. When the worker first receives multiple changed IDs from one committed transaction, it discards the flat buffer and uses `adaptive` for the rest of that session. It sees only the changes available when a request starts. Two commits before a search force a fresh reader and rebuild without supplying row IDs. A quiet period never switches the worker back to flat.
+The prototype starts flat and can patch one row. When the worker first receives multiple distinct changed IDs, it discards the flat buffer and uses `adaptive` for the rest of that session. It sees only the changes available when a request starts. After promotion the worker uses the same bounded merging as `adaptive`. A quiet period never switches the worker back to flat.
 
 Each session runs 16 short searches on a private copy. The compact fixture has 100,000 rows and one hidden field. The mixed fixture has 16,384 rows and six hidden fields. Both fit either layout within 8 MiB. A paste changes 32 rows across 16 blocks.
 
@@ -404,7 +404,7 @@ Each session runs 16 short searches on a private copy. The compact fixture has 1
 | Read-only | Search hidden text throughout. | 0 / 0 / 0 |
 | Occasional | Save one cell, undo and redo with four reads between writes. | 0 / 0 / 0 |
 | Dense | Paste two batches and exercise undo and redo for ten transactions in total. | 10 / 0 / 1 |
-| Transition | Save one cell, undo, paste, read eight times, then pair undo and redo before the next search. Finish with separate undo and redo searches. | 4 / 1 / 2 |
+| Transition | Save one cell, undo, paste, read eight times, then pair undo and redo before the next search. Finish with separate undo and redo searches. | 4 / 0 / 1 |
 
 The headless regression checks the cache trace, visible rows, result counts, SQLite records, FTS5 postings and reader lifetimes. It imposes no timing thresholds. To measure without SQLite lifetime probes, use the paged evidence directory from `tests/conformance/run.sh --regression` and the same Rattle toolchain.
 
@@ -420,9 +420,11 @@ Each group of six rounds uses all six policy orders. In `summary.json`, `searche
 
 #### Combining committed row IDs
 
-The [merge experiment](../tests/conformance/cache_merge.py) compares the current `adaptive` worker with a [test-only patch](../tests/conformance/cache_merge.patch) on a separate copy of the software viewer. Both use a synthetic table of 100,000 books. Neither the runtime defaults nor the database format change.
+With `RTN_TABLE_TEXT_CACHE=adaptive`, the software table collects up to 32 distinct changed row IDs across successful commits, including undo and redo. A repeated ID takes one slot. A no-op or rollback leaves earlier IDs intact. On the next request the worker closes the previous SQLite reader, opens a new one and patches existing blocks from the latest committed values. This also works when an FTS5 request comes first. Transactions and history entries stay separate.
 
-The control drops the cache when two transactions commit before the next reader request. The prototype keeps up to 32 distinct changed row IDs across successful commits, including undo and redo. It still retires the old SQLite reader. The new reader patches each affected row from its latest committed value. A 33rd ID forces a reload even if another transaction undoes that edit before the reader opens. A later request can patch the rebuilt cache again.
+A 33rd distinct ID forces a reload even if the next transaction undoes that edit. The next eligible search can build a new cache. If patching exceeds the 8 MiB budget, the worker discards every partial change and falls back to normal admission and scanning. Canceling a search after patching discards its reply. A later edit can still update the fully checked cache. The UI rejects a completed reply if its SQLite snapshot has changed.
+
+The [multi-commit driver](../tests/conformance/cache_merge.py) compares `chunked` and `adaptive` on separate copies of the same synthetic 100,000-row Book table. Both policies use blocks on this fixture. The `chunked` control drops the cache after two commits without an intervening request. The default remains off.
 
 | Workload | What the test checks |
 | --- | --- |
@@ -432,14 +434,11 @@ The control drops the cache when two transactions commit before the next reader 
 
 The headless regression runs one pair per workload with SQLite reader probes. It also makes 34 saves to two rows without another reader request, then checks that the first ID survives eviction from the 32-entry undo history. An FTS5 query opens the new reader before a short search checks reuse. A term unique to the final version disappears after 32 undos and returns after 32 redos.
 
-For timing, use the paged evidence directory from `tests/conformance/run.sh --regression` and the same Rattle toolchain. The two staged experiments start from independent copies.
+Use the paged evidence directory from `tests/conformance/run.sh --regression`. The first command checks reader lifetimes. The second measures the same workload without reader probes. To compare revisions, supply the older observer before the current one. The older executable must implement `adaptive` with a reload after two commits.
 
 ```sh
-trial=$(mktemp -d "$run/merge-timing.XXXXXX")
-cp -R "$run/merge-reader/src" "$trial/"
-runtime/rattle/platform/linux/link.sh "$trial" src/main.rt paging "$PWD/tests/conformance/table_filter.c" --queries
-cmp "$trial/desktop.object" "$run/merge-reader/desktop.object"
-nice -n 19 python3 -BI tests/conformance/cache_merge.py "$run" "$run/filter-trace/desktop" "$trial/desktop" --rounds 8
+python3 -BI tests/conformance/cache_merge.py "$run" "$run/reader-test/desktop" --check
+nice -n 19 python3 -BI tests/conformance/cache_merge.py "$run" "$run/filter-trace/desktop" --rounds 8
 ```
 
 Each pair alternates which worker runs first. In `summary.json`, `searches_ms` is the median total for three short searches per session, each immediately following multiple commits. This includes reader replacement and cache maintenance. It excludes writes, single-commit searches, verification queries and window presentation. `rebuilds` excludes the initial build. `patches` counts all successful patches, including single commits. Inspect `events.csv` for individual times, reserved bytes, private memory growth and host load. The regression has no speed thresholds.
@@ -454,11 +453,11 @@ nice -n 19 python3 -BI tests/conformance/cache_soak.py "$run" "$run/reader-test/
 
 The mixed layout alternates two sets of titles and numbers in a 32-row paste. It checks the previous and replacement rows with undo, redo, short searches and FTS5. After 32 pastes, further cycles exercise history eviction. The boundary layout starts with 16,384 rows of 492 normalized bytes each. Growing a title forces a scan. Undo restores eligibility for flat storage. Shortening a title in the sampled prefix lets `adaptive` build blocks.
 
-Both layouts also commit multiple changes without searching. The next FTS5 request must replace the reader without building a text cache. A short search then rebuilds it. Each cycle requires four new readers. The test checks their order and the final close. The headless regression runs two cycles per session with `--check`. It has no time or memory trend thresholds.
+Both layouts commit multiple changes before an FTS5 request replaces the reader. On the mixed layout, the paired undo and redo touch the same 32 rows. The `adaptive` worker patches them during the FTS5 request and the next short search hits the cache. On the boundary layout the worker pastes into 32 other rows, undoes the paste and undoes the earlier title change. These 33 distinct IDs force a reload. The next short search rebuilds flat storage. Each cycle requires four new readers. The test checks their order and the final close. The headless regression runs two cycles per session with `--check`. It has no time or memory trend thresholds.
 
-Compare the same phase across cycles in `events.csv`. At `retire`, the old reader has closed and the replacement has only served FTS5. At `rebuild`, the replacement holds a text cache. The driver tracks cache capacity in bytes from the observed cache events and reader transitions. `sqlite_after_close_bytes` samples SQLite allocations across the process immediately after closing a reader. The writer can still hold pages. `private_kib` includes memory retained by the allocator, and `huge_kib` reports Linux anonymous huge pages when available. These measurements overlap.
+Compare the same phase across cycles in `events.csv`. At `retire`, the old reader has closed and the replacement has only served FTS5. At `resume`, the replacement has served a short search using the patched cache or a fresh build. The driver tracks cache capacity in bytes from the observed cache events and reader transitions. `sqlite_after_close_bytes` samples SQLite allocations across the process immediately after closing a reader. The writer can still hold pages. `private_kib` includes memory retained by the allocator, and `huge_kib` reports Linux anonymous huge pages when available. These measurements overlap.
 
-In `summary.json`, `first_kib` and `last_kib` compare median private memory after rebuilding over the first and last 16 cycles, or half the session for shorter runs. `max_kib` is the largest sample at that phase. A stable retained allocation can be reused. These samples alone cannot prove that every allocation was freed.
+In `summary.json`, `first_kib` and `last_kib` compare median private memory at `resume` over the first and last 16 cycles, or half the session for shorter runs. `max_kib` is the largest sample at that phase. A stable retained allocation can be reused. These samples alone cannot prove that every allocation was freed.
 
 To isolate changes in how the worker allocates buffers, pass a second SQLite reader probe with `--baseline`. Both executables must support `adaptive` and report the same cache events. Use the same compiler and SQLite library for both builds. For example, save the original probe as `$baseline` before building the candidate.
 
@@ -468,7 +467,7 @@ nice -n 19 python3 -BI tests/conformance/cache_soak.py "$run" "$run/reader-test/
 
 For each layout the driver starts four independent `adaptive` sessions in the order baseline, candidate, candidate, baseline. It checks the sequence of commits, phases, cache decisions, match counts and reserved bytes against the first session, including warmup. Use this comparison only when the cache layout and capacity rules should stay the same. Both executable digests appear in `summary.json`. Use `--check` for a two-cycle smoke test.
 
-Compare `block_kib` and `retired_kib` across builds over the same final window as `last_kib`. The block build occurs at `rebuild` for mixed fields and at `shrink` for the boundary layout, which returns to flat storage at `rebuild`. The median `block_cpu_ms` covers the worker query that builds the blocks, including the SQLite scan. It excludes reader setup and window presentation. Review `busy_pct` and both execution orders before interpreting differences. Memory and CPU observations have no pass thresholds.
+Compare `block_kib` and `retired_kib` across builds over the same final window as `last_kib`. The mixed layout samples a block cache hit at `resume`. The boundary layout samples a block build at `shrink` and returns to flat storage at `resume`. The median `block_cpu_ms` covers the sampled worker query. It excludes reader setup, patching and window presentation. Review `busy_pct` and both execution orders before interpreting differences. Memory and CPU observations have no pass thresholds.
 
 ### Profiling sorted SQLite pages
 

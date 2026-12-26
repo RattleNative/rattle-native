@@ -34,7 +34,8 @@ struct Request {
 
 type Reply = Checked<(Block<Record>, Option<u64>)>;
 
-// At most one committed transaction may bridge two reader snapshots.
+// Rows owns the IDs needed to refresh the next snapshot. Reload stays
+// latched until a request consumes it, even if more commits arrive.
 enum Reopen { Keep, Reload, Rows(Vec<usize>) }
 
 struct Mailbox {
@@ -110,17 +111,22 @@ impl Search {
     }
 
     pub fn committed(&self, history: &crate::sqlite::write::History, undo: bool, paste: bool) {
-        let ids = match std::env::var("RTN_TABLE_TEXT_CACHE").as_deref() {
-            Ok("incremental") if paste => None,
-            Ok("incremental") => history.changed_ids(undo, false),
-            Ok("chunked") | Ok("adaptive") => history.changed_ids(undo, true),
+        let (batch, merge) = match std::env::var("RTN_TABLE_TEXT_CACHE").as_deref() {
+            Ok("incremental") => (false, false),
+            Ok("chunked") => (true, false),
+            Ok("adaptive") => (true, true),
             _ => return,
         };
         let mut state = self.state.lock().unwrap();
-        state.reopen = match (&state.reopen, ids) {
-            (Reopen::Keep, Some(ids)) => Reopen::Rows(ids),
-            _ => Reopen::Reload,
+        let pending = match std::mem::replace(&mut state.reopen, Reopen::Reload) {
+            Reopen::Keep => Vec::new(),
+            Reopen::Rows(ids) if merge => ids,
+            _ => return,
         };
+        if paste && !batch { return; }
+        if let Some(ids) = history.changed_ids(undo, batch, pending) {
+            state.reopen = Reopen::Rows(ids);
+        }
     }
 
     // The session uses SQLite's rollback journal. Retire even a cancelled

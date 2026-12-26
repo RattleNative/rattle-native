@@ -140,9 +140,9 @@ def exercise(work, db, exe, log, shape, policy, hits, total, *, size=None):
             yield query(case + "-fts", "青禾0", rows, "fts")
             check_store(edit, rows + hits[32:] if rows else hits, 0 if rows else None)
 
-        # Two commits without a search invalidate even a patchable snapshot.
+        # Only adaptive can transfer blocks across both commits.
         elapsed = submit("history undo", "Undone") + submit("history redo", "Redone")
-        yield query("paired", "星", first + hits[32:], fresh, elapsed)
+        yield query("paired", "星", first + hits[32:], updated if policy == "adaptive" else fresh, elapsed)
         elapsed = submit(paste_command(view, reader, second), "Pasted")
         yield query("replace", "青", second, updated, elapsed)
         yield query("old-fts", "青禾0", [], "fts")
@@ -213,7 +213,18 @@ def main():
                             cold_kib=samples[0]["growth_kib"], final_kib=samples[-1]["growth_kib"],
                             reserved=max(x["reserved"] for x in samples)))
                     if "adaptive" in block_traces and block_traces["chunked"][0][1] == "built":
-                        assert block_traces["adaptive"] == block_traces["chunked"], (shape, block_traces)
+                        # Require equal capacities up to the first diverging
+                        # operation. Rebuilding can change the spare capacity.
+                        diverged = False
+                        for chunk, merged in zip(block_traces["chunked"], block_traces["adaptive"], strict=True):
+                            if chunk[0] == "paired":
+                                assert chunk[1] == "built" and merged[:2] == ("paired", "patch")
+                                diverged = True
+                            elif not diverged:
+                                assert chunk == merged, (shape, chunk, merged)
+                            else:
+                                assert chunk[:2] == merged[:2], (shape, chunk, merged)
+                        assert diverged
                 assert digest(source) == original
                 for policy, group in groups.items():
                     summary["workloads"][f"{shape}/{policy}"] = {

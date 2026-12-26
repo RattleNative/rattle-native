@@ -10,7 +10,7 @@ class CacheActivity(unittest.TestCase):
         self.assertEqual([layout for _, layout, _, _ in rows], ["flat"] * 4 + ["blocks"] * 12)
         self.assertEqual([action for _, _, action, _ in rows],
                          ["built", "patch", "patch", "hit", "built"] +
-                         ["hit"] * 8 + ["built", "patch", "patch"])
+                         ["hit"] * 8 + ["patch"] * 3)
         self.assertEqual(rows[13][:2], ("paired", "blocks"))
 
     def test_rebuilds_exclude_cold_start(self):
@@ -19,7 +19,7 @@ class CacheActivity(unittest.TestCase):
                 ("read-only", [(0, 0, 0)] * 3),
                 ("occasional", [(0, 0, 3)] * 3),
                 ("dense", [(0, 10, 0), (0, 0, 10), (1, 1, 9)]),
-                ("transition", [(0, 4, 2), (0, 1, 5), (1, 2, 4)])]:
+                ("transition", [(0, 4, 2), (0, 0, 6), (1, 1, 5)])]:
             for policy, counts in zip(POLICIES, expected, strict=True):
                 with self.subTest(session=session, policy=policy):
                     rows = [dict(case=case, layout=layout, action=action, frame_ms=1, growth_kib=0)

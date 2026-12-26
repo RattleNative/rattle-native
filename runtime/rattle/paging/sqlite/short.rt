@@ -291,7 +291,7 @@ impl Store {
     }
 
     fn patch_blocks(&mut self, blocks: &mut Storage, ids: &[usize]) -> Checked<()> {
-        if ids.is_empty() || ids.len() > 32 { return Err(INVALID); }
+        if ids.is_empty() || ids.len() > super::PATCH_ROWS { return Err(INVALID); }
         // Source positions are dense and stable for cell edits. Check the ID
         // at each position instead of scanning the entire cache for every ID.
         let mut select = "SELECT id".to_string();

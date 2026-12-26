@@ -35,8 +35,8 @@ def trace(policy, session):
     layout = "blocks" if policy == "adaptive" else "flat"
     for slot in range(16):
         event = SESSIONS[session].get(slot, "read")
-        batch = event in ("paste", "replace", "undo-batch", "redo-batch")
-        if slot == 0 or event == "paired" or (batch and layout == "flat"):
+        batch = event in ("paste", "replace", "undo-batch", "redo-batch", "paired")
+        if slot == 0 or (batch and layout == "flat"):
             action = "built"
             if batch and policy == "sticky":
                 layout = "blocks"

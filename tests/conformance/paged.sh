@@ -104,17 +104,15 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
     sha256sum tests/conformance/reader_memory.c "$run/reader-test/desktop" >>"$run/versions.txt"
     python3 -I tests/conformance/cache_batch.py "$run" "$run/reader-test/desktop" --check-readers | tee -a "$run/results.txt"
     python3 -I tests/conformance/cache_distribution.py "$run" "$run/reader-test/desktop" --check | tee -a "$run/results.txt"
-    # Start each experiment from an independent copy of the unchanged worker.
-    for experiment in activity merge; do
-        trial="$run/$experiment-reader"
-        driver="tests/conformance/cache_$experiment"
-        mkdir "$trial"
-        cp -R "$run/soft/src" "$trial/"
-        git apply --no-index --directory="${trial#"$PWD"/}" "$driver.patch"
-        runtime/rattle/platform/linux/link.sh "$trial" src/main.rt paging "$PWD/tests/conformance/reader_memory.c" --reader-test
-        sha256sum "$driver".{py,patch} "$trial/desktop" >>"$run/versions.txt"
-        python3 -I "$driver.py" "$run" "$run/reader-test/desktop" "$trial/desktop" --check | tee -a "$run/results.txt"
-    done
+    sha256sum tests/conformance/cache_merge.py >>"$run/versions.txt"
+    python3 -I tests/conformance/cache_merge.py "$run" "$run/reader-test/desktop" --check | tee -a "$run/results.txt"
+    # Only the activity experiment needs a modified copy of the worker.
+    mkdir "$run/activity-reader"
+    cp -R "$run/soft/src" "$run/activity-reader/"
+    git apply --no-index --directory="${run#"$PWD"/}/activity-reader" tests/conformance/cache_activity.patch
+    runtime/rattle/platform/linux/link.sh "$run/activity-reader" src/main.rt paging "$PWD/tests/conformance/reader_memory.c" --reader-test
+    sha256sum tests/conformance/cache_activity.{py,patch} "$run/activity-reader/desktop" >>"$run/versions.txt"
+    python3 -I tests/conformance/cache_activity.py "$run" "$run/reader-test/desktop" "$run/activity-reader/desktop" --check | tee -a "$run/results.txt"
     python3 -I tests/conformance/cache_soak.py "$run" "$run/reader-test/desktop" --check | tee -a "$run/results.txt"
 fi
 if [[ $mode == --edit || $mode == --regression-check ]]; then
