@@ -11,7 +11,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).parent))
-from table_filter import measure, private_kib, producer, settle
+from table_filter import measure, process_kib, producer, settle
 from table_paging import cpu, describe, digest, timeout
 
 
@@ -27,7 +27,7 @@ def exercise(run, books, exe, log, policy, shape, records):
     changed = [(key, f"青河0{i:02}" + ("İ星" if i % 2 == 0 else ""), author, pages if count == 1 else str(4000 + i))
                for i, (key, _, author, pages) in enumerate(matches[:count])]
     with producer(run, books, exe, log, policy) as (view, reader):
-        initial = private_kib(view.proc.pid)
+        initial, initial_huge = process_kib(view.proc.pid)
 
         def query(name, text, expected, action, write_ms=0):
             view.send("tab", "edit select")
@@ -50,8 +50,10 @@ def exercise(run, books, exe, log, policy, shape, records):
             if action in ("built", "patch"):
                 reserved = int(tags[0].split()[-1])
                 assert 0 < reserved <= LIMIT
+            private, huge = process_kib(view.proc.pid)
             return dict(**sample, action=action, write_ms=write_ms, reserved=reserved,
-                        growth_kib=private_kib(view.proc.pid) - initial)
+                        growth_kib=private - initial,
+                        huge_delta_kib=huge - initial_huge if huge is not None and initial_huge is not None else None)
 
         yield query("cold", term, matches, "built")
         if count == 1:
@@ -84,6 +86,16 @@ def exercise(run, books, exe, log, policy, shape, records):
         yield query("tail", "圖", expected, "hit")
 
 
+def check_readers(log):
+    # The initial read-only fixture copy and each subsequent query reader
+    # must close successfully before the next opens, including at shutdown.
+    events = [line.split() for line in log.read_text().splitlines() if line.startswith("reader ")]
+    expected = [("open", 1), ("closing", 1), ("closed", 0)] * 5
+    assert [(e[1], int(e[2])) for e in events] == expected, (log, events)
+    return dict(opens=len(events) // 3, cache_sample_max=max(int(e[3]) for e in events),
+                sqlite_peak=max(int(e[5]) for e in events))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixtures", type=Path)
@@ -91,11 +103,21 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rounds", type=int, default=6)
     mode.add_argument("--check", action="store_true", help="verify chunked storage without timing thresholds")
+    mode.add_argument("--check-readers", action="store_true", help="verify connection order with the test observer")
+    parser.add_argument("--baseline", type=Path, help="add an earlier chunked timing observer to the comparison")
     args = parser.parse_args()
+    if args.baseline and (args.check or args.check_readers):
+        parser.error("--baseline requires a timing run")
     if not 1 <= args.rounds <= 50:
         parser.error("expected 1–50 rounds")
-    rounds = 1 if args.check else args.rounds
-    policies = ["chunked"] if args.check else POLICIES
+    rounds = 1 if args.check or args.check_readers else args.rounds
+    policies = POLICIES.copy()
+    if args.check:
+        policies = ["chunked"]
+    elif args.check_readers:
+        policies = ["incremental", "chunked"]
+    elif args.baseline:
+        policies.append("previous")
     signal.signal(signal.SIGALRM, timeout)
     run, exe = args.fixtures.resolve(), args.observer.resolve()
     books = run / "viewer/table/books.sqlite3"
@@ -103,12 +125,17 @@ def main():
     print("Batch evidence:", out, flush=True)
     summary = dict(books=digest(books), observer=digest(exe), rounds=rounds, policies=policies,
                    sqlite=sqlite3.sqlite_version, workloads={})
+    if args.baseline:
+        baseline = args.baseline.resolve()
+        summary["baseline"] = digest(baseline)
+    if args.check_readers:
+        summary["readers"] = {}
     with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as db:
         records = [tuple(map(str, row)) for row in db.execute(
             "SELECT id,f2_title,f0_author,f1_pages FROM records ORDER BY position")]
     assert len(records) == 100000
     with (out / "events.csv").open("w") as stream:
-        columns = "trial shape policy busy_pct case matches action frame_ms cpu_ms write_ms reserved growth_kib"
+        columns = "trial shape policy busy_pct case matches action frame_ms cpu_ms write_ms reserved growth_kib huge_delta_kib"
         writer = csv.DictWriter(stream, fieldnames=columns.split())
         writer.writeheader()
         for shape in ["single", "dense", "scattered"]:
@@ -117,9 +144,12 @@ def main():
                 shift = trial % len(policies)
                 for policy in policies[shift:] + policies[:shift]:
                     log = out / f"{shape}-{policy}-{trial}.log"
+                    observer, setting = (baseline, "chunked") if policy == "previous" else (exe, policy)
                     tick, idle = cpu()
-                    samples = list(exercise(run, books, exe, log, policy, shape, records))
+                    samples = list(exercise(run, books, observer, log, setting, shape, records))
                     end, rest = cpu()
+                    if args.check_readers:
+                        summary["readers"][f"{shape}/{policy}"] = check_readers(log)
                     busy = round(100 * (1 - (rest - idle) / max(1, end - tick)), 2)
                     for sample in samples:
                         writer.writerow(dict(trial=trial, shape=shape, policy=policy, busy_pct=busy, **sample))
@@ -129,7 +159,9 @@ def main():
                     searches = sum(s["frame_ms"] for s in edits)
                     groups[policy].append(dict(cold_ms=samples[0]["frame_ms"], writes_ms=writes,
                                                searches_ms=searches, combined_ms=writes+searches,
+                                               cold_growth_kib=samples[0]["growth_kib"],
                                                growth_kib=edits[-1]["growth_kib"],
+                                               after_cold_kib=edits[-1]["growth_kib"] - samples[0]["growth_kib"],
                                                reserved=max(s["reserved"] for s in samples)))
             for policy, group in groups.items():
                 summary["workloads"][f"{shape}/{policy}"] = {

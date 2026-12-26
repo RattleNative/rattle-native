@@ -65,9 +65,15 @@ def settle(view, reader):
         view.send("poll")
 
 
-def private_kib(pid):
+def process_kib(pid):
     lines = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
-    return sum(int(s.split()[1]) for s in lines if s.startswith(("Private_Clean:", "Private_Dirty:")))
+    private = sum(int(s.split()[1]) for s in lines if s.startswith(("Private_Clean:", "Private_Dirty:")))
+    huge = next((int(s.split()[1]) for s in lines if s.startswith("AnonHugePages:")), None)
+    return private, huge
+
+
+def private_kib(pid):
+    return process_kib(pid)[0]
 
 
 @contextmanager

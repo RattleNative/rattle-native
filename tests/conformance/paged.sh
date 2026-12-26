@@ -95,7 +95,13 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
     # Assert policy decisions and edit invalidation without timing thresholds.
     python3 -I tests/conformance/table_cache.py "$run" "$run/filter-trace/desktop" --rounds 1 | tee -a "$run/results.txt"
     python3 -I tests/conformance/cache_stress.py "$run" "$run/filter-trace/desktop" --check | tee -a "$run/results.txt"
-    python3 -I tests/conformance/cache_batch.py "$run" "$run/filter-trace/desktop" --check | tee -a "$run/results.txt"
+    # Keep SQLite lifetime probes out of the timing executable.
+    mkdir "$run/reader-test"
+    cp -R "$run/soft/src" "$run/reader-test/"
+    runtime/rattle/platform/linux/link.sh "$run/reader-test" src/main.rt paging "$PWD/tests/conformance/reader_memory.c" --reader-test
+    cmp "$run/soft/desktop.object" "$run/reader-test/desktop.object"
+    sha256sum tests/conformance/reader_memory.c "$run/reader-test/desktop" >>"$run/versions.txt"
+    python3 -I tests/conformance/cache_batch.py "$run" "$run/reader-test/desktop" --check-readers | tee -a "$run/results.txt"
 fi
 if [[ $mode == --edit || $mode == --regression-check ]]; then
     python3 -I tests/conformance/editable.py "$run" | tee -a "$run/results.txt"
