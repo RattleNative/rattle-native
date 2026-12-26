@@ -814,6 +814,23 @@ for policy in ["chunked", "adaptive"]:
         assert "text cache hit" not in trace and "text blocks patched" not in trace
 
 
+# Each paste removes its four titles from the Bo result. The combined
+# update runs out of space and must scan all eight rows from SQLite.
+with table("adaptive-merged-full", source=near_limit, cache="adaptive") as v:
+    search(v, "Bo")
+    titles = ["青" * 119 + str(i) for i in range(8)]
+    for i in (0, 4):
+        values = "\n".join(titles[i:i + 4])
+        v.send("press 200,180", "release 200,327", f"paste {len(values.encode())}\n{values}")
+        assert "Pasted" in v.frame
+    for term in ("青", "青青"):
+        assert "1–8 of 8" in search(v, term)
+        assert [r[1] for r in v.rows()] == titles
+    trace = v.log.read_text()
+    assert trace.count("text patch discarded") == 1 and "text auto budget 16384 " in trace
+    assert "text cache hit" not in trace and "text patch applied" not in trace
+
+
 # A 24-byte prefix sample hides 493-byte rows. The single extra row
 # requires another 4,096 flat entries, while blocks still fit.
 adaptive = out / "adaptive.sqlite3"
@@ -952,6 +969,51 @@ with table("adaptive-cancel-build", "text", cache="adaptive") as v:
     trace = v.log.read_text()
     assert trace.count("text adaptive chunked") == trace.count("text cache built 100000 ") == 1
     assert trace.count("text cache hit 100000") == 1
+
+
+# Two committed titles leave the Bo result. Pause the first scan of the
+# patched snapshot, cancel it, and write again before the next search.
+with table("adaptive-cancel-merged", "text", cache="adaptive") as v:
+    search(v, "Bo")
+    for title in ["青竹0", "青竹1"]:
+        v.send("press 200,180", "release 200,180", "edit commit " + title, "edit submit")
+        assert "Saved" in v.frame
+    before = v.rows()
+    v.send("tab", "edit select", "edit commit 青", "edit submit")
+    v.wait("paused text")
+    assert "text blocks patched 2 1" in v.log.read_text()
+    v.send("clear")
+    v.wait("query discarded 2")
+    assert v.rows() == before and "query-pending" not in v.frame
+    assert "Undone" in v.send("history undo")
+    assert "1–1 of 1" in search(v, "青")
+    assert [r[1] for r in v.rows()] == ["青竹0"]
+    assert " · FTS5" in search(v, "青竹0")
+    assert "Redone" in v.send("history redo")
+    assert "1–2 of 2" in search(v, "青竹")
+    assert [r[1] for r in v.rows()] == ["青竹0", "青竹1"]
+    trace = v.log.read_text()
+    assert "query applied 2" not in trace
+    assert trace.count("text cache built ") == trace.count("text blocks patched 2 1") == 1
+    assert trace.count("text blocks patched 1 1") == 2 and trace.count("text patch applied ") == 3
+
+
+# An external commit after a successful transfer invalidates even a
+# completed reply. The UI must retain the previously displayed page.
+with table("adaptive-stale-merged", cache="adaptive") as v:
+    search(v, "Bo")
+    v.send("press 200,180", "release 200,180", "edit commit 青竹0", "edit submit")
+    assert "Saved" in v.frame
+    assert "Undone" in v.send("history undo")
+    before = v.rows()
+    v.send("tab", "edit select", "edit commit 地", "edit submit")
+    v.wait("query ready 2")
+    with closing(sqlite3.connect(out / "adaptive-stale-merged/table/books.sqlite3")) as writer:
+        writer.execute("UPDATE records SET f1_pages=999 WHERE position=0")
+        writer.commit()
+    assert "SQLite snapshot changed" in v.settle() and v.rows() == before
+    trace = v.log.read_text()
+    assert "text blocks patched 1 1" in trace and "query applied 2" not in trace
 
 
 with table("text-cancel-hit", "text", cache="1") as v:
