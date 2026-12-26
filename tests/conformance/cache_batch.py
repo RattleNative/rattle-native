@@ -19,6 +19,17 @@ POLICIES = ["auto", "incremental", "chunked"]
 LIMIT = 8 * 1024 * 1024
 
 
+def paste_command(view, reader, changed):
+    assert len(changed) == 32
+    view.send("nav down", "nav right", "extend right", "extend right")
+    for step in ["extend pagedown"] * 4 + ["extend up"]:
+        if "query-pending" in view.send(step):
+            settle(view, reader)
+    assert "32 × 3 selected" in view.frame, view.frame
+    values = "\n".join(title + "\t" + pages for _, title, _, pages in changed)
+    return f"paste {len(values.encode())}\n{values}"
+
+
 def exercise(run, books, exe, log, policy, shape, records):
     term = "地" if shape == "scattered" else "Bo"
     count = 1 if shape == "single" else 32
@@ -60,13 +71,7 @@ def exercise(run, books, exe, log, policy, shape, records):
             view.send("press 200,180", "release 200,180", "edit commit " + changed[0][1])
             command, notice = "edit submit", "Saved"
         else:
-            view.send("nav down", "nav right", "extend right", "extend right")
-            for step in ["extend pagedown"] * 4 + ["extend up"]:
-                if "query-pending" in view.send(step):
-                    settle(view, reader)
-            assert "32 × 3 selected" in view.frame, view.frame
-            values = "\n".join(title + "\t" + pages for _, title, _, pages in changed)
-            command, notice = f"paste {len(values.encode())}\n{values}", "Pasted"
+            command, notice = paste_command(view, reader, changed), "Pasted"
 
         patch = policy == "chunked" or (policy == "incremental" and count == 1)
         for name, event, status in [("save", command, notice), ("undo", "history undo", "Undone"),

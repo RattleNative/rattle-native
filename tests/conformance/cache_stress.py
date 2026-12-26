@@ -41,6 +41,19 @@ def hidden(position, shape):
 
 def fixture(run, work, shape):
     size, fields, width = SHAPES[shape]
+
+    def extend(pos, author, title):
+        text = hidden(pos, shape)
+        assert len(text.encode()) == width
+        return author, title, text.split(" ") if fields > 1 else [text]
+
+    path, hits, total = build_fixture(run, work, size, fields, extend)
+    assert (total > LIMIT) == (shape in ("overflow", "expanded"))
+    return path, hits, total
+
+
+def build_fixture(run, work, size, fields, extend):
+    """Extend the synthetic copy and rebuild its postings from the final field values."""
     source = run / "viewer/table/books.sqlite3"
     path = work / "books.sqlite3"
     names = [f"z{i:02}" for i in range(fields)]
@@ -64,11 +77,10 @@ def fixture(run, work, shape):
         db.execute("INSERT INTO rsh_fts_records(rsh_fts_records) VALUES('delete-all')")
         hits, postings = [], []
         for row in rows:
-            key, pos, _, author, pages, title = row
-            text = hidden(pos, shape)
-            parts = text.split(" ") if fields > 1 else [text]
-            assert len(parts) == fields and len(text.encode()) == width
-            db.execute(f"INSERT INTO records VALUES({slots})", (*row, *parts))
+            key, pos, done, author, pages, title = row
+            author, title, parts = extend(pos, author, title)
+            assert len(parts) == fields
+            db.execute(f"INSERT INTO records VALUES({slots})", (key, pos, done, author, pages, title, *parts))
             body = " ".join([author, title, *parts]).lower()
             postings.append((key, body))
             if "星河" in body:
@@ -77,9 +89,8 @@ def fixture(run, work, shape):
         db.execute("INSERT INTO rsh_fts_ready(source,format) VALUES('records',?)", (version.strip(),))
         db.commit()
         db.execute("VACUUM")
-    assert len(hits) == size // 128
+    assert len(hits) == (size + 127) // 128
     total = sum(len(body.encode()) for _, body in postings)
-    assert (total > LIMIT) == (shape in ("overflow", "expanded"))
     return path, hits, total
 
 
