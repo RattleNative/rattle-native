@@ -204,7 +204,7 @@ For repeated short searches, the worker can keep lowercase text in memory. This 
 RTN_TABLE_TEXT_CACHE=1 target/debug/examples/rattle-window "$run/book-demo" < "$run/book-grid.rshb"
 ```
 
-The asynchronous software table recognizes three experimental settings. Choose one for the process that launches the table.
+The asynchronous software table recognizes four experimental settings. Choose one for the process that launches the table.
 
 | `RTN_TABLE_TEXT_CACHE` | Behavior for each reader snapshot |
 | --- | --- |
@@ -212,6 +212,7 @@ The asynchronous software table recognizes three experimental settings. Choose o
 | `1` | Build during the first eligible search. Reuse from the second search onward. |
 | `second` | Complete one eligible scan without retaining text. Build during the next one and reuse from the third onward. |
 | `auto` | Build on the first eligible search when the estimated size qualifies and fits the budget. |
+| `incremental` | Use the `auto` thresholds and try to update an existing cache after one committed cell change. |
 
 Only eligible short searches count. An interrupted or failed scan cannot advance `second`. Under `auto`, a table qualifies at 16,384 rows or 1 MiB of lowercase UTF-8 text, whichever comes first. Both thresholds are experimental. On a fresh reader the worker counts the source rows and samples up to 64 in source order. It estimates the text size after lowercasing and budgets for ID and offset pairs in groups of 4,096 rows plus up to 65,535 spare text bytes.
 
@@ -221,9 +222,15 @@ With the private Wayland test dependencies installed, run `tests/conformance/tab
 
 A cache build validates every row and stores the lowercase text of all string fields, including hidden ones, with row IDs and byte offsets. Each later search scans those strings within row boundaries and fetches only the first block of matching rows from SQLite. The cache belongs to one reader snapshot. A committed edit, undo or redo discards that snapshot. A rollback leaves it usable. Canceled builds never publish partial data.
 
-Only `auto` remembers a budget miss across snapshots in the same worker. After a miss, the next reader measures during its first scan before allocating. Once a full scan confirms the data fits, subsequent readers resume sampling, even if an edit precedes the deferred build. A single search between edits no longer delays the next build.
+Both `auto` and `incremental` remember a budget miss across snapshots in the same worker. After a miss, the next reader measures during its first scan before allocating. Once a full scan confirms the data fits, subsequent readers resume sampling, even if an edit precedes the deferred build. A single search between edits no longer delays the next build.
 
 The two buffers share an 8 MiB limit per reader, including unused capacity. If they exceed the budget, the worker drops the partial cache, finishes the search and streams later queries for that snapshot. The limit excludes other process memory and temporary allocations. The experiment adds no on-disk index.
+
+#### Incremental updates after a save
+
+Set `RTN_TABLE_TEXT_CACHE=incremental` on the asynchronous software table to try this experiment. The default remains off. A successful cell edit or single-change undo or redo passes only the changed row ID to the query worker. The worker opens a fresh SQLite reader on the next request and reads that row back with all its hidden fields. It replaces the normalized text in the existing buffer. If the UTF-8 length changes, it also moves the remaining bytes and updates later offsets. Finding the ID and moving the suffix can take linear time. Opening and validating the new reader still costs time.
+
+A paste, a multi-change replay or multiple commits before the next request discard the old cache. The worker also discards it if index readiness changes, the standard fixture triggers do not match exactly, or the row cannot be patched within budget. The usual admission checks then apply. No-op saves and rolled-back transactions leave the reader intact. The UI checks its own SQLite data version before installing a reply. Existing FTS5 transactions and on-disk formats are unchanged.
 
 Use the same observer to compare repeated searches with caching off and on.
 
@@ -276,9 +283,15 @@ Each fixture keeps the four visible columns. The hidden byte counts below includ
 
 The `expanded` fixture uses 150 occurrences of U+0130. Lowercasing each one adds a UTF-8 byte. Cache capacity includes the normalized text of all string fields, IDs, offsets and spare space. In `events.csv`, `budget` records a scan that rules out a build for this snapshot, `defer` postpones a build until the next eligible search, and `limit` records an actual partial build that reached the cap. The `overflow` and `expanded` fixtures should each produce five `budget` events and zero `limit` events under `auto`.
 
-Each session searches hidden text three times, then changes the first title four times with one immediate lookup after each save. Two more searches check reuse. FTS5 checks the previous and current titles and a phrase spanning the current title and a hidden field. Use `--check` instead of `--rounds` to repeat the headless regression's single `auto` pass. It checks results and cache decisions without a timing threshold.
+Each session searches hidden text three times, then changes the first title four times with one immediate lookup after each save. Two more searches check reuse. FTS5 checks the previous and current titles and a phrase spanning the current title and a hidden field. Use `--check` instead of `--rounds` to repeat the headless regression's single pass with `auto` and `incremental`. It checks results and cache decisions without a timing threshold.
 
-In `summary.json`, `workloads` reports totals within each session before summarizing across rounds. Use `builds`, `deferred`, `skips` and `limits` to compare successful builds, delayed builds, budget decisions and partial builds that reached the cap. Compare `reads_ms` for the first three searches, `rechecks_ms` for the four lookups following saves, and `resume_ms` for the last two short searches. `short_ms` totals all nine short searches within each session. It excludes FTS5 and the four saves, which `edits_ms` measures separately. A policy that builds on every qualifying snapshot can spend more time on the four rechecks to make both subsequent searches cache hits. All timings end at the settled producer frame. In `events.csv`, `reserved` records retained cache capacity in bytes. A zero value after a failed build does not imply that the allocator returned the memory to the OS. Check `growth_kib` for the change in process private memory since the initial frame.
+Use `--incremental` to rotate caching off, `auto` and `incremental` with the same observer. Compare `rechecks_ms` after the four saves and `short_ms` across all nine short searches. On the four layouts that fit, expect five builds with `auto` and one build plus four patches with `incremental`. A `patch` event requires a cache hit on the same request. Use `frame_ms` for this comparison because the worker CPU timer starts after the reader opens and the patch is applied.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/cache_stress.py "$run" "$run/filter-timing/desktop" --incremental --rounds 6
+```
+
+In `summary.json`, `workloads` reports totals within each session before summarizing across rounds. Use `builds`, `patches`, `deferred`, `skips` and `limits` to compare successful builds, single-row updates, delayed builds, budget decisions and partial builds that reached the cap. Compare `reads_ms` for the first three searches, `rechecks_ms` for the four lookups following saves, and `resume_ms` for the last two short searches. `short_ms` totals all nine short searches within each session. It excludes FTS5 and the four saves, which `edits_ms` measures separately. A policy that builds on every qualifying snapshot can spend more time on the four rechecks to make both subsequent searches cache hits. All timings end at the settled producer frame. In `events.csv`, `reserved` records retained cache capacity in bytes. A zero value after a failed build does not imply that the allocator returned the memory to the OS. Check `growth_kib` for the change in process private memory since the initial frame.
 
 ### Profiling sorted SQLite pages
 

@@ -95,6 +95,8 @@ La [comparación de estrategias](../../format/README.md#comparing-cache-policies
 
 La [prueba de carga de búsquedas cortas](../../format/README.md#stress-testing-short-searches) comprueba el comportamiento con textos largos, columnas ocultas, ediciones sucesivas y búsquedas al alcanzar el límite de la caché.
 
+Con `RTN_TABLE_TEXT_CACHE=incremental`, la [caché experimental](../../format/README.md#incremental-updates-after-a-save) puede actualizar una sola fila al guardar, deshacer o rehacer un cambio en una celda.
+
 En Linux, la ventana recibe un aviso en cuanto la página está lista. La [prueba de latencia de entrada](../../format/README.md#measuring-input-to-presentation) compara este mecanismo con el sondeo cada 16 ms y mide cuánto tarda el compositor en mostrar la página tras recibir una pulsación de tecla o un giro de la rueda del ratón.
 
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.

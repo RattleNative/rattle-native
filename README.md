@@ -469,6 +469,8 @@ The [policy comparison](format/README.md#comparing-cache-policies) tests buildin
 
 The [short-search stress test](format/README.md#stress-testing-short-searches) checks long text, hidden columns, repeated edits and fallback at the cache limit.
 
+With `RTN_TABLE_TEXT_CACHE=incremental`, the [experimental cache](format/README.md#incremental-updates-after-a-save) can refresh a single row after a save, undo or redo.
+
 On Linux, the software window wakes when the table worker publishes a result. The [input latency test](format/README.md#measuring-input-to-presentation) compares notifications with 16 ms polling, from SDL keyboard or wheel input to presentation on a private Wayland output.
 
 Try this in **Project tracker** with the original layout.
