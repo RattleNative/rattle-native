@@ -97,7 +97,7 @@ The [short-search stress test](../../format/README.md#stress-testing-short-searc
 
 With `RTN_TABLE_TEXT_CACHE=incremental`, the [experimental cache](../../format/README.md#incremental-updates-after-a-save) can refresh a single row after a save, undo or redo.
 
-The [batch benchmark](../../format/README.md#chunked-updates-after-a-paste) compares `RTN_TABLE_TEXT_CACHE=chunked` with the other update strategies on 100,000 rows, including 32-row pastes, undo and redo.
+The [batch benchmark](../../format/README.md#chunked-updates-after-a-paste) compares `RTN_TABLE_TEXT_CACHE=chunked` with the other update strategies on 100,000 rows, including 32-row pastes, undo and redo. In `chunked` mode, the cache stores row IDs and offsets in one array. Each block of up to 256 rows keeps its own text buffer.
 
 The [reader memory check](../../format/README.md#measuring-sqlite-reader-memory) verifies that the previous SQLite reader closes before its replacement opens.
 

@@ -97,7 +97,7 @@ End를 누른 다음 Page Up을 누르면 필터링된 결과의 끝에서부터
 
 `RTN_TABLE_TEXT_CACHE=incremental`을 설정하면 [실험적 캐시](../../format/README.md#incremental-updates-after-a-save)가 셀 하나의 변경을 저장하거나 실행 취소 또는 다시 실행한 후 해당 행만 갱신할 수 있습니다.
 
-[일괄 편집 벤치마크](../../format/README.md#chunked-updates-after-a-paste)는 10만 행의 데이터에서 32개 행 붙여넣기, 실행 취소, 다시 실행을 통해 `RTN_TABLE_TEXT_CACHE=chunked`와 다른 캐시 갱신 방식을 비교합니다.
+[일괄 편집 벤치마크](../../format/README.md#chunked-updates-after-a-paste)는 10만 행의 데이터에서 32개 행 붙여넣기, 실행 취소, 다시 실행을 통해 `RTN_TABLE_TEXT_CACHE=chunked`와 다른 캐시 갱신 방식을 비교합니다. `chunked` 모드에서는 행 ID와 오프셋을 하나의 배열에 저장합니다. 각 블록은 최대 256개 행을 포함하며 별도의 텍스트 버퍼를 사용합니다.
 
 [읽기 연결 메모리 테스트](../../format/README.md#measuring-sqlite-reader-memory)는 새 SQLite 읽기 연결을 열기 전에 이전 연결이 닫히는지 확인합니다.
 

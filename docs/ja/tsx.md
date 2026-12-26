@@ -97,7 +97,7 @@ End を押してから Page Up を押すと、絞り込んだ結果の末尾か�
 
 `RTN_TABLE_TEXT_CACHE=incremental` を設定すると、[試験的なキャッシュ](../../format/README.md#incremental-updates-after-a-save)は、セルの変更を保存、取り消し、またはやり直した後に、該当する行だけを更新できます。
 
-[一括編集のベンチマーク](../../format/README.md#chunked-updates-after-a-paste)では、10 万行のデータで 32 行の貼り付け、取り消し、やり直しを行い、`RTN_TABLE_TEXT_CACHE=chunked` と他のキャッシュ更新方式を比較します。
+[一括編集のベンチマーク](../../format/README.md#chunked-updates-after-a-paste)では、10 万行のデータで 32 行の貼り付け、取り消し、やり直しを行い、`RTN_TABLE_TEXT_CACHE=chunked` と他のキャッシュ更新方式を比較します。 `chunked` モードでは、行 ID とオフセットを 1 つの配列に格納します。最大 256 行のブロックごとに、個別のテキストバッファを確保します。
 
 [読み取り接続のメモリテスト](../../format/README.md#measuring-sqlite-reader-memory)では、SQLite の新しい読み取り接続を開く前に、古い接続が閉じられることを確認します。
 

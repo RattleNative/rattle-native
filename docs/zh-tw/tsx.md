@@ -97,7 +97,7 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 設定 `RTN_TABLE_TEXT_CACHE=incremental` 後，[實驗性快取](../../format/README.md#incremental-updates-after-a-save)可在儲存、復原或重做單一儲存格變更後，只更新受影響的資料列。
 
-[批次測試](../../format/README.md#chunked-updates-after-a-paste)以十萬筆資料比較 `RTN_TABLE_TEXT_CACHE=chunked` 與其他快取更新策略，涵蓋貼上 32 列、復原和重做。
+[批次測試](../../format/README.md#chunked-updates-after-a-paste)以十萬筆資料比較 `RTN_TABLE_TEXT_CACHE=chunked` 與其他快取更新策略，涵蓋貼上 32 列、復原和重做。 `chunked` 模式會將列 ID 和偏移量存入同一個陣列。每個區塊最多包含 256 列，並各自保留文字緩衝區。
 
 [讀取連線記憶體測試](../../format/README.md#measuring-sqlite-reader-memory)會檢查 SQLite 是否先關閉舊的讀取連線，再開啟新連線。
 

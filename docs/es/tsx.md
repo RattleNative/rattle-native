@@ -97,7 +97,7 @@ La [prueba de carga de búsquedas cortas](../../format/README.md#stress-testing-
 
 Con `RTN_TABLE_TEXT_CACHE=incremental`, la [caché experimental](../../format/README.md#incremental-updates-after-a-save) puede actualizar una sola fila al guardar, deshacer o rehacer un cambio en una celda.
 
-La [prueba de edición por lotes](../../format/README.md#chunked-updates-after-a-paste) compara `RTN_TABLE_TEXT_CACHE=chunked` con otras estrategias de actualización de la caché en una tabla de 100 000 filas al pegar 32 filas, deshacer y rehacer.
+La [prueba de edición por lotes](../../format/README.md#chunked-updates-after-a-paste) compara `RTN_TABLE_TEXT_CACHE=chunked` con otras estrategias de actualización de la caché en una tabla de 100 000 filas al pegar 32 filas, deshacer y rehacer. En el modo `chunked`, la caché guarda los identificadores de fila y los desplazamientos en un solo arreglo. Cada bloque de hasta 256 filas tiene su propio búfer de texto.
 
 La [prueba de memoria de las conexiones de lectura](../../format/README.md#measuring-sqlite-reader-memory) comprueba que la conexión de lectura anterior de SQLite se cierre antes de abrir la siguiente.
 
