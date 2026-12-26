@@ -411,12 +411,13 @@ with closing(sqlite3.connect(boundary)) as db:
     db.execute("UPDATE records SET f0_author=printf('%0512d',id) WHERE position<64")
     db.execute("UPDATE records SET f0_author=printf('%0116d',id) WHERE position>=64")
     db.commit()
-    with table("auto-overestimate", source=boundary, cache="auto") as v:
-        for term in ["B", "Bo", "o"]:
-            assert "1–8 of 16383" in search(v, term)
-        trace = v.log.read_text()
-        assert trace.count("text auto defer 16383 ") == 1
-        assert trace.count("text cache built 16383 ") == trace.count("text cache hit 16383") == 1
+    for policy in ["auto", "chunked"]:
+        with table(f"{policy}-overestimate", source=boundary, cache=policy) as v:
+            for term in ["B", "Bo", "o"]:
+                assert "1–8 of 16383" in search(v, term)
+            trace = v.log.read_text()
+            assert trace.count("text auto defer 16383 ") == 1
+            assert trace.count("text cache built 16383 ") == trace.count("text cache hit 16383") == 1
     db.execute("DELETE FROM records WHERE position>=8192")
     for width in [115, 116]:
         db.execute("UPDATE records SET f0_author=printf('%0*d',?,id)", (width,))
@@ -723,6 +724,36 @@ with table("chunked-history", cache="chunked") as v:
     assert trace.count("text blocks patched 32 1") == 3 and trace.count("text cache built ") == 1
 
 
+# One ID/offset pair per row and one String per block, even when the
+# last block has just one row. The normalized bodies are exactly 16 bytes.
+edges = out / "chunked-edges.sqlite3"
+with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(edges)) as db:
+    src.backup(db)
+    db.execute("DELETE FROM records WHERE position>=16385")
+    db.execute("UPDATE records SET f0_author='abcd',f2_title=printf('Book %06d',position+1)")
+    db.execute("UPDATE records SET f0_author='邊x',id=id+4294967296 WHERE position IN (255,256,16384)")
+    db.execute("UPDATE metadata SET last_id=(SELECT max(id) FROM records)")
+    db.commit()
+with table("chunked-edges", source=edges, cache="chunked") as v:
+    original_titles = ["Book 000256", "Book 000257", "Book 016385"]
+    search(v, "邊")
+    assert [r[1] for r in v.rows()] == original_titles
+    expected = 16385 * 16 + 65 * 24 + 64 * 4096 + 1024
+    assert f"text cache built 16385 {expected}" in v.log.read_text().splitlines()
+    titles = ["青", "青河河河河İ", "青3"]
+    values = "\n".join(titles)
+    v.send("press 200,180", "release 200,260", f"paste {len(values.encode())}\n{values}")
+    assert "Pasted" in v.frame
+    for action, names in [(None, titles), ("undo", original_titles), ("redo", titles)]:
+        if action:
+            v.send("history " + action)
+        search(v, "邊x")
+        assert [r[1] for r in v.rows()] == names
+        assert "1–8 of 16382" in search(v, "ab")
+    trace = v.log.read_text()
+    assert trace.count("text blocks patched 3 3") == 3 and trace.count("text cache built ") == 1
+
+
 # One no-op and two edits in a paste should patch only two rows.
 # A second commit before the next request forces a fresh reader instead.
 with table("chunked-noop", cache="chunked") as v:
@@ -763,7 +794,7 @@ near_limit = out / "chunked-full.sqlite3"
 with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(near_limit)) as db:
     src.backup(db)
     db.execute("DELETE FROM records WHERE position>=16384")
-    db.execute("UPDATE records SET f0_author=printf('%0*d',CASE WHEN position<256 THEN 458 ELSE 484 END,id)")
+    db.execute("UPDATE records SET f0_author=printf('%0*d',CASE WHEN position<256 THEN 464 ELSE 484 END,id)")
     db.commit()
 with table("chunked-full", source=near_limit, cache="chunked") as v:
     search(v, "Bo")
