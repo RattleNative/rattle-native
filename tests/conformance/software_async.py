@@ -917,6 +917,23 @@ for label, cache in [("short-cancel", None), ("text-cancel-build", "1"), ("secon
             assert "text cache built 100000 " in v.log.read_text()
 
 
+# The text probe pauses generation two. Start with FTS5 so the second
+# request reaches the cancellation check after building, before publication.
+with table("adaptive-cancel-build", "text", cache="adaptive") as v:
+    assert " · FTS5" in search(v, "Book 000001")
+    before = v.rows()
+    v.send("tab", "edit select", "edit commit a", "edit submit")
+    v.wait("paused text")
+    v.send("clear")
+    v.wait("query discarded 2 SQLite interrupted")
+    assert v.rows() == before and "text cache " not in v.log.read_text()
+    assert "1–8 of 100" in search(v, "地圖")
+    assert "1–8 of 100" in search(v, "ÉT")
+    trace = v.log.read_text()
+    assert trace.count("text adaptive chunked") == trace.count("text cache built 100000 ") == 1
+    assert trace.count("text cache hit 100000") == 1
+
+
 with table("text-cancel-hit", "text", cache="1") as v:
     search(v, "地圖")
     before = v.rows()
