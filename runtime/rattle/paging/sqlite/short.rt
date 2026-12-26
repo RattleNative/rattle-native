@@ -1,11 +1,31 @@
 // Optional storage for one read-only worker snapshot. Only normalized text,
 // IDs and UTF-8 boundaries survive between queries. Display rows stay in SQLite.
-use super::{Checked, INVALID, Scan, ScanUntil, Source, Store, sqlite3_column_type};
+use super::{Checked, INVALID, Scan, ScanUntil, Source, Statement, Store, sqlite3_column_type};
 
-// Experimental crossover near a 16 ms scan on the synthetic Book fixture.
+// Experimental thresholds for the work of a cold literal scan.
 const AUTO_ROWS: usize = 16_384;
+const AUTO_BYTES: usize = 1024 * 1024;
+const SAMPLE: usize = 64;
+const TEXT_CHUNK: usize = 65536;
+const ROW_CHUNK: usize = 4096;
 const LIMIT: usize = 8 * 1024 * 1024;
 const ENTRY: usize = std::mem::size_of::<(usize, usize)>();
+
+// Per worker. A snapshot that saw only one lookup is evidence of edit
+// pressure. An over-budget snapshot must be remeasured before allocating.
+#[derive(Clone, Copy)]
+pub(crate) enum CacheHint { Sample, Measure }
+
+fn worth_caching(rows: usize, bytes: usize) -> bool {
+    rows >= AUTO_ROWS || bytes >= AUTO_BYTES
+}
+
+fn fits(rows: usize, bytes: usize) -> bool {
+    if rows > LIMIT / ENTRY || bytes > LIMIT { return false; }
+    let slots = (rows + ROW_CHUNK - 1) / ROW_CHUNK * ROW_CHUNK;
+    // Reserve room for a partially used final text chunk.
+    slots * ENTRY + bytes + TEXT_CHUNK - 1 <= LIMIT
+}
 
 pub(super) enum TextCache {
     Off,
@@ -27,11 +47,11 @@ impl Bodies {
     fn append(&mut self, id: usize, body: &str) -> bool {
         // Grow in bounded chunks. Charge spare capacity to the same budget.
         if self.ends.len() == self.ends.capacity() {
-            if self.bytes() + ENTRY * 4096 > LIMIT { return false; }
-            self.ends.reserve_exact(4096);
+            if self.bytes() + ENTRY * ROW_CHUNK > LIMIT { return false; }
+            self.ends.reserve_exact(ROW_CHUNK);
         }
         if self.text.len() + body.len() > self.text.capacity() {
-            let extra = body.len().max(65536);
+            let extra = body.len().max(TEXT_CHUNK);
             if self.ends.capacity() * ENTRY + self.text.len() + extra > LIMIT { return false; }
             self.text.reserve_exact(extra);
         }
@@ -43,8 +63,9 @@ impl Bodies {
 }
 
 impl Store {
-    pub(crate) fn configure_text_cache(&mut self, policy: &str) {
+    pub(crate) fn configure_text_cache(&mut self, policy: &str, hint: CacheHint) {
         if self.writer_format.is_some() { return; }
+        self.next_cache = hint;
         self.text_cache = match policy {
             "1" => TextCache::Cold,
             "second" => TextCache::Second,
@@ -74,19 +95,36 @@ impl Store {
                 let stmt = self.rows_by_id(&ids, " ORDER BY position")?;
                 result.rows = self.collect(stmt, query, true, 0, ids.len(), ScanUntil::Page)?.rows;
             }
+            self.next_cache = CacheHint::Sample;
             eprintln!("text cache hit {}", bodies.ends.len());
             return Ok(result);
         }
 
         if matches!(self.text_cache, TextCache::Auto) {
-            // Open validated contiguous zero-based positions. Probe the position
-            // index once per snapshot, only when a short search actually runs.
-            let sql = format!("SELECT EXISTS(SELECT 1 FROM records WHERE position={})", AUTO_ROWS - 1);
-            self.text_cache = if self.db.scalar(&sql, None)? == 1 {
-                TextCache::Cold
-            } else {
-                TextCache::Off
-            };
+            if matches!(self.next_cache, CacheHint::Measure) || !self.predict_fit()? {
+                // Measure while completing the requested scan. No speculative
+                // allocations after an overflow or a single-use snapshot.
+                let mut rows = 0usize;
+                let mut bytes = 0usize;
+                let result = self.scan_short(query, capacity, |_, body| {
+                    rows += 1;
+                    bytes = bytes.saturating_add(body.len());
+                })?;
+                self.check()?;
+                if cancelled() { return Err("SQLite interrupted"); }
+                self.next_cache = CacheHint::Measure;
+                if !fits(rows, bytes) {
+                    self.text_cache = TextCache::Off;
+                    eprintln!("text auto budget {} {}", rows, bytes);
+                } else if worth_caching(rows, bytes) {
+                    self.text_cache = TextCache::Cold;
+                    eprintln!("text auto defer {} {}", rows, bytes);
+                } else {
+                    self.next_cache = CacheHint::Sample;
+                    self.text_cache = TextCache::Off;
+                }
+                return Ok(result);
+            }
         }
         if matches!(self.text_cache, TextCache::Off | TextCache::Second) {
             let result = self.scan_short(query, capacity, |_, _| {})?;
@@ -108,15 +146,49 @@ impl Store {
         if cancelled() { return Err("SQLite interrupted"); }
         self.text_cache = match pending {
             Some(cache) => {
+                self.next_cache = if matches!(self.text_cache, TextCache::Auto) {
+                    CacheHint::Measure
+                } else { CacheHint::Sample };
                 eprintln!("text cache built {} {}", cache.ends.len(), cache.bytes());
                 TextCache::Ready(cache)
             }
             None => {
+                self.next_cache = CacheHint::Measure;
                 eprintln!("text cache limit {}", LIMIT);
                 TextCache::Off
             }
         };
         Ok(result)
+    }
+
+    // The sample is advisory. A skewed prefix can delay a useful build,
+    // or trigger one bounded attempt. The full scan remains authoritative.
+    fn predict_fit(&self) -> Checked<bool> {
+        let rows = self.db.scalar("SELECT count(*) FROM records", None)?;
+        if rows == 0 || !fits(rows, 0) { return Ok(false); }
+        let sql = format!("{} ORDER BY position LIMIT {}", self.schema.select, SAMPLE);
+        let stmt = self.db.prepare(&sql, None)?;
+        let mut text = String::new();
+        let mut bytes = 0usize;
+        while stmt.next()? { bytes += self.short_body(&stmt, &mut text)?.len(); }
+        let estimate = bytes.saturating_mul(rows) / rows.min(SAMPLE);
+        Ok(worth_caching(rows, estimate) && fits(rows, estimate))
+    }
+
+    fn short_body(&self, stmt: &Statement, text: &mut String) -> Checked<String> {
+        text.clear();
+        let mut first = true;
+        for (i, field) in self.schema.fields.iter().enumerate() {
+            let column = (i + 1) as i32;
+            if field.numeric {
+                if unsafe { sqlite3_column_type(stmt.raw, column) } != 1 { return Err(INVALID); }
+            } else {
+                if !first { text.push(' '); }
+                first = false;
+                text.push_str(&stmt.text(column)?);
+            }
+        }
+        Ok(text.to_lowercase())
     }
 
     // The default reader keeps only the first block. An opt-in cache can
@@ -131,19 +203,7 @@ impl Store {
         let mut text = String::new();
         while stmt.next()? {
             let id = stmt.integer(0)?;
-            text.clear();
-            let mut first = true;
-            for (i, field) in self.schema.fields.iter().enumerate() {
-                let column = (i + 1) as i32;
-                if field.numeric {
-                    if unsafe { sqlite3_column_type(stmt.raw, column) } != 1 { return Err(INVALID); }
-                } else {
-                    if !first { text.push(' '); }
-                    first = false;
-                    text.push_str(&stmt.text(column)?);
-                }
-            }
-            let body = text.to_lowercase();
+            let body = self.short_body(&stmt, &mut text)?;
             retain(id, &body);
             stride += 1;
             if body.contains(query) {

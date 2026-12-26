@@ -86,17 +86,24 @@ def fixture(run, work, shape):
 def actions(shape, policy):
     # The two over-budget cases cannot fit even the normalized text alone.
     size, _, _ = SHAPES[shape]
-    if policy == "off" or (policy == "auto" and size < 16384):
-        return ["scan"] * 3
-    if shape in ("overflow", "expanded"):
-        return ["scan", "limit", "scan"] if policy == "second" else ["limit", "scan", "scan"]
-    return ["scan", "built", "hit"] if policy == "second" else ["built", "hit", "hit"]
+    if policy == "auto":
+        if shape in ("overflow", "expanded"):
+            return ["budget", "scan", "scan"] + ["budget"] * 4 + ["scan", "scan"]
+        return ["built", "hit", "hit", "built", "defer", "defer", "defer", "built", "hit"]
+    if policy == "off" or (policy == "previous" and size < 16384):
+        plan = ["scan"] * 3
+    elif shape in ("overflow", "expanded"):
+        plan = ["scan", "limit", "scan"] if policy == "second" else ["limit", "scan", "scan"]
+    else:
+        plan = ["scan", "built", "hit"] if policy == "second" else ["built", "hit", "hit"]
+    return plan + [plan[0]] * 4 + plan[1:]
 
 
-def exercise(work, source, exe, log, shape, policy, hits):
-    plan = actions(shape, policy)
+def exercise(work, source, exe, log, shape, policy, hits, total):
+    plan = iter(actions(shape, policy))
     size = SHAPES[shape][0]
-    with producer(work, source, exe, log, POLICIES[policy]) as (view, reader):
+    setting = POLICIES["auto" if policy == "previous" else policy]
+    with producer(work, source, exe, log, setting) as (view, reader):
         initial = private_kib(view.proc.pid)
         reserved = 0
 
@@ -105,7 +112,7 @@ def exercise(work, source, exe, log, shape, policy, hits):
             view.send("tab", "edit select")
             sample, lines = measure(view, reader, name, ["edit commit " + term, "edit submit"],
                                     len(expected), expected[:8], action == "fts")
-            tags = [s for s in lines if s.startswith("text cache ")]
+            tags = [s for s in lines if s.startswith(("text cache ", "text auto "))]
             if action == "built":
                 tag, = tags
                 assert tag.startswith(f"text cache built {size} "), lines
@@ -113,6 +120,10 @@ def exercise(work, source, exe, log, shape, policy, hits):
                 assert 0 < reserved <= LIMIT
             elif action == "hit":
                 assert tags == [f"text cache hit {size}"] and reserved, lines
+            elif action in ("budget", "defer"):
+                # Only the first title changes, from Book 000001 to 青0 through 青3.
+                actual = total + len(expected[0][1].encode()) - len(hits[0][1].encode())
+                assert tags == [f"text auto {action} {size} {actual}"] and not reserved, lines
             elif action == "limit":
                 assert tags == [f"text cache limit {LIMIT}"] and not reserved, lines
             else:
@@ -121,7 +132,7 @@ def exercise(work, source, exe, log, shape, policy, hits):
                         growth_kib=private_kib(view.proc.pid) - initial)
 
         for i, term in enumerate(["星", "星河", "河"]):
-            yield query(f"read{i}", term, hits, plan[i])
+            yield query(f"read{i}", term, hits, next(plan))
         # One short lookup per committed edit, then reuse the last snapshot.
         for i in range(4):
             title = f"青{i}"
@@ -132,9 +143,9 @@ def exercise(work, source, exe, log, shape, policy, hits):
             assert "Saved" in frame, frame
             reserved = 0
             expected = [(hits[0][0], title, *hits[0][2:])]
-            yield query(f"edit{i}", title, expected, plan[0], elapsed)
-        yield query("reuse", "青", expected, plan[1])
-        yield query("again", "青3", expected, plan[2])
+            yield query(f"edit{i}", title, expected, next(plan), elapsed)
+        yield query("reuse", "青", expected, next(plan))
+        yield query("again", "青3", expected, next(plan))
         yield query("old", "Ada 青2", [], "fts")
         yield query("new", "Ada 青3", expected, "fts")
         yield query("boundary", "青3 " + hidden(0, shape)[:2], expected, "fts")
@@ -147,11 +158,17 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rounds", type=int, default=4)
     mode.add_argument("--check", action="store_true", help="verify auto once per layout for headless regression")
+    parser.add_argument("--baseline", type=Path, help="compare the previous row-only auto observer with off and auto")
     args = parser.parse_args()
+    if args.baseline and args.check:
+        parser.error("--baseline requires a timing run")
     if not 1 <= args.rounds <= 50:
         parser.error("expected 1–50 rounds")
     rounds = 1 if args.check else args.rounds
     policies = ["auto"] if args.check else list(POLICIES)
+    if args.baseline:
+        baseline = args.baseline.resolve()
+        policies = ["off", "previous", "auto"]
     signal.signal(signal.SIGALRM, timeout)
     run, exe = args.fixtures.resolve(), args.observer.resolve()
     books = run / "viewer/table/books.sqlite3"
@@ -159,6 +176,8 @@ def main():
     print("Stress evidence:", out, flush=True)
     summary = dict(books=digest(books), observer=digest(exe), rounds=rounds, policies=policies,
                    sqlite=sqlite3.sqlite_version, shapes={}, cases={}, workloads={})
+    if args.baseline:
+        summary["baseline"] = digest(baseline)
     with (out / "events.csv").open("w") as stream:
         columns = "trial shape policy busy_pct case matches action frame_ms cpu_ms edit_ms reserved growth_kib"
         writer = csv.DictWriter(stream, fieldnames=columns.split())
@@ -176,8 +195,9 @@ def main():
                     shift = trial % len(policies)
                     for policy in policies[shift:] + policies[:shift]:
                         log = out / f"{shape}-{policy}-{trial}.log"
+                        observer = baseline if policy == "previous" else exe
                         tick, idle = cpu()
-                        samples = list(exercise(work, source, exe, log, shape, policy, hits))
+                        samples = list(exercise(work, source, observer, log, shape, policy, hits, total))
                         end, rest = cpu()
                         busy = round(100 * (1 - (rest - idle) / max(1, end - tick)), 2)
                         reads = [s for s in samples if s["case"].startswith("read")]
@@ -186,6 +206,9 @@ def main():
                             reads_ms=sum(s["frame_ms"] for s in reads),
                             edits_ms=sum(s["edit_ms"] for s in edits),
                             rechecks_ms=sum(s["frame_ms"] for s in edits),
+                            skips=sum(s["action"] == "budget" for s in samples),
+                            deferred=sum(s["action"] == "defer" for s in samples),
+                            builds=sum(s["action"] == "built" for s in samples),
                             limits=sum(s["action"] == "limit" for s in samples)))
                         for sample in samples:
                             writer.writerow(dict(trial=trial, shape=shape, policy=policy, busy_pct=busy, **sample))

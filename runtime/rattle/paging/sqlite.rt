@@ -2,6 +2,7 @@
 // The caller supplies the index format from the matching Rust fixture writer.
 pub mod write;
 mod short;
+pub(crate) use short::CacheHint;
 use crate::{Checked, cache::{Block, Cache, Count, Plan, Row, Source}};
 use std::collections::BTreeMap;
 use std::ptr::{null, null_mut};
@@ -277,6 +278,7 @@ pub struct Store {
     // Per read-only connection. A changed data_version retires the reader.
     validated: std::cell::Cell<Option<bool>>,
     text_cache: short::TextCache,
+    pub(crate) next_cache: CacheHint,
 }
 
 const MATCH: &str = "SELECT rowid FROM rsh_fts_records WHERE rsh_fts_records MATCH ?1";
@@ -315,7 +317,7 @@ impl Store {
         }
         let indexed = db.scalar("SELECT EXISTS(SELECT 1 FROM rsh_fts_ready WHERE source='records' AND format=?1)", Some(format)).unwrap_or(0) == 1
             && db.prepare(MATCH, None).is_ok();
-        Ok(Self { db, version, indexed, schema, text_cache: short::TextCache::Off, validated: std::cell::Cell::new(None), filters: Vec::new(), order: "position".to_string(), writer_format: if editing { Some(format.to_string()) } else { None } })
+        Ok(Self { db, version, indexed, schema, text_cache: short::TextCache::Off, next_cache: CacheHint::Sample, validated: std::cell::Cell::new(None), filters: Vec::new(), order: "position".to_string(), writer_format: if editing { Some(format.to_string()) } else { None } })
     }
 
     pub fn filters(&self) -> &[Filter] { &self.filters }

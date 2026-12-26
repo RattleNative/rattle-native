@@ -1,6 +1,6 @@
 // One replaceable request, one active query and one replaceable reply.
 // Never run a query or wait for the worker while holding the mailbox lock.
-use crate::{Checked, cache::{Block, Cache, Plan, Source}, sqlite::{Filter, Record, Schema, Store}};
+use crate::{Checked, cache::{Block, Cache, Plan, Source}, sqlite::{CacheHint, Filter, Record, Schema, Store}};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -152,6 +152,8 @@ impl Search {
 
     pub fn serve(&self, path: &str, format: &str, visible: usize, schema: Option<Schema>) {
         let mut reader: Option<Cache<Store>> = None;
+        // Only an admission hint crosses snapshots, never IDs, strings or pages.
+        let mut hint = CacheHint::Sample;
         while let Some((generation, job, reopen)) = self.next() {
             if reopen { reader = None; }
             // A software table writes only while settled. The next request
@@ -160,11 +162,14 @@ impl Search {
                 if reader.as_ref().is_some_and(|p| p.source().check().is_err()) { reader = None; }
                 eprintln!("query start {}", generation);
             } else { println!("filter start {}", generation); }
-            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job);
+            let result = load(&mut reader, path, format, visible, schema.as_ref(), generation, &job, hint);
             let mut state = self.state.lock().unwrap();
             state.active = false;
             self.changed.notify_all();
             if !state.closed && generation == state.generation {
+                if result.is_ok() {
+                    if let Some(page) = &reader { hint = page.source().next_cache; }
+                }
                 state.reply = Some((generation, result));
                 drop(state);
                 if schema.is_some() {
@@ -185,7 +190,7 @@ impl Search {
 }
 
 fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: usize,
-        schema: Option<&Schema>, generation: u64, job: &Request) -> Reply {
+        schema: Option<&Schema>, generation: u64, job: &Request, hint: CacheHint) -> Reply {
     if reader.is_none() {
         let mut store = match schema {
             Some(fields) => Store::open_schema(path, format, fields.clone())?,
@@ -193,7 +198,7 @@ fn load(reader: &mut Option<Cache<Store>>, path: &str, format: &str, visible: us
         };
         if schema.is_some() {
             if let Ok(policy) = std::env::var("RTN_TABLE_TEXT_CACHE") {
-                store.configure_text_cache(&policy);
+                store.configure_text_cache(&policy, hint);
             }
         }
         *reader = Some(Cache::new(store, visible)?);
