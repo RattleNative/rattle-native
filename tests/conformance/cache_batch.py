@@ -47,12 +47,14 @@ def exercise(run, books, exe, log, policy, shape, records):
             tags = [s for s in lines if s.startswith("text ")]
             reserved = 0
             if action == "patch":
-                if policy == "chunked":
+                if policy in ("chunked", "adaptive"):
                     touched = 32 if shape == "scattered" else 1
                     assert tags.pop(0) == f"text blocks patched {count} {touched}", lines
                 assert tags.pop() == "text cache hit 100000", lines
                 assert len(tags) == 1 and tags[0].startswith("text patch applied 100000 "), lines
             elif action == "built":
+                if policy == "adaptive":
+                    assert tags and tags.pop(0) == "text adaptive chunked", lines
                 assert len(tags) == 1 and tags[0].startswith("text cache built 100000 "), lines
             elif action == "hit":
                 assert tags == ["text cache hit 100000"], lines
@@ -73,7 +75,7 @@ def exercise(run, books, exe, log, policy, shape, records):
         else:
             command, notice = paste_command(view, reader, changed), "Pasted"
 
-        patch = policy == "chunked" or (policy == "incremental" and count == 1)
+        patch = policy in ("chunked", "adaptive") or (policy == "incremental" and count == 1)
         for name, event, status in [("save", command, notice), ("undo", "history undo", "Undone"),
                                     ("redo", "history redo", "Redone")]:
             start = time.perf_counter_ns()
@@ -120,7 +122,7 @@ def main():
     if args.check:
         policies = ["chunked"]
     elif args.check_readers:
-        policies = ["incremental", "chunked"]
+        policies = ["incremental", "chunked", "adaptive"]
     elif args.baseline:
         policies.append("previous")
     signal.signal(signal.SIGALRM, timeout)

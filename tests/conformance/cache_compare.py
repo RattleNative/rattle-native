@@ -64,10 +64,16 @@ def check_store(path, expected, batch):
 
 def exercise(work, db, exe, log, shape, policy, hits, total):
     size = LAYOUTS[shape][0]
-    admitted = policy in ADMITTED.get(shape, {"auto", "chunked"})
+    allowed = ADMITTED.get(shape, {"auto", "chunked"})
+    if policy == "adaptive":
+        admitted = bool(allowed)
+        chunked = "chunked" in allowed
+    else:
+        admitted = policy in allowed
+        chunked = policy == "chunked"
     fresh = "built" if admitted else "budget"
     warm = "hit" if admitted else "scan"
-    updated = "patch" if admitted and policy == "chunked" else fresh
+    updated = "patch" if admitted and chunked else fresh
     with producer(work, db, exe, log, policy) as (view, reader):
         initial, huge = process_kib(view.proc.pid)
         edit = Path(view.proc.args[3]) / "table/books.sqlite3"
@@ -80,6 +86,8 @@ def exercise(work, db, exe, log, shape, policy, hits, total):
                                     len(expected), expected[:8], action == "fts")
             tags = [line for line in lines if line.startswith("text ")]
             if action in ("built", "patch"):
+                if action == "built" and policy == "adaptive":
+                    assert tags and tags.pop(0) == ("text adaptive chunked" if chunked else "text adaptive flat"), lines
                 if action == "patch":
                     assert tags.pop(0) == "text blocks patched 32 16", lines
                     assert tags.pop() == f"text cache hit {size}", lines
@@ -138,6 +146,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rounds", type=int, default=4)
     mode.add_argument("--check", action="store_true", help="check each layout once without timing thresholds")
+    parser.add_argument("--adaptive", action="store_true", help="include adaptive in the timing rotation")
     args = parser.parse_args()
     if not 1 <= args.rounds <= 50:
         parser.error("expected 1–50 rounds")
@@ -148,6 +157,8 @@ def main():
     out = Path(tempfile.mkdtemp(prefix="compare.", dir=run))
     print("Comparison evidence:", out, flush=True)
     policies = ["auto", "chunked"]
+    if args.adaptive or args.check:
+        policies.append("adaptive")
     summary = dict(books=digest(books), observer=digest(exe), rounds=rounds, policies=policies,
                    sqlite=sqlite3.sqlite_version, shapes={}, workloads={})
     with (out / "events.csv").open("w") as stream:
@@ -165,7 +176,8 @@ def main():
                 summary["shapes"][shape] = dict(rows=size, hidden_fields=fields, normalized_bytes=total)
                 groups = {policy: [] for policy in policies}
                 for trial in range(rounds):
-                    for policy in (policies if trial % 2 == 0 else reversed(policies)):
+                    shift = trial % len(policies)
+                    for policy in policies[shift:] + policies[:shift]:
                         log = out / f"{shape}-{policy}-{trial}.log"
                         start, idle = cpu()
                         samples = list(exercise(work, source, exe, log, shape, policy, hits, total))

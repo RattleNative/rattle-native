@@ -151,7 +151,7 @@ def books():
         offset = log.stat().st_size
         key("BackSpace")
         compare("short-again", "edit erase 3")
-    if policy in ("1", "auto", "second", "incremental", "chunked"):
+    if policy in ("1", "auto", "second", "incremental", "chunked", "adaptive"):
         assert "text cache hit 100000" in log.read_bytes()[offset:].decode()
     else:
         assert "text cache " not in log.read_text()
