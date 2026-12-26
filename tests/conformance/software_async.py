@@ -814,16 +814,36 @@ for policy in ["chunked", "adaptive"]:
         assert "text cache hit" not in trace and "text blocks patched" not in trace
 
 
+# A 24-byte prefix sample hides 493-byte rows. The single extra row
+# requires another 4,096 flat entries, while blocks still fit.
+adaptive = out / "adaptive.sqlite3"
+with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(adaptive)) as db:
+    src.backup(db)
+    db.execute("DELETE FROM records WHERE position>=16385")
+    db.execute("UPDATE records SET f2_title=printf('Book %06d',position+1), "
+               "f0_author=printf('%0*d',CASE WHEN position<64 THEN 12 ELSE 481 END,id)")
+    db.commit()
+for policy in ("auto", "adaptive"):
+    with table(f"{policy}-short-prefix", source=adaptive, cache=policy) as v:
+        for term in ["Bo", "B", "o"]:
+            assert "1–8 of 16385" in search(v, term)
+            assert [r[1] for r in v.rows()] == [f"Book {i:06}" for i in range(1, 9)]
+        trace = v.log.read_text()
+        if policy == "adaptive":
+            assert trace.count("text adaptive chunked") == trace.count("text cache built 16385 ") == 1
+            assert trace.count("text cache hit 16385") == 2 and "text cache limit" not in trace
+        else:
+            assert trace.count("text cache limit 8388608") == 1
+            assert "text cache hit" not in trace and "text cache built" not in trace
+
+
 # Both snapshots contain 16,384 normalized bodies averaging 492 bytes.
 # Only flat fits the conservative estimates on a full scan. The first
 # prefix overestimates the total. The second underestimates it and leaves
 # 1,008 unused bytes in each block, exhausting the actual chunked budget.
-adaptive = out / "adaptive.sqlite3"
-with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(adaptive)) as db:
-    src.backup(db)
+with closing(sqlite3.connect(adaptive)) as db:
     db.execute("DELETE FROM records WHERE position>=16384")
-    db.execute("UPDATE records SET f2_title=printf('Book %06d',position+1), "
-               "f0_author=printf('%0*d',480+(position<64)-(position>=16320),id)")
+    db.execute("UPDATE records SET f0_author=printf('%0*d',480+(position<64)-(position>=16320),id)")
     db.commit()
 with table("adaptive-measure", source=adaptive, cache="adaptive") as v:
     for term in ["Bo", "B", "o"]:

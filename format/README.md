@@ -387,6 +387,8 @@ The first four distributions all average 32 bytes. In `summary.json`, `samples` 
 
 The trial cutoff of 32 bytes corresponds to 8 KiB for 256 rows of uniform text. `mean_only` selects `auto` at or below the cutoff. `mean_and_p95` also requires the nearest-rank 95th percentile to meet it. Otherwise the rule selects `adaptive`. Compare these choices with the measurements for both policies.
 
+A [separate regression](../tests/conformance/software_async.py) exercises a case where only blocks fit. The first 64 rows have 24 bytes each and the remaining 16,321 rows have 493 bytes each. Both prefix rules would favor flat storage. The extra row beyond 16,384 forces another 4,096 flat entries, and the build reaches the 8 MiB limit. Both policies return the same results. Only `adaptive` serves the next two searches from cache.
+
 `cold_ms` and `warm_ms` cover the first two searches. `edit_search_ms` sums the first short searches after a save or paste, undo, redo and, for the hidden field fixtures, a replacement paste. It excludes the writes, FTS5 queries, paired commits and window presentation. Compare workloads with the same number of edits. `cold_bytes` is reserved cache capacity. `cold_kib` and `final_kib` are private memory growth from the initial frame. Review the median host load in `busy_pct` and the individual runs in `events.csv`.
 
 #### Long-running cache sessions
