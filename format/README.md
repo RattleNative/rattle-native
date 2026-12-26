@@ -418,6 +418,32 @@ nice -n 19 python3 -BI tests/conformance/cache_activity.py "$run" "$run/filter-t
 
 Each group of six rounds uses all six policy orders. In `summary.json`, `searches_ms` is the median of the 16-search totals. `post_write_ms` sums only the first short search after each write or pair. `first_paste_search_ms` isolates the first opportunity to switch. These times include opening the reader and applying patches. They exclude writes, FTS5 checks and window presentation. Compare private memory growth from the initial frame in `cold_kib` and `final_kib` with reserved cache bytes in `events.csv`. Review `busy_pct` and `huge_delta_kib` for individual sessions before interpreting small differences.
 
+#### Combining committed row IDs
+
+The [merge experiment](../tests/conformance/cache_merge.py) compares the current `adaptive` worker with a [test-only patch](../tests/conformance/cache_merge.patch) on a separate copy of the software viewer. Both use a synthetic table of 100,000 books. Neither the runtime defaults nor the database format change.
+
+The control drops the cache when two transactions commit before the next reader request. The prototype keeps up to 32 distinct changed row IDs across successful commits, including undo and redo. It still retires the old SQLite reader. The new reader patches each affected row from its latest committed value. A 33rd ID forces a reload even if another transaction undoes that edit before the reader opens. A later request can patch the rebuilt cache again.
+
+| Workload | What the test checks |
+| --- | --- |
+| Overlap | Two two-row pastes share one row. Between them a unique index rejects the second update of another paste after the first row and its FTS5 postings have changed. Rollback keeps the earlier pending IDs and adds no history entry. Two undos and two redos each touch three distinct rows. |
+| Dense | Paste 32 rows in one block. After replay, those titles no longer match the original search. Editing the new first result adds a 33rd ID and forces a rebuild. |
+| Scattered | Paste 32 rows across 32 blocks. The author still matches the original search, so the extra edit touches an existing ID and keeps the union at 32. |
+
+The headless regression runs one pair per workload with SQLite reader probes. It also makes 34 saves to two rows without another reader request, then checks that the first ID survives eviction from the 32-entry undo history. An FTS5 query opens the new reader before a short search checks reuse. A term unique to the final version disappears after 32 undos and returns after 32 redos.
+
+For timing, use the paged evidence directory from `tests/conformance/run.sh --regression` and the same Rattle toolchain. The two staged experiments start from independent copies.
+
+```sh
+trial=$(mktemp -d "$run/merge-timing.XXXXXX")
+cp -R "$run/merge-reader/src" "$trial/"
+runtime/rattle/platform/linux/link.sh "$trial" src/main.rt paging "$PWD/tests/conformance/table_filter.c" --queries
+cmp "$trial/desktop.object" "$run/merge-reader/desktop.object"
+nice -n 19 python3 -BI tests/conformance/cache_merge.py "$run" "$run/filter-trace/desktop" "$trial/desktop" --rounds 8
+```
+
+Each pair alternates which worker runs first. In `summary.json`, `searches_ms` is the median total for three short searches per session, each immediately following multiple commits. This includes reader replacement and cache maintenance. It excludes writes, single-commit searches, verification queries and window presentation. `rebuilds` excludes the initial build. `patches` counts all successful patches, including single commits. Inspect `events.csv` for individual times, reserved bytes, private memory growth and host load. The regression has no speed thresholds.
+
 #### Long-running cache sessions
 
 The [cache soak test](../tests/conformance/cache_soak.py) runs `auto` and `adaptive` in separate processes using the SQLite reader probe. Each process holds one table open across all cycles. Use the paged evidence directory from `tests/conformance/run.sh --regression`.

@@ -107,6 +107,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [搜尋與編輯實驗](../../format/README.md#search-and-edit-histories)量測首次批次編輯時從平坦快取切換到分塊快取的成本。只有測試版本會這樣切換。
 
+[多筆提交實驗](../../format/README.md#combining-committed-row-ids)驗證測試版能否在連續提交、復原與重做後合併修補最多 32 個不同的資料列，並檢查交易回滾及超出上限時的完整重建。
+
 [快取長時間測試](../../format/README.md#long-running-cache-sessions)會在同一個表格工作階段反覆編輯、復原、重做及更換讀取連線，追蹤記憶體用量。加上 `--baseline` 可交換兩個 `adaptive` 版本的執行順序，逐次核對搜尋時的快取決策與保留位元組數。
 
 [讀取連線記憶體測試](../../format/README.md#measuring-sqlite-reader-memory)會檢查 SQLite 是否先關閉舊的讀取連線，再開啟新連線。

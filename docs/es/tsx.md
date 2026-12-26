@@ -107,6 +107,8 @@ El [experimento de longitud de las filas](../../format/README.md#row-length-dist
 
 El [experimento de búsqueda y edición](../../format/README.md#search-and-edit-histories) mide el costo de pasar de un búfer plano a bloques en la primera edición por lotes. Solo la versión de prueba realiza este cambio.
 
+El [experimento de confirmaciones consecutivas](../../format/README.md#combining-committed-row-ids) comprueba si la versión de prueba puede actualizar hasta 32 filas distintas a la vez tras varias transacciones, incluidas las de deshacer y rehacer. También verifica la reversión de transacciones fallidas y la reconstrucción completa al superar el límite.
+
 La [prueba de larga duración de la caché](../../format/README.md#long-running-cache-sessions) mide el uso de memoria en una misma sesión al editar, deshacer, rehacer y sustituir conexiones de lectura repetidamente. Usa `--baseline` para comparar dos versiones de `adaptive` en ambos órdenes y comprobar que cada búsqueda toma la misma decisión de caché y reserva la misma cantidad de bytes.
 
 La [prueba de memoria de las conexiones de lectura](../../format/README.md#measuring-sqlite-reader-memory) comprueba que la conexión de lectura anterior de SQLite se cierre antes de abrir la siguiente.

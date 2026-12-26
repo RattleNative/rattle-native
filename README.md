@@ -481,6 +481,8 @@ The [row length experiment](format/README.md#row-length-distributions) compares 
 
 The [search and edit experiment](format/README.md#search-and-edit-histories) measures what it costs to switch from flat storage to blocks on the first batch edit. Only the test build makes this switch.
 
+The [multi-commit experiment](format/README.md#combining-committed-row-ids) checks whether a test worker can patch up to 32 distinct rows after several commits, including undo and redo. It also verifies rollback and the fallback to a full rebuild.
+
 The [cache soak test](format/README.md#long-running-cache-sessions) tracks memory across repeated edits, undo, redo and reader replacement in one long-lived table session. Use `--baseline` to compare two `adaptive` builds in both orders and check that each search makes the same cache decision and reserves the same number of bytes.
 
 The [reader memory check](format/README.md#measuring-sqlite-reader-memory) verifies that the previous SQLite reader closes before its replacement opens.

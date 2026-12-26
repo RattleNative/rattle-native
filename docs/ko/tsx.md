@@ -107,6 +107,8 @@ End를 누른 다음 Page Up을 누르면 필터링된 결과의 끝에서부터
 
 [검색 및 편집 실험](../../format/README.md#search-and-edit-histories)에서는 처음으로 여러 행을 편집할 때 단일 버퍼에서 블록 방식으로 전환하는 비용을 측정합니다. 이 전환은 테스트 빌드에서만 일어납니다.
 
+[연속 커밋 실험](../../format/README.md#combining-committed-row-ids)에서는 테스트 빌드가 연속 커밋과 실행 취소 및 다시 실행 후 서로 다른 행을 최대 32개까지 한 번에 갱신할 수 있는지 검증합니다. 롤백과 한도를 초과했을 때의 전체 재구축도 확인합니다.
+
 [캐시 장시간 테스트](../../format/README.md#long-running-cache-sessions)는 하나의 테이블 세션에서 편집, 실행 취소, 다시 실행, 읽기 연결 교체를 반복하며 메모리 사용량을 추적합니다. `--baseline`을 지정하면 두 `adaptive` 빌드의 실행 순서를 바꿔 가며 검색마다 캐시 사용 방식과 확보한 바이트 수가 일치하는지 확인합니다.
 
 [읽기 연결 메모리 테스트](../../format/README.md#measuring-sqlite-reader-memory)는 새 SQLite 읽기 연결을 열기 전에 이전 연결이 닫히는지 확인합니다.
