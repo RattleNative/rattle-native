@@ -411,7 +411,7 @@ with closing(sqlite3.connect(boundary)) as db:
     db.execute("UPDATE records SET f0_author=printf('%0512d',id) WHERE position<64")
     db.execute("UPDATE records SET f0_author=printf('%0116d',id) WHERE position>=64")
     db.commit()
-    for policy in ["auto", "chunked"]:
+    for policy in ["auto", "chunked", "adaptive"]:
         with table(f"{policy}-overestimate", source=boundary, cache=policy) as v:
             for term in ["B", "Bo", "o"]:
                 assert "1–8 of 16383" in search(v, term)
@@ -777,15 +777,16 @@ with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, clo
     src.backup(db)
     db.execute("""CREATE TRIGGER fail_last BEFORE UPDATE OF f1_pages ON records WHEN OLD.position=31
                   BEGIN SELECT RAISE(ABORT, 'fault'); END""")
-with table("chunked-rollback", source=failed_batch, cache="chunked") as v:
-    first_batch(v)
-    assert "invalid: SQLite store" in v.frame
-    assert "Nothing to undo" in v.send("history undo")
-    check_batch("chunked-rollback", False)
-    search(v, "青")
-    assert not v.rows()
-    trace = v.log.read_text()
-    assert "text cache hit 100000" in trace and "text patch " not in trace
+for policy in ["chunked", "adaptive"]:
+    with table(f"{policy}-rollback", source=failed_batch, cache=policy) as v:
+        first_batch(v)
+        assert "invalid: SQLite store" in v.frame
+        assert "Nothing to undo" in v.send("history undo")
+        check_batch(f"{policy}-rollback", False)
+        search(v, "青")
+        assert not v.rows()
+        trace = v.log.read_text()
+        assert "text cache hit 100000" in trace and "text patch " not in trace
 
 
 # A narrow first block admits a near-limit cache. The first replacement
@@ -796,20 +797,81 @@ with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, clo
     db.execute("DELETE FROM records WHERE position>=16384")
     db.execute("UPDATE records SET f0_author=printf('%0*d',CASE WHEN position<256 THEN 464 ELSE 484 END,id)")
     db.commit()
-with table("chunked-full", source=near_limit, cache="chunked") as v:
-    search(v, "Bo")
-    reserved, = [int(s.split()[4]) for s in v.log.read_text().splitlines() if s.startswith("text cache built ")]
-    assert 350 < 8388608 - reserved < 2600
-    values = "\n".join(["青" * 120] * 8)
-    v.send("nav down", "nav right", *(["extend down"] * 7))
-    assert "8 × 1 selected" in v.frame
-    v.send(f"paste {len(values.encode())}\n{values}")
-    assert "Pasted" in v.frame
-    assert "1–8 of 8" in search(v, "青")
-    assert "1–8 of 8" in search(v, "青青")
+for policy in ["chunked", "adaptive"]:
+    with table(f"{policy}-full", source=near_limit, cache=policy) as v:
+        search(v, "Bo")
+        reserved, = [int(s.split()[4]) for s in v.log.read_text().splitlines() if s.startswith("text cache built ")]
+        assert 350 < 8388608 - reserved < 2600
+        values = "\n".join(["青" * 120] * 8)
+        v.send("nav down", "nav right", *(["extend down"] * 7))
+        assert "8 × 1 selected" in v.frame
+        v.send(f"paste {len(values.encode())}\n{values}")
+        assert "Pasted" in v.frame
+        assert "1–8 of 8" in search(v, "青")
+        assert "1–8 of 8" in search(v, "青青")
+        trace = v.log.read_text()
+        assert "text patch discarded" in trace and "text auto budget 16384 " in trace
+        assert "text cache hit" not in trace and "text blocks patched" not in trace
+
+
+# Both snapshots contain 16,384 normalized bodies averaging 492 bytes.
+# Only flat fits the conservative estimates on a full scan. The first
+# prefix overestimates the total. The second underestimates it and leaves
+# 1,008 unused bytes in each block, exhausting the actual chunked budget.
+adaptive = out / "adaptive.sqlite3"
+with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(adaptive)) as db:
+    src.backup(db)
+    db.execute("DELETE FROM records WHERE position>=16384")
+    db.execute("UPDATE records SET f2_title=printf('Book %06d',position+1), "
+               "f0_author=printf('%0*d',480+(position<64)-(position>=16320),id)")
+    db.commit()
+with table("adaptive-measure", source=adaptive, cache="adaptive") as v:
+    for term in ["Bo", "B", "o"]:
+        assert "1–8 of 16384" in search(v, term)
     trace = v.log.read_text()
-    assert "text patch discarded" in trace and "text auto budget 16384 " in trace
-    assert "text cache hit" not in trace and "text blocks patched" not in trace
+    assert trace.count("text auto defer 16384 8060928") == trace.count("text adaptive flat") == 1
+    assert trace.count("text cache hit 16384") == 1 and "text cache limit" not in trace
+
+with closing(sqlite3.connect(adaptive)) as db:
+    # 10*92 + 104 fills the first 1 KiB. Two 504-byte bodies leave 16
+    # bytes before 242 half-KiB bodies and a final 16-byte row.
+    db.execute("""UPDATE records SET f0_author=printf('%0*d',CASE
+                  WHEN position%256<10 THEN 80 WHEN position%256=10 THEN 92
+                  WHEN position%256<13 THEN 492 WHEN position%256=255 THEN 4
+                  ELSE 500 END,0)""")
+    db.commit()
+with table("adaptive-overflow", source=adaptive, cache="adaptive") as v:
+    for term in ["Bo", "B", "o"]:
+        assert "1–8 of 16384" in search(v, term)
+    trace = v.log.read_text()
+    assert trace.count("text cache limit 8388608") == trace.count("text auto defer 16384 8060928") == 1
+    assert trace.count("text adaptive flat") == trace.count("text cache hit 16384") == 1
+    assert "text adaptive chunked" not in trace
+
+
+# An edit invalidates the adaptive flat cache. Cross the flat limit by
+# growing a title, undo, then shorten the sampled prefix to admit blocks.
+with closing(sqlite3.connect(adaptive)) as db:
+    db.execute("UPDATE records SET f0_author=printf('%0480d',id)")
+    db.commit()
+with table("adaptive-switch", source=adaptive, cache="adaptive") as v:
+    search(v, "Bo")
+    assert "text adaptive flat" in v.log.read_text()
+    v.send("press 200,180", "release 200,180", "edit commit 青青abcdefgh", "edit submit")
+    assert "Saved" in v.frame
+    assert "1–1 of 1" in search(v, "青")
+    assert "text auto budget 16384 8060931" in v.log.read_text()
+    v.send("history undo")
+    assert "Undone" in v.frame
+    for term in ["B", "Bo"]:
+        assert "1–8 of 16384" in search(v, term)
+    trace = v.log.read_text()
+    assert trace.count("text adaptive flat") == 2 and "text auto defer 16384 8060928" in trace
+    v.send("press 200,180", "release 200,180", "edit commit 青0", "edit submit")
+    assert "Saved" in v.frame
+    assert "1–1 of 1" in search(v, "青")
+    trace = v.log.read_text()
+    assert trace.count("text adaptive chunked") == 1 and "text patch " not in trace
 
 
 with table("unknown-cache", cache="other") as v:

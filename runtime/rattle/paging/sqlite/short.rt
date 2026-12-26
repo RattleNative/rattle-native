@@ -34,12 +34,31 @@ fn fits(rows: usize, bytes: usize, chunked: bool) -> bool {
     slots * ENTRY + bytes + TEXT_CHUNK - 1 <= LIMIT
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CachePolicy { Flat, Chunked, Adaptive }
+
+#[derive(Clone, Copy)]
+pub(super) enum Layout { Flat, Chunked(usize) }
+
+impl CachePolicy {
+    // Apply the same priority to the sample and to a measured snapshot.
+    fn layout(self, rows: usize, bytes: usize) -> Option<Layout> {
+        if !matches!(self, Self::Flat) && fits(rows, bytes, true) {
+            return Some(Layout::Chunked(rows));
+        }
+        if !matches!(self, Self::Chunked) && fits(rows, bytes, false) {
+            return Some(Layout::Flat);
+        }
+        None
+    }
+}
+
 pub(super) enum TextCache {
     Off,
     Second,
     Auto,
     // A deferred chunked build reuses the exact count from its validated scan.
-    Cold(usize),
+    Cold(Layout),
     Ready(Storage),
 }
 
@@ -57,10 +76,10 @@ enum Text {
 }
 
 impl Storage {
-    fn new(rows: usize, chunked: bool) -> Self {
+    fn new(layout: Layout) -> Self {
         let mut ends = Vec::new();
         let mut reserved = 0;
-        let text = if chunked {
+        let text = if let Layout::Chunked(rows) = layout {
             // The sample or deferred scan checked fits() on this snapshot.
             ends.reserve_exact(rows);
             let mut parts = Vec::new();
@@ -162,17 +181,25 @@ impl Store {
     pub(crate) fn configure_text_cache(&mut self, policy: &str, hint: CacheHint) {
         if self.writer_format.is_some() { return; }
         self.next_cache = hint;
-        self.chunked = policy == "chunked";
+        self.cache_policy = match policy {
+            "chunked" => CachePolicy::Chunked,
+            "adaptive" => CachePolicy::Adaptive,
+            _ => CachePolicy::Flat,
+        };
         self.text_cache = match policy {
-            "1" => TextCache::Cold(0),
+            "1" => TextCache::Cold(Layout::Flat),
             "second" => TextCache::Second,
-            "auto" | "incremental" | "chunked" => TextCache::Auto,
+            "auto" | "incremental" | "chunked" | "adaptive" => TextCache::Auto,
             _ => TextCache::Off,
         };
     }
 
     pub(crate) fn take_text_cache(&mut self) -> Option<TextTransfer> {
         let TextCache::Ready(data) = std::mem::replace(&mut self.text_cache, TextCache::Off) else { return None; };
+        // Adaptive flat snapshots rebuild on the next search, just like auto.
+        if matches!(self.cache_policy, CachePolicy::Adaptive) && matches!(data.text, Text::Flat(_)) {
+            return None;
+        }
         Some(TextTransfer { data, indexed: self.indexed })
     }
 
@@ -279,15 +306,15 @@ impl Store {
             return Ok(result);
         }
 
-        let mut planned_rows = match self.text_cache {
-            TextCache::Cold(rows) => rows,
-            _ => 0,
+        let mut layout = match self.text_cache {
+            TextCache::Cold(plan) => plan,
+            _ => Layout::Flat,
         };
         if matches!(self.text_cache, TextCache::Auto) {
             let predicted = if matches!(self.next_cache, CacheHint::Measure) { None }
                             else { self.predict_fit()? };
-            if let Some(rows) = predicted {
-                planned_rows = rows;
+            if let Some(plan) = predicted {
+                layout = plan;
             } else {
                 // Measure while completing the requested scan. No speculative
                 // allocations after an overflow or an unfavorable estimate.
@@ -300,15 +327,15 @@ impl Store {
                 self.check()?;
                 if cancelled() { return Err("SQLite interrupted"); }
                 self.text_cache = TextCache::Off;
-                if !fits(rows, bytes, self.chunked) {
-                    self.next_cache = CacheHint::Measure;
-                    eprintln!("text auto budget {} {}", rows, bytes);
-                } else {
+                if let Some(plan) = self.cache_policy.layout(rows, bytes) {
                     self.next_cache = CacheHint::Sample;
                     if worth_caching(rows, bytes) {
-                        self.text_cache = TextCache::Cold(rows);
+                        self.text_cache = TextCache::Cold(plan);
                         eprintln!("text auto defer {} {}", rows, bytes);
                     }
+                } else {
+                    self.next_cache = CacheHint::Measure;
+                    eprintln!("text auto budget {} {}", rows, bytes);
                 }
                 return Ok(result);
             }
@@ -319,19 +346,22 @@ impl Store {
                 // An interrupted or invalid scan must not prime this reader.
                 self.check()?;
                 if cancelled() { return Err("SQLite interrupted"); }
-                self.text_cache = TextCache::Cold(0);
+                self.text_cache = TextCache::Cold(Layout::Flat);
             }
             return Ok(result);
         }
-        let mut pending = Some(Storage::new(planned_rows, self.chunked));
+        let adaptive = matches!(self.cache_policy, CachePolicy::Adaptive);
+        let mut pending = Some(Storage::new(layout));
+        let mut bytes = 0usize;
         let result = self.scan_short(query, capacity, |id, body| {
+            if adaptive { bytes = bytes.saturating_add(body.len()); }
             if let Some(cache) = &mut pending {
                 if !cache.append(id, body) { pending = None; }
             }
         })?;
         self.check()?;
         if cancelled() { return Err("SQLite interrupted"); }
-        if self.chunked {
+        if let Layout::Chunked(planned_rows) = layout {
             if let Some(cache) = &pending {
                 if cache.rows() != planned_rows { return Err(INVALID); }
             }
@@ -339,13 +369,30 @@ impl Store {
         self.text_cache = match pending {
             Some(cache) => {
                 self.next_cache = CacheHint::Sample;
+                if adaptive {
+                    match layout {
+                        Layout::Chunked(_) => eprintln!("text adaptive chunked"),
+                        Layout::Flat => eprintln!("text adaptive flat"),
+                    }
+                }
                 eprintln!("text cache built {} {}", cache.rows(), cache.reserved);
                 TextCache::Ready(cache)
             }
             None => {
-                self.next_cache = CacheHint::Measure;
                 eprintln!("text cache limit {}", LIMIT);
-                TextCache::Off
+                // A skewed sample can exhaust block capacity when flat still
+                // fits. Finish this scan and retry once on the next request.
+                match (self.cache_policy, layout) {
+                    (CachePolicy::Adaptive, Layout::Chunked(rows)) if fits(rows, bytes, false) => {
+                        self.next_cache = CacheHint::Sample;
+                        eprintln!("text auto defer {} {}", rows, bytes);
+                        TextCache::Cold(Layout::Flat)
+                    }
+                    _ => {
+                        self.next_cache = CacheHint::Measure;
+                        TextCache::Off
+                    }
+                }
             }
         };
         Ok(result)
@@ -353,18 +400,17 @@ impl Store {
 
     // The sample is advisory. A skewed prefix can delay a useful build,
     // or trigger one bounded attempt. The full scan remains authoritative.
-    fn predict_fit(&self) -> Checked<Option<usize>> {
+    fn predict_fit(&self) -> Checked<Option<Layout>> {
         let rows = self.db.scalar("SELECT count(*) FROM records", None)?;
-        if rows == 0 || !fits(rows, 0, self.chunked) { return Ok(None); }
+        if rows == 0 || self.cache_policy.layout(rows, 0).is_none() { return Ok(None); }
         let sql = format!("{} ORDER BY position LIMIT {}", self.schema.select, SAMPLE);
         let stmt = self.db.prepare(&sql, None)?;
         let mut text = String::new();
         let mut bytes = 0usize;
         while stmt.next()? { bytes += self.short_body(&stmt, &mut text)?.len(); }
         let estimate = bytes.saturating_mul(rows) / rows.min(SAMPLE);
-        if worth_caching(rows, estimate) && fits(rows, estimate, self.chunked) {
-            Ok(Some(rows))
-        } else { Ok(None) }
+        if !worth_caching(rows, estimate) { return Ok(None); }
+        Ok(self.cache_policy.layout(rows, estimate))
     }
 
     fn short_body(&self, stmt: &Statement, text: &mut String) -> Checked<String> {

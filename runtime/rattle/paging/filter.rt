@@ -113,7 +113,7 @@ impl Search {
         let ids = match std::env::var("RTN_TABLE_TEXT_CACHE").as_deref() {
             Ok("incremental") if paste => None,
             Ok("incremental") => history.changed_ids(undo, false),
-            Ok("chunked") => history.changed_ids(undo, true),
+            Ok("chunked") | Ok("adaptive") => history.changed_ids(undo, true),
             _ => return,
         };
         let mut state = self.state.lock().unwrap();
