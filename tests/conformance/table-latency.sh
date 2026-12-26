@@ -3,7 +3,11 @@
 set -euo pipefail
 fixtures=$(realpath "${1:?expected the paged software evidence directory}")
 control=poll
-if [[ -n ${3:-} ]]; then
+driver=table_latency
+if [[ ${3:-} == --cache ]]; then
+    driver=cache_window
+    for tool in wtype wl-copy wl-paste grim magick; do command -v "$tool" >/dev/null; done
+elif [[ -n ${3:-} ]]; then
     baseline=$(realpath "$3")
     test -x "$baseline"
     control=baseline
@@ -35,4 +39,8 @@ export RTN_TABLE_LAYOUT_DIR="$run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
 source tests/compositor.sh
 swaymsg -q 'output HEADLESS-1 mode 840x600'
-python3 -BI ../../tests/conformance/table_latency.py "$fixtures" "$run" "${2:-5}" "$control"
+if [[ $driver == cache_window ]]; then
+    python3 -BI ../../tests/conformance/cache_window.py "$fixtures" "$run" "${2:-8}"
+else
+    python3 -BI ../../tests/conformance/table_latency.py "$fixtures" "$run" "${2:-5}" "$control"
+fi
