@@ -361,6 +361,34 @@ Each session filters on hidden text, pastes changes into 32 rows across 16 block
 
 In `summary.json`, `cold_ms` and `warm_ms` cover the first two short searches. `combined_ms` sums the time for the first paste, undo, redo and replacement paste, including the first short search after each write. It excludes selection, FTS5 checks, the paired commits and window presentation. `cold_kib` and `final_kib` report private memory growth from the first frame. Check `busy_pct` and `huge_delta_kib` in `events.csv` before interpreting differences.
 
+#### Row length distributions
+
+The [distribution experiment](../tests/conformance/cache_distribution.py) compares two existing policies on synthetic inputs that fit both layouts. Each session uses a fixed policy. `auto` builds a flat buffer and rebuilds it after changes. `adaptive` builds blocks and patches single transactions. The length rules below run offline on the initial snapshot. They do not change the runtime or measure the cost of sampling in SQLite.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/cache_distribution.py "$run" "$run/filter-timing/desktop" --rounds 8
+python3 -BI tests/conformance/cache_distribution.py "$run" "$run/reader-test/desktop" --check
+```
+
+Use an even number of timing rounds to alternate which policy goes first. The headless regression runs one pair per workload with the reader probe and checks query results, cache decisions, FTS5 and connection lifetimes. It has no timing thresholds.
+
+The 100,000-row Book sessions cover single edits and dense and scattered pastes. Six additional fixtures use 16,384 rows with a hidden field. Lengths count UTF-8 bytes after lowercasing and include spaces between searchable fields.
+
+| Fixture | Distribution |
+| --- | --- |
+| `uniform` | Every row occupies 32 bytes. |
+| `interleaved` | Every eighth row occupies 88 bytes and the rest occupy 24. |
+| `clustered` | The same 88-byte rows occur together at the end. |
+| `rare-wide` | Every 32nd row occupies 280 bytes and the rest occupy 24. |
+| `late-wide` | The first 64 rows occupy 24 bytes each and the rest occupy 400. |
+| `lowercase` | Four occurrences of `İ` increase each row from 30 to 34 bytes. |
+
+The first four distributions all average 32 bytes. In `summary.json`, `samples` compares the first 64 rows, eight adjacent rows from the middle of each eighth of the table, and the full table. The spread sample can overrepresent regularly spaced outliers. The full profile describes the data and does not identify the faster layout.
+
+The trial cutoff of 32 bytes corresponds to 8 KiB for 256 rows of uniform text. `mean_only` selects `auto` at or below the cutoff. `mean_and_p95` also requires the nearest-rank 95th percentile to meet it. Otherwise the rule selects `adaptive`. Compare these choices with the measurements for both policies.
+
+`cold_ms` and `warm_ms` cover the first two searches. `edit_search_ms` sums the first short searches after a save or paste, undo, redo and, for the hidden field fixtures, a replacement paste. It excludes the writes, FTS5 queries, paired commits and window presentation. Compare workloads with the same number of edits. `cold_bytes` is reserved cache capacity. `cold_kib` and `final_kib` are private memory growth from the initial frame. Review the median host load in `busy_pct` and the individual runs in `events.csv`.
+
 #### Long-running cache sessions
 
 The [cache soak test](../tests/conformance/cache_soak.py) runs `auto` and `adaptive` in separate processes using the SQLite reader probe. Each process holds one table open across all cycles. Use the paged evidence directory from `tests/conformance/run.sh --regression`.

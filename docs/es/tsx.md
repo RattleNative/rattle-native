@@ -103,6 +103,8 @@ La [comparación de cachés](../../format/README.md#comparing-batch-cache-polici
 
 Configura `RTN_TABLE_TEXT_CACHE=adaptive` para probar la política experimental. Da prioridad a los bloques y usa un búfer plano si es la única opción que cabe en el presupuesto. Si ambas opciones superan el límite, recorre los datos sin caché. El comportamiento predeterminado se mantiene. Al construir la caché por bloques, el hilo de trabajo reutiliza un único búfer temporal de hasta 128 KiB y lo libera al terminar el recorrido.
 
+El [experimento de longitud de las filas](../../format/README.md#row-length-distributions) compara la memoria y el tiempo de búsqueda con un búfer plano o por bloques para distintas distribuciones con la misma media.
+
 La [prueba de larga duración de la caché](../../format/README.md#long-running-cache-sessions) mide el uso de memoria en una misma sesión al editar, deshacer, rehacer y sustituir conexiones de lectura repetidamente. Usa `--baseline` para comparar dos versiones de `adaptive` en ambos órdenes y comprobar que cada búsqueda toma la misma decisión de caché y reserva la misma cantidad de bytes.
 
 La [prueba de memoria de las conexiones de lectura](../../format/README.md#measuring-sqlite-reader-memory) comprueba que la conexión de lectura anterior de SQLite se cierre antes de abrir la siguiente.

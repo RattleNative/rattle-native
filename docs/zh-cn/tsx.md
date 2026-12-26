@@ -103,6 +103,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 设置 `RTN_TABLE_TEXT_CACHE=adaptive` 可试用自适应缓存。系统优先使用分块布局，只有平坦布局符合预算时才改用平坦布局，两者都超出预算时直接扫描。默认行为保持不变。构建分块缓存时，后台线程会重复使用一个上限为 128 KiB 的临时缓冲区，扫描结束后即释放。
 
+[数据行长度实验](../../format/README.md#row-length-distributions)比较平均长度相同、分布不同时，平坦和分块布局的内存用量与搜索时间。
+
 [缓存长时间测试](../../format/README.md#long-running-cache-sessions)在同一个表格会话中反复编辑、撤销、重做和更换读取连接，跟踪内存使用情况。添加 `--baseline` 可交换两个 `adaptive` 版本的运行顺序，逐次核对搜索时的缓存决策和预留字节数。
 
 [读取连接内存测试](../../format/README.md#measuring-sqlite-reader-memory)会检查 SQLite 是否先关闭旧的读取连接，再打开新连接。
