@@ -30,7 +30,7 @@ def paste_command(view, reader, changed):
     return f"paste {len(values.encode())}\n{values}"
 
 
-def exercise(run, books, exe, log, policy, shape, records):
+def exercise(run, books, exe, log, policy, shape, records, *, warm=False):
     term = "地" if shape == "scattered" else "Bo"
     count = 1 if shape == "single" else 32
     matches = [r for r in records if term.lower() in (r[2] + " " + r[1]).lower()]
@@ -69,6 +69,11 @@ def exercise(run, books, exe, log, policy, shape, records):
                         huge_delta_kib=huge - initial_huge if huge is not None and initial_huge is not None else None)
 
         yield query("cold", term, matches, "built")
+        if warm:
+            repeat = "圖" if shape == "scattered" else "B"
+            expected = [r for r in records if repeat.lower() in (r[2] + " " + r[1]).lower()]
+            assert expected == matches
+            yield query("warm", repeat, expected, "hit")
         if count == 1:
             view.send("press 200,180", "release 200,180", "edit commit " + changed[0][1])
             command, notice = "edit submit", "Saved"

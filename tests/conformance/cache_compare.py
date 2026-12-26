@@ -70,8 +70,9 @@ def check_store(path, expected, batch):
             assert {str(key) for key, in keys} == ({r[0] for r in expected[:32]} if batch == i else set())
 
 
-def exercise(work, db, exe, log, shape, policy, hits, total):
-    size = LAYOUTS[shape][0]
+def exercise(work, db, exe, log, shape, policy, hits, total, *, size=None):
+    if size is None:
+        size = LAYOUTS[shape][0]
     allowed = ADMITTED.get(shape, {"auto", "chunked"})
     if policy == "adaptive":
         admitted = bool(allowed)
