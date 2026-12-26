@@ -107,7 +107,7 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [搜索与编辑实验](../../format/README.md#search-and-edit-histories)测量首次批量编辑时从平坦缓存切换到分块缓存的开销。只有测试版本会这样切换。
 
-[多次提交实验](../../format/README.md#combining-committed-row-ids)验证测试版能否在连续提交、撤销和重做后合并更新最多 32 个不同的数据行，并检查事务回滚和超出上限时的完整重建。
+使用 `adaptive` 时，后台线程会[合并多次提交的更改](../../format/README.md#combining-committed-row-ids)，包括撤销和重做，最多更新 32 个不同的数据行。事务回滚会保留此前待更新的更改。累计到第 33 个不同的数据行时，系统会重新加载。
 
 [缓存长时间测试](../../format/README.md#long-running-cache-sessions)在同一个表格会话中反复编辑、撤销、重做和更换读取连接，跟踪内存使用情况。添加 `--baseline` 可交换两个 `adaptive` 版本的运行顺序，逐次核对搜索时的缓存决策和预留字节数。
 
