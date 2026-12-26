@@ -86,8 +86,10 @@ def fixture(run, work, shape):
 def actions(shape, policy):
     # The two over-budget cases cannot fit even the normalized text alone.
     size, _, _ = SHAPES[shape]
-    if policy in ("auto", "deferred") and shape in ("overflow", "expanded"):
+    if policy in ("auto", "deferred", "incremental") and shape in ("overflow", "expanded"):
         return ["budget", "scan", "scan"] + ["budget"] * 4 + ["scan", "scan"]
+    if policy == "incremental":
+        return ["built", "hit", "hit"] + ["patch"] * 4 + ["hit", "hit"]
     if policy == "deferred":
         return ["built", "hit", "hit", "built", "defer", "defer", "defer", "built", "hit"]
     if policy == "off" or (policy == "previous" and size < 16384):
@@ -102,7 +104,7 @@ def actions(shape, policy):
 def exercise(work, source, exe, log, shape, policy, hits, total):
     plan = iter(actions(shape, policy))
     size = SHAPES[shape][0]
-    setting = POLICIES["auto" if policy in ("previous", "deferred") else policy]
+    setting = {"previous": "auto", "deferred": "auto", "incremental": "incremental", **POLICIES}[policy]
     with producer(work, source, exe, log, setting) as (view, reader):
         initial = private_kib(view.proc.pid)
         reserved = 0
@@ -113,12 +115,20 @@ def exercise(work, source, exe, log, shape, policy, hits, total):
             sample, lines = measure(view, reader, name, ["edit commit " + term, "edit submit"],
                                     len(expected), expected[:8], action == "fts")
             tags = [s for s in lines if s.startswith(("text cache ", "text auto "))]
+            patches = [s for s in lines if s.startswith("text patch ")]
+            if action == "patch":
+                patch, = patches
+                assert patch.startswith(f"text patch applied {size} "), lines
+                reserved = int(patch.split()[4])
+                assert 0 < reserved <= LIMIT
+            else:
+                assert not patches, lines
             if action == "built":
                 tag, = tags
                 assert tag.startswith(f"text cache built {size} "), lines
                 reserved = int(tag.split()[4])
                 assert 0 < reserved <= LIMIT
-            elif action == "hit":
+            elif action in ("hit", "patch"):
                 assert tags == [f"text cache hit {size}"] and reserved, lines
             elif action in ("budget", "defer"):
                 # Only the first title changes, from Book 000001 to 青0 through 青3.
@@ -157,18 +167,23 @@ def main():
     parser.add_argument("observer", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--rounds", type=int, default=4)
-    mode.add_argument("--check", action="store_true", help="verify auto once per layout for headless regression")
+    mode.add_argument("--check", action="store_true", help="verify auto and incremental once per layout")
     compare = parser.add_mutually_exclusive_group()
     compare.add_argument("--baseline", type=Path, help="compare the previous row-only auto observer with off and auto")
     compare.add_argument("--deferred-baseline", type=Path, help="compare auto that deferred after a single lookup")
+    compare.add_argument("--incremental", action="store_true", help="compare off, auto and incremental")
     args = parser.parse_args()
     baseline = args.baseline or args.deferred_baseline
-    if baseline and args.check:
-        parser.error("baseline comparisons require a timing run")
+    if (baseline or args.incremental) and args.check:
+        parser.error("policy comparisons require a timing run")
     if not 1 <= args.rounds <= 50:
         parser.error("expected 1–50 rounds")
     rounds = 1 if args.check else args.rounds
-    policies = ["auto"] if args.check else list(POLICIES)
+    policies = list(POLICIES)
+    if args.check:
+        policies = ["auto", "incremental"]
+    elif args.incremental:
+        policies = ["off", "auto", "incremental"]
     if baseline:
         baseline = baseline.resolve()
         policies = ["off", "previous" if args.baseline else "deferred", "auto"]
@@ -213,6 +228,7 @@ def main():
                             short_ms=sum(s["frame_ms"] for s in samples if s["action"] != "fts"),
                             skips=sum(s["action"] == "budget" for s in samples),
                             deferred=sum(s["action"] == "defer" for s in samples),
+                            patches=sum(s["action"] == "patch" for s in samples),
                             builds=sum(s["action"] == "built" for s in samples),
                             limits=sum(s["action"] == "limit" for s in samples)))
                         for sample in samples:
