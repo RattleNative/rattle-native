@@ -93,11 +93,11 @@ def exercise(run, books, exe, log, policy, shape, records):
         yield query("tail", "圖", expected, "hit")
 
 
-def check_readers(log):
+def check_readers(log, opens=5):
     # The initial read-only fixture copy and each subsequent query reader
     # must close successfully before the next opens, including at shutdown.
     events = [line.split() for line in log.read_text().splitlines() if line.startswith("reader ")]
-    expected = [("open", 1), ("closing", 1), ("closed", 0)] * 5
+    expected = [("open", 1), ("closing", 1), ("closed", 0)] * opens
     assert [(e[1], int(e[2])) for e in events] == expected, (log, events)
     return dict(opens=len(events) // 3, cache_sample_max=max(int(e[3]) for e in events),
                 sqlite_peak=max(int(e[5]) for e in events))

@@ -115,7 +115,9 @@ def measure(view, reader, name, events, count, expected, indexed, single=True):
     settle(view, reader)
     elapsed = time.perf_counter_ns() - start
     assert view.rows() == expected, (name, view.rows(), expected)
-    lines = view.log.read_bytes()[offset:].decode().splitlines()
+    with view.log.open("rb") as trace:
+        trace.seek(offset)
+        lines = trace.read().decode().splitlines()
     page = [s for s in lines if s.startswith("page ")][-1]
     assert page == f"page 0 {count} {min(count, 24)} {int(indexed)}", lines
     applied, = [s.split()[2] for s in lines if s.startswith("query applied ")]
