@@ -505,6 +505,28 @@ The `search` case sends Enter about 20 ms after typing `Book 0` and measures fro
 
 The printed directory contains `events.csv`, per-session logs, captures and `summary.json`. Check the sample counts, median, nearest-rank p95, CPU utilization and number of watchdog recoveries. Timing is opt-in and has no pass threshold.
 
+#### Comparing cache policies in a window
+
+Use the directory printed by `tests/conformance/paged.sh --software` as `$run`. The [cache comparison](../tests/conformance/cache_window.py) also needs `wtype`, `wl-copy`, `wl-paste`, `grim` and ImageMagick's `magick`. Use an even number of rounds from 2 through 50.
+
+```sh
+nice -n 19 tests/conformance/table-latency.sh "$run" 8 --cache
+```
+
+Each round opens two fresh windows in alternating order. One unsets `RTN_TABLE_TEXT_CACHE` and the other sets it to `adaptive`. Both use notifications, the same binaries and independent copies of the 100,000 synthetic books. The clipboard, layout and database writes stay in the private test session.
+
+| Case | Action | Expected result |
+| --- | --- | --- |
+| `cold` | Search for `地` in a new session | 100 rows, first block build with `adaptive` |
+| `warm` | Replace the query with `圖` | 100 rows, cache hit with `adaptive` |
+| `burst` | Type `boo` and press Backspace at 35 ms intervals | Only the final draft `bo` runs, matching all 100,000 rows |
+| `edited` | Paste titles and page counts into 32 rows, undo, redo, then search for `青` | 32 rows, one patched block with `adaptive` |
+| `fts` | Search for `青禾0` | 32 rows via FTS5 in both modes |
+
+Most samples start at Enter, about 20 ms after typing. The burst starts at Backspace and includes the 120 ms quiet period. Each sample ends at presentation of the matching result page. Editing time is excluded. The driver checks the rows and FTS5 entries after each write, compares every captured page with synchronous replay and verifies the original database digest.
+
+In `events.csv`, `producer_kib` and `host_kib` measure private clean and dirty pages after the result. `growth_kib` measures producer growth since the first frame. These are snapshots, so transient peaks can be higher. CPU utilization covers input and the wait for the page. In `summary.json`, a negative `paired_delta_ms` means lower presentation latency with `adaptive` in the median pairwise difference. With eight rounds, p95 is the largest sample per case and mode. The initial query uses a fresh process with no guarantee of a cold OS page cache. Later cases share that session, including the final indexed search.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

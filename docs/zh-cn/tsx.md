@@ -115,6 +115,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 在 Linux 上，分页就绪时会立即通知窗口。[输入延迟测试](../../format/README.md#measuring-input-to-presentation)会与每 16 毫秒轮询一次的方式进行对比，测量从收到按键或鼠标滚轮事件到合成器呈现该页的时间。
 
+[窗口缓存对比测试](../../format/README.md#comparing-cache-policies-in-a-window)会测量默认设置和 `adaptive` 的画面呈现延迟与私有内存用量，涵盖首次搜索、再次搜索、连续输入，以及粘贴 32 条记录、撤销并重做后的搜索。
+
 按住 Shift 点击列标题或按 Ctrl+Shift+S，依次添加排序列、反转方向或移除排序。数字表示优先级。按住 Ctrl 点击列标题，或在单元格按 Ctrl+F，即可筛选该列。输入部分文本或整数比较式（如 `>=14`），按 Enter 应用。每行须满足全部条件。提交空值可移除单个条件，退出编辑器后按 Ctrl+Shift+F 可清除所有列筛选。
 
 ## 用键盘操作组件

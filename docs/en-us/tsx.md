@@ -115,6 +115,8 @@ The [reader memory check](../../format/README.md#measuring-sqlite-reader-memory)
 
 On Linux, the window can wake as soon as a page is ready. The [input latency test](../../format/README.md#measuring-input-to-presentation) compares this with 16 ms polling and measures when the compositor presents the page after a key press or mouse wheel event.
 
+The [window cache comparison](../../format/README.md#comparing-cache-policies-in-a-window) measures presentation latency and private memory with the default settings and `adaptive`. It covers first and repeated searches, rapid typing, and searches after a 32-row paste, undo and redo.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard

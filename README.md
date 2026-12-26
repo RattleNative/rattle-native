@@ -489,6 +489,8 @@ The [reader memory check](format/README.md#measuring-sqlite-reader-memory) verif
 
 On Linux, the software window wakes when the table worker publishes a result. The [input latency test](format/README.md#measuring-input-to-presentation) compares notifications with 16 ms polling, from SDL keyboard or wheel input to presentation on a private Wayland output.
 
+The [window cache comparison](format/README.md#comparing-cache-policies-in-a-window) measures presentation latency and private memory with the default settings and `adaptive`. It covers first and repeated searches, rapid typing, and searches after a 32-row paste, undo and redo.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.
