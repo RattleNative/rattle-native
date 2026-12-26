@@ -90,7 +90,7 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
     # Check statement counts on synthetic first pages, with no latency threshold.
     runtime/rattle/paging/build.sh "$run/filter-trace" --software "$PWD/tests/conformance/table_filter.c"
     cmp "$run/soft/desktop.object" "$run/filter-trace/desktop.object"
-    sha256sum tests/conformance/{table_filter.c,table_filter.py,table_cache.py,cache_stress.py,cache_batch.py,cache_compare.py,table_paging.py} "$run/filter-trace/desktop" >>"$run/versions.txt"
+    sha256sum tests/conformance/{table_filter.c,table_filter.py,table_cache.py,cache_stress.py,cache_batch.py,cache_compare.py,cache_soak.py,table_paging.py} "$run/filter-trace/desktop" >>"$run/versions.txt"
     python3 -I tests/conformance/table_filter.py "$run" "$run/filter-trace/desktop" --first-page --rounds 1 | tee -a "$run/results.txt"
     # Assert policy decisions and edit invalidation without timing thresholds.
     python3 -I tests/conformance/table_cache.py "$run" "$run/filter-trace/desktop" --rounds 1 | tee -a "$run/results.txt"
@@ -103,6 +103,7 @@ if [[ $mode == --software || $mode == --regression-check ]]; then
     cmp "$run/soft/desktop.object" "$run/reader-test/desktop.object"
     sha256sum tests/conformance/reader_memory.c "$run/reader-test/desktop" >>"$run/versions.txt"
     python3 -I tests/conformance/cache_batch.py "$run" "$run/reader-test/desktop" --check-readers | tee -a "$run/results.txt"
+    python3 -I tests/conformance/cache_soak.py "$run" "$run/reader-test/desktop" --check | tee -a "$run/results.txt"
 fi
 if [[ $mode == --edit || $mode == --regression-check ]]; then
     python3 -I tests/conformance/editable.py "$run" | tee -a "$run/results.txt"
