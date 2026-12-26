@@ -371,6 +371,16 @@ Compare the same phase across cycles in `events.csv`. At `retire`, the old reade
 
 In `summary.json`, `first_kib` and `last_kib` compare median private memory after rebuilding over the first and last 16 cycles, or half the session for shorter runs. `max_kib` is the largest sample at that phase. A stable retained allocation can be reused. These samples alone cannot prove that every allocation was freed.
 
+To isolate changes in how the worker allocates buffers, pass a second SQLite reader probe with `--baseline`. Both executables must support `adaptive` and report the same cache events. Use the same compiler and SQLite library for both builds. For example, save the original probe as `$baseline` before building the candidate.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/cache_soak.py "$run" "$run/reader-test/desktop" --baseline "$baseline" --cycles 48
+```
+
+For each layout the driver starts four independent `adaptive` sessions in the order baseline, candidate, candidate, baseline. It checks the sequence of commits, phases, cache decisions, match counts and reserved bytes against the first session, including warmup. Use this comparison only when the cache layout and capacity rules should stay the same. Both executable digests appear in `summary.json`. Use `--check` for a two-cycle smoke test.
+
+Compare `block_kib` and `retired_kib` across builds over the same final window as `last_kib`. The block build occurs at `rebuild` for mixed fields and at `shrink` for the boundary layout, which returns to flat storage at `rebuild`. The median `block_cpu_ms` covers the worker query that builds the blocks, including the SQLite scan. It excludes reader setup and window presentation. Review `busy_pct` and both execution orders before interpreting differences. Memory and CPU observations have no pass thresholds.
+
 ### Profiling sorted SQLite pages
 
 Use the same synthetic `run` directory. Build the [test observer](../tests/conformance/table_sql.c) separately from the normal producer. The object comparison checks that instrumentation is confined to the C host. The [driver](../tests/conformance/table_sql.py) runs in private session copies and verifies each destination against an independent SQL result.

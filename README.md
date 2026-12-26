@@ -477,7 +477,7 @@ The [cache comparison](format/README.md#comparing-batch-cache-policies) checks l
 
 Set `RTN_TABLE_TEXT_CACHE=adaptive` to try the experimental policy. It prefers blocks, falls back to a flat buffer if only that fits, and scans without caching when both exceed the budget. The default is unchanged.
 
-The [cache soak test](format/README.md#long-running-cache-sessions) tracks memory across repeated edits, undo, redo and reader replacement in one long-lived table session.
+The [cache soak test](format/README.md#long-running-cache-sessions) tracks memory across repeated edits, undo, redo and reader replacement in one long-lived table session. Use `--baseline` to compare two `adaptive` builds in both orders and check that each search makes the same cache decision and reserves the same number of bytes.
 
 The [reader memory check](format/README.md#measuring-sqlite-reader-memory) verifies that the previous SQLite reader closes before its replacement opens.
 
