@@ -10,6 +10,10 @@ if [[ ${3:-} == --limit ]]; then
         exact|over|flat|budget) ;;
         *) echo "Expected --limit exact, over, flat or budget" >&2; exit 2 ;;
     esac
+elif [[ ${3:-} == --pressure ]]; then
+    driver=cache_pressure
+    export RTN_TEST_RUNTIME_DIR="${XDG_RUNTIME_DIR:?expected a user systemd session}"
+    export RTN_TEST_BUS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 elif [[ ${3:-} == --windows ]]; then
     driver=cache_windows
 elif [[ ${3:-} == --frequency ]]; then
@@ -50,7 +54,12 @@ export RTN_TABLE_LAYOUT_DIR="$run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
 source tests/compositor.sh
 swaymsg -q 'output HEADLESS-1 mode 840x600'
-if [[ $driver == cache_limit ]]; then
+if [[ $driver == cache_pressure ]]; then
+    swaymsg -q 'output HEADLESS-1 mode 3360x1200'
+    swaymsg -q 'focus_follows_mouse no'
+    swaymsg -q 'for_window [shell="xdg_shell"] floating enable'
+    (cd ../.. && python3 -BI tests/conformance/cache_pressure.py "$fixtures" "$run" "${2:-2}")
+elif [[ $driver == cache_limit ]]; then
     python3 -BI ../../tests/conformance/cache_limit.py "$fixtures" "$run" "${2:-2}" "$4"
 elif [[ $driver == cache_windows ]]; then
     python3 -BI ../../tests/conformance/cache_windows.py "$fixtures" "$run" "${2:-4}"

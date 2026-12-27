@@ -66,8 +66,8 @@ def stage(src, arm):
     worker.write_text(replace_once(worker.read_text(), marker, hook + marker))
 
 
-def build(run):
-    timer = Path("tests/conformance/table_filter.c").resolve()
+def build(run, timer=Path("tests/conformance/table_filter.c")):
+    timer = timer.resolve()
     subprocess.run(["runtime/rattle/paging/build.sh", run / "control", "--software", timer], check=True)
     for arm in (*ARMS[1:], "trace"):
         out = run / arm
