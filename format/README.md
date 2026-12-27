@@ -655,6 +655,22 @@ The `over` and `budget` cases test continued scanning with and without a failed 
 
 Review `events.csv` for individual queries, `summary.json` for within-round differences and host utilization, and `versions.txt` for executable hashes. Compare both the first search and the rebuilt cache. Memory returned after the failed build may be reused during recovery.
 
+#### Releasing memory after the worker confirms a failed build
+
+The [worker experiment](../tests/conformance/cache_worker.py) uses the same synthetic `$run`, Linux host, Rattle compiler and binary utilities as the build comparison. Choose a multiple of four from 4 to 40 rounds.
+
+```sh
+nice -n 19 python3 -BI tests/conformance/cache_worker.py "$run" 24
+```
+
+In a staged reader, a build that exceeds the limit with no retry available leaves a temporary hint. The worker consumes it after preparing the page and restores the normal hint for the next snapshot, even if the request failed. Only a successful adaptive request that is still current at the check can call `release_kept()`. The call runs before the worker CPU timer stops. The check applies to the current snapshot. Editing the data can allow a later reader to build a new cache.
+
+Each round compares four processes. The `control` uses the original cache code. The earlier `direct` variant releases inside the search function on both kinds of overflow. The worker variants `on` and `off` differ by one byte in `.rattle.text` and must have identical symbol tables. Every four rounds balance execution order. Compare `on_minus_off` for the release cost, `off_minus_control` for the change introduced by the staged worker code, and `on_minus_control` for their combined effect.
+
+The `over`, `retry` and `budget` shapes run the requested number of rounds. The `exact` and `flat` checks run four rounds each. A separate trace build must release once on the first `over` search. It must skip all later scans, deferred flat rebuilds, estimate-only refusals, successful builds and hits. The default and chunked policies must also skip release on the overflow fixture.
+
+The output directory contains `events.csv`, `summary.json`, executable hashes, symbol tables and per-process traces. The trace build runs separately from timing. These checks leave the production runtime and cache policy unchanged.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.
