@@ -133,6 +133,8 @@ El [experimento del hilo de búsqueda](../../format/README.md#releasing-memory-a
 
 La [prueba de búsquedas simultáneas](../../format/README.md#concurrent-window-searches-under-memory-pressure) inicia la búsqueda en cuatro u ocho ventanas a la vez. Mide el uso de memoria y el tiempo hasta que aparecen los resultados en condiciones normales y bajo presión de memoria.
 
+La [prueba de búsquedas repetidas con distintos límites de memoria](../../format/README.md#repeated-searches-at-different-memory-limits) ejecuta nueve búsquedas por ventana en las mismas ocho ventanas. Compara tres asignaciones de memoria con una ejecución sin límite flexible.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

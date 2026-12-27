@@ -133,6 +133,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [多窗口并发测试](../../format/README.md#concurrent-window-searches-under-memory-pressure)让四个或八个窗口同时搜索，分别测量正常状态和内存压力下的内存用量及画面呈现延迟。
 
+[不同内存上限下的重复搜索测试](../../format/README.md#repeated-searches-at-different-memory-limits)沿用相同的八窗口环境，每个窗口连续搜索九次，比较三种内存额度与未设软上限时的表现。
+
 按住 Shift 点击列标题或按 Ctrl+Shift+S，依次添加排序列、反转方向或移除排序。数字表示优先级。按住 Ctrl 点击列标题，或在单元格按 Ctrl+F，即可筛选该列。输入部分文本或整数比较式（如 `>=14`），按 Enter 应用。每行须满足全部条件。提交空值可移除单个条件，退出编辑器后按 Ctrl+Shift+F 可清除所有列筛选。
 
 ## 用键盘操作组件

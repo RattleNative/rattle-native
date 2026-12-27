@@ -687,6 +687,20 @@ Each group gets a fresh user scope with a 1 GiB hard limit and no swap. Only the
 
 Read each group's `group.json` for worker intervals, memory snapshots, reclaim counters, stalls and host utilization. In `summary.json`, `on_minus_off` gives the median of paired within-round differences. Producer memory is the sum of private growth since startup. The `budget` timings describe the estimate-only peers and `all_ms` measures time to the last presentation. Separate producers do not share an allocator. These results describe contention between processes on a virtual output.
 
+#### Repeated searches at different memory limits
+
+Use the **Latency evidence** directory printed by a completed local `--pressure` run as `$pressure`. The [sweep](../tests/conformance/cache_sweep.py) runs executables from that directory, so use only trusted local test output. Keep its synthetic fixtures and symlink targets available. The driver checks the SDL host, both staged readers and the overflow database against their recorded hashes. It reuses those files without rebuilding them.
+
+```sh
+nice -n 19 tests/conformance/table-latency.sh "$pressure" 4 --sweep
+```
+
+Choose 2, 4, 6 or 8 rounds. Each pair starts after two consecutive two-second samples with at most 12% host CPU utilization. The driver stops if the host stays busy for two minutes. Each round tests 12, 13 and 14 MiB per window above the group's measured anonymous, kernel and shared memory, then runs without a soft limit. The order of both the limits and the release switch reverses every other round. All groups retain the 1 GiB hard cap and swap restriction.
+
+Each group keeps eight overflow windows open for nine simultaneous searches per window. The workers repeat `地`, `圖` and `地圖` three times. The soft limit stays fixed from the first barrier through the ninth presentation. At 12 MiB the test requires both a high-limit event and page reclaim. At 13 or 14 MiB the limit may never trigger. Check `group.json` for the actual ceiling, counters and overlap in each wave. Each final window must match the uncached reference.
+
+In `summary.json`, `wave1_all_ms` through `wave9_all_ms` measure time to the last presentation. The `later_` metrics take the median over waves 4–9 in each group before pairing the two switch settings within each round. The exception is `later_active`, which counts how many of those six waves recorded a high-limit event. Read `on_minus_off` as the median of the paired differences. Each round contributes one pair per allowance, regardless of the number of windows or searches.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

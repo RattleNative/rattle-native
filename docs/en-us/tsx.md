@@ -133,6 +133,8 @@ The [worker experiment](../../format/README.md#releasing-memory-after-the-worker
 
 The [concurrent window test](../../format/README.md#concurrent-window-searches-under-memory-pressure) starts searches together in four or eight windows and measures memory use and time to presentation under normal conditions and memory pressure.
 
+The [memory pressure sweep](../../format/README.md#repeated-searches-at-different-memory-limits) reuses the same eight-window setup for nine searches per window. It compares three memory allowances with a run that has no soft limit.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard
