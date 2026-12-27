@@ -1,0 +1,8 @@
+                // Staged after dropping the failed build and checking cancellation.
+                if adaptive {
+                    let release = matches!(std::env::var("RTN_TEST_TRIM").as_deref(), Ok("1"));
+                    let start = std::time::Instant::now();
+                    if release { std::alloc::release_kept(); }
+                    let ns = start.elapsed().as_nanos() as u64;
+                    eprintln!("trim {} {}", release as u64, ns);
+                }
