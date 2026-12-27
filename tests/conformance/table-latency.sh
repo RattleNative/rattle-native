@@ -10,7 +10,9 @@ if [[ ${3:-} == --limit ]]; then
         exact|over|flat|budget) ;;
         *) echo "Expected --limit exact, over, flat or budget" >&2; exit 2 ;;
     esac
-elif [[ ${3:-} == --pressure ]]; then
+elif [[ ${3:-} == --pressure || ${3:-} == --sweep ]]; then
+    pressure_driver=cache_pressure
+    if [[ ${3:-} == --sweep ]]; then pressure_driver=cache_sweep; fi
     driver=cache_pressure
     export RTN_TEST_RUNTIME_DIR="${XDG_RUNTIME_DIR:?expected a user systemd session}"
     export RTN_TEST_BUS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
@@ -37,18 +39,20 @@ if [[ $control == baseline ]]; then
     ln -s "$baseline" "$run/book-software"
     ln -s "$fixtures/viewer" "$fixtures/index-format.txt" "$run/"
 fi
-xml=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/presentation-time/presentation-time.xml
-wayland-scanner client-header "$xml" "$run/presentation.h"
-wayland-scanner private-code "$xml" "$run/presentation.c"
-cc -Wall -Werror -I"$run" $(pkg-config --cflags wayland-client sdl3) \
-   -c tests/conformance/table_latency.c -o "$run/observer.o"
-cc $(pkg-config --cflags wayland-client) -c "$run/presentation.c" -o "$run/presentation.o"
-cargo rustc --locked --offline --no-default-features --features software-window \
-    --example rattle-window -j 2 --target-dir "$fixtures/latency-target" -- \
-    -C link-arg="$run/observer.o" -C link-arg="$run/presentation.o" \
-    -C link-arg=-Wl,--wrap=SDL_UpdateWindowSurface,--wrap=SDL_UpdateWindowSurfaceRects \
-    -C link-arg=-lwayland-client -C link-arg=-lSDL3
-cp "$fixtures/latency-target/debug/examples/rattle-window" "$run/"
+if [[ ${3:-} != --sweep ]]; then
+    xml=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/presentation-time/presentation-time.xml
+    wayland-scanner client-header "$xml" "$run/presentation.h"
+    wayland-scanner private-code "$xml" "$run/presentation.c"
+    cc -Wall -Werror -I"$run" $(pkg-config --cflags wayland-client sdl3) \
+       -c tests/conformance/table_latency.c -o "$run/observer.o"
+    cc $(pkg-config --cflags wayland-client) -c "$run/presentation.c" -o "$run/presentation.o"
+    cargo rustc --locked --offline --no-default-features --features software-window \
+        --example rattle-window -j 2 --target-dir "$fixtures/latency-target" -- \
+        -C link-arg="$run/observer.o" -C link-arg="$run/presentation.o" \
+        -C link-arg=-Wl,--wrap=SDL_UpdateWindowSurface,--wrap=SDL_UpdateWindowSurfaceRects \
+        -C link-arg=-lwayland-client -C link-arg=-lSDL3
+    cp "$fixtures/latency-target/debug/examples/rattle-window" "$run/"
+fi
 cd poc/pure-rattle
 export RTN_TABLE_LAYOUT_DIR="$run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
@@ -58,7 +62,7 @@ if [[ $driver == cache_pressure ]]; then
     swaymsg -q 'output HEADLESS-1 mode 3360x1200'
     swaymsg -q 'focus_follows_mouse no'
     swaymsg -q 'for_window [shell="xdg_shell"] floating enable'
-    (cd ../.. && python3 -BI tests/conformance/cache_pressure.py "$fixtures" "$run" "${2:-2}")
+    (cd ../.. && python3 -BI "tests/conformance/$pressure_driver.py" "$fixtures" "$run" "${2:-2}")
 elif [[ $driver == cache_limit ]]; then
     python3 -BI ../../tests/conformance/cache_limit.py "$fixtures" "$run" "${2:-2}" "$4"
 elif [[ $driver == cache_windows ]]; then

@@ -19,6 +19,7 @@ from table_paging import cpu, digest
 
 PROFILES = {"four": ("over",) * 4, "eight": ("over",) * 8, "mixed": ("over", "budget") * 4}
 TERMS = ("地", "圖", "地圖")
+SWEEP = {"12m": 12, "13m": 13, "14m": 14, "uncapped": None}
 MIB = 1024 * 1024
 
 
@@ -104,6 +105,8 @@ def point(slot):
 
 def exercise(run, unit, trial, profile, level, arm):
     verify_output(run)
+    allowance = {"normal": None, "high": 12, **SWEEP}[level]
+    terms = TERMS * 3 if level in SWEEP else TERMS
     group = private_scope(unit)
     folder = run / f"{trial}-{profile}-{level}-{arm}"
     folder.mkdir()
@@ -122,15 +125,18 @@ def exercise(run, unit, trial, profile, level, arm):
         initial = snapshot(windows, len(windows))
         ceiling = None
         try:
-            for step, term in enumerate(TERMS, 1):
+            for step, term in enumerate(terms, 1):
                 for window in windows:
                     queue(window, step, term)
-                if step == 1 and level == "high":
+                if step == 1 and allowance is not None:
                     # Leave a fixed file-cache and allocation allowance per window.
                     usage = counters(group)
-                    ceiling = sum(usage[k] for k in ("anon", "kernel", "shmem")) + len(windows) * 12 * MIB
-                    assert 0 < ceiling < usage["current"] < 1024*MIB
+                    ceiling = sum(usage[k] for k in ("anon", "kernel", "shmem")) + len(windows) * allowance * MIB
+                    assert 0 < ceiling < 1024 * MIB
+                    if level == "high":
+                        assert ceiling < usage["current"] < 1024 * MIB
                     (group / "memory.high").write_text(str(ceiling))
+                    assert int((group / "memory.high").read_text()) == ceiling
                 before = counters(group)
                 ticks, idle = cpu()
                 gate = time.monotonic_ns()
@@ -159,24 +165,29 @@ def exercise(run, unit, trial, profile, level, arm):
     assert not any(final["events"][key] for key in ("max", "oom", "oom_kill"))
     high = sum(w["after"]["events"]["high"] - w["before"]["events"]["high"] for w in waves)
     reclaimed = sum(w["after"]["pgsteal"] - w["before"]["pgsteal"] for w in waves)
-    assert (high > 0) == (level == "high"), (high, level)
-    if level == "high":
-        assert reclaimed > 0, waves
+    # A looser sweep limit may never bind. Record that outcome.
+    if allowance is None:
+        assert high == 0, high
+    elif allowance == 12:
+        assert high > 0 and reclaimed > 0, (high, reclaimed)
     report = dict(trial=trial, profile=profile, level=level, arm=arm, ceiling=ceiling,
                   initial=initial, waves=waves, final=final)
+    if level in SWEEP:
+        report.update(terms=terms, allowance_mib=allowance,
+                      at_limit=usage if allowance is not None else None)
     (folder / "group.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
-def metrics(group):
+def metrics(group, phases=("first", "second", "last")):
     shapes = PROFILES[group["profile"]]
     initial = group["initial"]
     waves = group["waves"]
-    assert [wave["step"] for wave in waves] == [1, 2, 3]
+    assert [wave["step"] for wave in waves] == list(range(1, len(phases) + 1))
     assert len(initial) == len(shapes)
     pids = [(s["host"]["pid"], s["producer"]["pid"]) for s in initial]
     assert len({p for pair in pids for p in pair}) == 2 * len(shapes)
     out = {}
-    for wave, phase in zip(waves, ("first", "second", "last"), strict=True):
+    for wave, phase in zip(waves, phases, strict=True):
         samples = wave["samples"]
         assert tuple(s["shape"] for s in samples) == shapes
         assert [(s["host"]["pid"], s["producer"]["pid"]) for s in wave["memory"]] == pids
@@ -198,6 +209,14 @@ def metrics(group):
     return out
 
 
+def paired(rows):
+    values = {arm: [row[arm] for row in rows] for arm in ("off", "on")}
+    values["on_minus_off"] = [{key: row["on"][key] - row["off"][key] for key in row["on"]}
+                              for row in rows]
+    return {arm: {k: round(median(row[k] for row in samples), 3) for k in samples[0]}
+            for arm, samples in values.items()}
+
+
 def summarize(groups, rounds):
     keys = [(g["trial"], g["profile"], g["level"], g["arm"]) for g in groups]
     assert keys == list(schedule(rounds))
@@ -205,12 +224,8 @@ def summarize(groups, rounds):
     result = {}
     for profile in PROFILES:
         for level in ("normal", "high"):
-            values = {arm: [data[t, profile, level, arm] for t in range(rounds)] for arm in ("off", "on")}
-            values["on_minus_off"] = [{key: a[key] - b[key] for key in a}
-                                      for a, b in zip(values["on"], values["off"], strict=True)]
-            result[f"{profile}_{level}"] = {
-                arm: {k: round(median(row[k] for row in rows), 3) for k in rows[0]}
-                for arm, rows in values.items()}
+            result[f"{profile}_{level}"] = paired([
+                {arm: data[t, profile, level, arm] for arm in ("off", "on")} for t in range(rounds)])
     return result
 
 
