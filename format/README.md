@@ -721,6 +721,29 @@ Both larger fixtures contain the same hidden strings and 9,131,457 normalized UT
 
 Read `profiles` in `summary.json` by window count and fixture, for example `four_short`. The sweep's within-round comparison and waves 4–9 summary apply here too. Compare `later_producer_kib` per window by dividing the group value by the window count. The per-window allowance controls this test workload and does not set a runtime default.
 
+#### Diagnosing the first search
+
+Use the **Latency evidence** directory from a completed local `--scale` run as `$scale`. Keep its linked pressure output, staged sources and matching Rattle compiler available. Use trusted local fixtures only. The [diagnostic](../tests/conformance/cache_cold.py) also needs Linux procfs access to the test workers' `wchan` and `schedstat`. Choose 2, 4, 6 or 8 rounds on a quiet host.
+
+```sh
+nice -n 19 tests/conformance/table-latency.sh "$scale" 6 --cold
+```
+
+Each group opens two or four fresh windows on private copies of the 18,432-row short-prefix fixture. It releases the workers together for one search for `地`, checks all 100 matches by count, compares the final images with the uncached reference and waits for every worker to exit. The host load checks, 1 GiB hard cap and swap restriction follow the scaling test. All conditions except `open` use the same 12.5 MiB allowance per window.
+
+| Condition | Executables | Comparison |
+| --- | --- | --- |
+| `sameon` | Original release-enabled reader twice | A/A variation |
+| `sameoff` | Original release-disabled reader twice | A/A variation |
+| `timed` | Instrumented readers with release off and on | Phase timing under the soft limit |
+| `open` | Same instrumented readers as `timed` | Phase timing without the soft limit |
+
+Treat `off` and `on` as slot names in A/A directories. Both slots point to the same binary for that condition. The order reverses on alternate rounds. In `summary.json`, A/A differences are second minus first in execution order. Instrumented differences are on minus off within each round. The `last_` metrics follow the window that presented last. Inspect all windows in each instrumented group's `timing.json` for the slowest worker.
+
+The [test clocks](../tests/conformance/cache_cold.c) record elapsed and thread CPU nanoseconds. The phases cover setup and prediction, initial cache allocation, SQLite stepping, reading and normalizing fields, retaining rows including block allocations, discarding the failed build, matching, finishing the page and the release switch. The final SQLite step includes scan teardown. The switch interval is measured even when disabled. Per-row clock calls add overhead, so keep these results separate from A/A runs.
+
+An observer outside the group samples kernel wait locations and cumulative run-queue delay about every 5 ms during instrumented searches. Each `waits` entry records a monotonic timestamp, the kernel wait channel and the run-queue counter in nanoseconds. A zero channel gives no named wait location. Sampling can miss short waits. Elapsed time minus CPU time includes both blocked and runnable time. It cannot identify the cause on its own.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

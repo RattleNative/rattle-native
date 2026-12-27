@@ -137,6 +137,8 @@ The [memory pressure sweep](../../format/README.md#repeated-searches-at-differen
 
 The [fixed-allowance test](../../format/README.md#scaling-searches-at-a-fixed-memory-allowance) compares two, four and eight windows across two data sizes. It checks whether the reader skips a cache build or starts one and reaches the limit.
 
+The [first-search diagnostic](../../format/README.md#diagnosing-the-first-search) repeats the same binary to measure timing variation, then times SQLite reads, cache construction and memory release in separate instrumented runs.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard

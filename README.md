@@ -511,6 +511,8 @@ The [memory pressure sweep](format/README.md#repeated-searches-at-different-memo
 
 The [fixed-allowance test](format/README.md#scaling-searches-at-a-fixed-memory-allowance) compares two, four and eight windows across two data sizes. It checks whether the reader skips a cache build or starts one and reaches the limit.
 
+The [first-search diagnostic](format/README.md#diagnosing-the-first-search) repeats the same binary to measure timing variation, then times SQLite reads, cache construction and memory release in separate instrumented runs.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.
