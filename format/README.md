@@ -548,6 +548,29 @@ On this fixture, `second` scans first, builds a flat cache on the second short s
 
 In `summary.json`, `total_ms` is the median of the per-window sums of Enter-to-presentation times. It excludes window startup, typing between queries and screenshot verification. `step_ms` reports each step's median separately. `final` shows median private memory snapshots after the last result. A negative `paired_delta_ms` indicates less cumulative waiting than the default in the median paired difference. Check `events.csv` for individual timings, CPU utilization and watchdog polls. These controlled sessions do not measure how frequently people repeat a search.
 
+#### Measuring memory across open windows
+
+Use the same Linux setup and synthetic fixtures as the frequency comparison. The [multi-window test](../tests/conformance/cache_windows.py) opens up to 16 independent software windows and producers at once. Leave room for 16 private database copies, window surfaces, captured images and the local build. Run 2, 4, 6 or 8 rounds.
+
+```sh
+nice -n 19 tests/conformance/table-latency.sh "$run" 4 --windows
+```
+
+Each round compares the default and `adaptive` with 1, 4, 8 and 16 open windows. The next round reverses both orders. Each window has its own workspace on a private Sway output, session database and layout directory. The driver focuses one window at a time, searches all windows for `地` and then all for `圖`, and checks the count, cache events, query generation and pixels for every result. This measures interactive latency with other windows resident. Searches run sequentially.
+
+In `memory.jsonl`, each group records the host and producer PIDs and reads Linux `smaps_rollup` at these stages.
+
+| Stage | Check |
+| --- | --- |
+| `ready` | All windows have presented their first frame. |
+| `warm` | Every window has completed both searches. |
+| `remaining` | Half of the windows have closed and both processes for each have exited. The single-window control stays open. |
+| `closed` | After the remaining windows search for `地圖`, all hosts and producers have exited and every query worker has joined. |
+
+Private memory includes clean and dirty private pages. Proportional set size (PSS) accounts for shared pages proportionally. These snapshots exclude the compositor, disk usage and transient peaks. Process exit verifies cleanup of the measured processes. It cannot establish how much memory the OS retains in its file cache.
+
+In `summary.json`, `growth_kib` is the sum of warm producer private memory minus the corresponding ready sum. `remaining_growth_kib` uses only the surviving producers and **their own** ready samples. `paired_delta` gives the median of each round's adaptive value minus its default value. Timing fields use the median across windows within each group, then the median across rounds. Check `events.csv` for individual Enter-to-presentation times, host CPU utilization and watchdog polls. The test has no performance threshold and does not force the host into low-memory conditions.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

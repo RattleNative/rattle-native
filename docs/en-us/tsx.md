@@ -119,6 +119,8 @@ The [window cache comparison](../../format/README.md#comparing-cache-policies-in
 
 The [search frequency test](../../format/README.md#comparing-search-frequency) compares the default, `second` and `adaptive` in fresh windows with one, two or three short searches, plus a separate FTS5-only workload.
 
+The [multi-window test](../../format/README.md#measuring-memory-across-open-windows) compares memory and search latency with 1, 4, 8 and 16 open windows. In groups of two or more, it closes half the windows, repeats a search in the remaining windows and checks that all processes exit.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard

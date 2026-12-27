@@ -119,6 +119,8 @@ La [prueba de caché en ventana](../../format/README.md#comparing-cache-policies
 
 La [prueba de frecuencia de búsqueda](../../format/README.md#comparing-search-frequency) compara la configuración predeterminada, `second` y `adaptive` en ventanas nuevas con una, dos o tres búsquedas de texto corto. También mide por separado las búsquedas que solo usan FTS5.
 
+La [prueba con varias ventanas](../../format/README.md#measuring-memory-across-open-windows) compara el uso de memoria y la latencia de búsqueda con 1, 4, 8 y 16 ventanas abiertas. Si hay varias, cierra la mitad, repite la búsqueda en las restantes y comprueba que todos los procesos de prueba terminen.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

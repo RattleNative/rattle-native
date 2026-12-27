@@ -493,6 +493,8 @@ The [window cache comparison](format/README.md#comparing-cache-policies-in-a-win
 
 The [search frequency test](format/README.md#comparing-search-frequency) compares the default, `second` and `adaptive` in fresh windows with one, two or three short searches, plus a separate FTS5-only workload.
 
+The [multi-window test](format/README.md#measuring-memory-across-open-windows) compares memory and search latency with 1, 4, 8 and 16 open windows. In groups of two or more, it closes half the windows, repeats a search in the remaining windows and checks that all processes exit.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.

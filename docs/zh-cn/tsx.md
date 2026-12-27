@@ -119,6 +119,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [搜索次数测试](../../format/README.md#comparing-search-frequency)在独立窗口中分别执行一、二或三次短字符串搜索，对比默认设置、`second` 和 `adaptive`，并单独测试仅使用 FTS5 的场景。
 
+[多窗口测试](../../format/README.md#measuring-memory-across-open-windows)比较打开 1、4、8、16 个窗口时的内存用量和搜索延迟。多窗口组会先关闭一半，再在其余窗口中搜索，最后确认所有测试进程均已退出。
+
 按住 Shift 点击列标题或按 Ctrl+Shift+S，依次添加排序列、反转方向或移除排序。数字表示优先级。按住 Ctrl 点击列标题，或在单元格按 Ctrl+F，即可筛选该列。输入部分文本或整数比较式（如 `>=14`），按 Enter 应用。每行须满足全部条件。提交空值可移除单个条件，退出编辑器后按 Ctrl+Shift+F 可清除所有列筛选。
 
 ## 用键盘操作组件
