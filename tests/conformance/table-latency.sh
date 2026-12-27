@@ -4,7 +4,9 @@ set -euo pipefail
 fixtures=$(realpath "${1:?expected the paged software evidence directory}")
 control=poll
 driver=table_latency
-if [[ ${3:-} == --frequency ]]; then
+if [[ ${3:-} == --windows ]]; then
+    driver=cache_windows
+elif [[ ${3:-} == --frequency ]]; then
     driver=cache_frequency
 elif [[ ${3:-} == --cache ]]; then
     driver=cache_window
@@ -42,7 +44,9 @@ export RTN_TABLE_LAYOUT_DIR="$run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
 source tests/compositor.sh
 swaymsg -q 'output HEADLESS-1 mode 840x600'
-if [[ $driver == cache_frequency ]]; then
+if [[ $driver == cache_windows ]]; then
+    python3 -BI ../../tests/conformance/cache_windows.py "$fixtures" "$run" "${2:-4}"
+elif [[ $driver == cache_frequency ]]; then
     python3 -BI ../../tests/conformance/cache_frequency.py "$fixtures" "$run" "${2:-6}"
 elif [[ $driver == cache_window ]]; then
     python3 -BI ../../tests/conformance/cache_window.py "$fixtures" "$run" "${2:-8}"
