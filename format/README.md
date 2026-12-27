@@ -624,13 +624,36 @@ nice -n 19 tests/conformance/cache-release.sh "$run" 24
 
 Every round runs three fresh `adaptive` processes in sequence. All three use the same worker CPU timer. The control keeps the original cache code. The other two run one staged binary that times either an empty branch (`keep`) or `std::alloc::release_kept()` (`release`). The hook runs after the failed build has been dropped and cancellation checked, before the worker publishes the first result. All six process orders occur once per six rounds.
 
-Each process runs ten searches. Only `over` reaches the hook, exactly once. Subsequent queries must scan without retrying the build. The other shapes each run six rounds to check that successful builds, hits and estimate-based refusals never trigger the hook.
+Each process runs ten searches. The `over` case reaches the hook once and then scans without retrying. The `retry` case also reaches it once, then builds a flat cache on the second search and hits it eight times. All shapes except `over` run six rounds each. Successful builds, hits and estimate-based refusals must never trigger the hook.
 
 Read individual samples in `events.csv` and the paired comparisons in `summary.json`. The summary separates searches 1 and 2 from the per-process median of searches 3 through 10. It subtracts each baseline from `release` within the same round before computing the median and p95.
 
 - `trim_ns` measures the timed branch alone. `cpu_ms` measures reader thread CPU time. `frame_ms` spans the final edit and explicit submission through the settled software frame. It excludes display presentation.
 - `growth_kib` measures private memory growth since the initial frame. A negative paired difference means the release process grew less. This differs from measuring the drop around a delayed release within one process.
 - `busy_pct` records host CPU utilization during each session. Review it alongside timings. This experiment sets no speed or memory thresholds and leaves the runtime unchanged.
+
+#### Comparing builds and deferred flat cache recovery
+
+The [build comparison](../tests/conformance/cache-layout.sh) uses the same synthetic `$run`, 64-bit Linux host and Rattle toolchain as the release experiment. It also needs GNU `nm` and `objcopy`. Choose 10, 20, 30 or 40 rounds per shape.
+
+```sh
+nice -n 19 tests/conformance/cache-layout.sh "$run" 20
+```
+
+Run on a quiet machine. Each round starts five fresh adaptive readers in sequence. Over ten rounds each build appears twice in each position and follows every other build equally often. All builds use the same worker CPU timer with no timer around the release call.
+
+| Comparison | What it checks |
+| --- | --- |
+| `direct` versus `control` | The effect of adding a conditional release to the original overflow handler, including any changes to compiled code. |
+| `dormant` versus `control` | The effect of a different build where adaptive readers skip the release. |
+| `direct` versus `dormant` | The two builds must have identical symbol addresses. Instructions within a function can still differ. |
+| `on` versus `off` | Both builds compare the adaptive flag to a Boolean constant. Their symbol tables must match and the entire `.rattle.text` section must differ by exactly one byte, 1 versus 0. |
+
+The launcher checks the generated code before timing. A different compiler may fail these checks. The results apply to this build and host. Matching symbol addresses alone cannot identify the cause of a timing difference.
+
+The `over` and `budget` cases test continued scanning with and without a failed allocation. The `retry` fixture contains 64 blocks of 256 rows. The first 64 rows predict 7,208,960 normalized bytes for the table. The actual total is 8,060,864 bytes. Each block ends with a 22-byte body requiring a new 1 KiB allocation. The final row would bring the reservation to 8,388,672 bytes, 64 bytes over budget. The completed scan still returns all 100 matches and schedules a flat build. Search 2 must reserve 8,387,498 bytes. Searches 3 through 10 must hit that cache.
+
+Review `events.csv` for individual queries, `summary.json` for within-round differences and host utilization, and `versions.txt` for executable hashes. Compare both the first search and the rebuilt cache. Memory returned after the failed build may be reused during recovery.
 
 ## Optional native Book table
 
