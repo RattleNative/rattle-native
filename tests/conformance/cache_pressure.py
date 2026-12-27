@@ -20,7 +20,21 @@ from table_paging import cpu, digest
 PROFILES = {"four": ("over",) * 4, "eight": ("over",) * 8, "mixed": ("over", "budget") * 4}
 TERMS = ("地", "圖", "地圖")
 SWEEP = {"12m": 12, "13m": 13, "14m": 14, "uncapped": None}
+SCALE = ("over", "short", "regular")
+WINDOWS = {"two": 2, "four": 4, "eight": 8}
 MIB = 1024 * 1024
+
+
+def shapes_for(profile, level):
+    if level in SCALE:
+        return (level,) * WINDOWS[profile]
+    return PROFILES[profile]
+
+
+def allowance_mib(level):
+    if level in SCALE:
+        return 12.5
+    return {"normal": None, "high": 12, **SWEEP}[level]
 
 
 def schedule(rounds):
@@ -105,18 +119,18 @@ def point(slot):
 
 def exercise(run, unit, trial, profile, level, arm):
     verify_output(run)
-    allowance = {"normal": None, "high": 12, **SWEEP}[level]
-    terms = TERMS * 3 if level in SWEEP else TERMS
+    allowance = allowance_mib(level)
+    terms = TERMS * 3 if level in SWEEP or level in SCALE else TERMS
     group = private_scope(unit)
     folder = run / f"{trial}-{profile}-{level}-{arm}"
     folder.mkdir()
     os.environ["RTN_TEST_GATES"] = str(folder)
-    shapes = PROFILES[profile]
+    shapes = shapes_for(profile, level)
     windows, waves = [], []
     with ExitStack() as stack:
         for i, shape in enumerate(shapes):
-            # Estimate-only peers always use the very same off executable.
-            fixtures = run / (arm if shape == "over" else "off") / shape
+            # Only the mixed profile pins its estimate-only peers to off.
+            fixtures = run / ("off" if shape == "budget" else arm) / shape
             window = Session(fixtures, run, "adaptive", trial, None, f"{profile}-{level}-{arm}-{i}")
             windows.append(stack.enter_context(window.opened()))
             x, y = point(i)
@@ -131,7 +145,7 @@ def exercise(run, unit, trial, profile, level, arm):
                 if step == 1 and allowance is not None:
                     # Leave a fixed file-cache and allocation allowance per window.
                     usage = counters(group)
-                    ceiling = sum(usage[k] for k in ("anon", "kernel", "shmem")) + len(windows) * allowance * MIB
+                    ceiling = sum(usage[k] for k in ("anon", "kernel", "shmem")) + int(len(windows) * allowance * MIB)
                     assert 0 < ceiling < 1024 * MIB
                     if level == "high":
                         assert ceiling < usage["current"] < 1024 * MIB
@@ -172,14 +186,14 @@ def exercise(run, unit, trial, profile, level, arm):
         assert high > 0 and reclaimed > 0, (high, reclaimed)
     report = dict(trial=trial, profile=profile, level=level, arm=arm, ceiling=ceiling,
                   initial=initial, waves=waves, final=final)
-    if level in SWEEP:
+    if level in SWEEP or level in SCALE:
         report.update(terms=terms, allowance_mib=allowance,
                       at_limit=usage if allowance is not None else None)
     (folder / "group.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
 def metrics(group, phases=("first", "second", "last")):
-    shapes = PROFILES[group["profile"]]
+    shapes = shapes_for(group["profile"], group["level"])
     initial = group["initial"]
     waves = group["waves"]
     assert [wave["step"] for wave in waves] == list(range(1, len(phases) + 1))

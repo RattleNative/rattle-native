@@ -10,6 +10,8 @@ from cache_windows import benchmark
 
 
 ROWS = 16384
+LARGE_ROWS = 18432
+LARGE_BYTES = 9131457
 SHAPES = ("exact", "over", "flat", "budget")
 # Each full block holds 256 rows. The final 1 KiB allocation begins at
 # row 254. Its preceding 254 bodies occupy exactly 125,928 bytes.
@@ -17,13 +19,13 @@ BLOCK = (490,) * 64 + (497,) * 52 + (498,) * 138 + (496,) * 2
 TEXT = "文庫 한국어 日本語 Español Français 中文 " * 8
 
 
-def hidden(shape, pos):
+def hidden(shape, pos, rows=ROWS):
     width = BLOCK[pos % 256] if shape in ("exact", "over") else (492 if shape == "flat" else 493)
     # U+0130 and xx both take two bytes. Lowercasing U+0130 adds one byte
     # immediately before the last block's final capacity increase.
-    extra = "İ" if shape == "over" and pos == ROWS - 3 else "xx"
+    extra = "İ" if shape == "over" and pos == rows - 3 else "xx"
     marker = "星河" if pos % 128 == 0 else "海洋"
-    tail = "地圖" if pos >= ROWS - 100 else "山林"
+    tail = "地圖" if pos >= rows - 100 else "山林"
     # Ada, Book NNNNNN and the two separators occupy 16 bytes.
     padding = width - 16 - len(TEXT.encode()) - 2 - 12
     assert padding >= 0
@@ -37,13 +39,13 @@ def fixture(source, work, shape):
     return stage_books(source, work, lambda pos: hidden(shape, pos), expected[shape])
 
 
-def stage_books(source, work, field, expected):
+def stage_books(source, work, field, expected, rows=ROWS):
     work.mkdir()
 
     def extend(pos, author, title):
         return "Ada", f"Book {pos + 1:06}", [field(pos)]
 
-    path, _, total = build_fixture(source, work, ROWS, 1, extend)
+    path, _, total = build_fixture(source, work, rows, 1, extend)
     assert total == expected, total
     table = work / "viewer/table"
     table.mkdir(parents=True)
@@ -59,10 +61,13 @@ def action(shape, mode, case, lines):
         assert not tags, tags
         return "scan"
     if case == "cold":
+        if shape == "regular":
+            assert tags == [f"text auto budget {LARGE_ROWS} {LARGE_BYTES}"], tags
+            return "budget"
         if shape == "budget":
             assert tags == ["text auto budget 16384 8077312"], tags
             return "budget"
-        if shape == "over":
+        if shape in ("over", "short"):
             assert tags == [f"text cache limit {LIMIT}"], tags
             return "limit"
         layout, reserved = ("chunked", LIMIT) if shape == "exact" else ("flat", 8376308)

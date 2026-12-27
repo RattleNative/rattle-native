@@ -10,9 +10,10 @@ if [[ ${3:-} == --limit ]]; then
         exact|over|flat|budget) ;;
         *) echo "Expected --limit exact, over, flat or budget" >&2; exit 2 ;;
     esac
-elif [[ ${3:-} == --pressure || ${3:-} == --sweep ]]; then
+elif [[ ${3:-} == --pressure || ${3:-} == --sweep || ${3:-} == --scale ]]; then
     pressure_driver=cache_pressure
     if [[ ${3:-} == --sweep ]]; then pressure_driver=cache_sweep; fi
+    if [[ ${3:-} == --scale ]]; then pressure_driver=cache_scale; fi
     driver=cache_pressure
     export RTN_TEST_RUNTIME_DIR="${XDG_RUNTIME_DIR:?expected a user systemd session}"
     export RTN_TEST_BUS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
@@ -39,7 +40,7 @@ if [[ $control == baseline ]]; then
     ln -s "$baseline" "$run/book-software"
     ln -s "$fixtures/viewer" "$fixtures/index-format.txt" "$run/"
 fi
-if [[ ${3:-} != --sweep ]]; then
+if [[ ${3:-} != --sweep && ${3:-} != --scale ]]; then
     xml=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/presentation-time/presentation-time.xml
     wayland-scanner client-header "$xml" "$run/presentation.h"
     wayland-scanner private-code "$xml" "$run/presentation.c"
