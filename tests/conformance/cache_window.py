@@ -1,5 +1,5 @@
 """Compare search cache policies on private Wayland table windows."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import csv
 from functools import lru_cache
 import json
@@ -23,6 +23,7 @@ from table_paging import cpu, digest
 
 
 MODES = ("default", "adaptive")
+EVENT_FIELDS = "mode trial case matches action via submit_ms present_ms producer_kib growth_kib host_kib huge_kib busy_pct"
 CASES = {"cold": 100, "warm": 100, "burst": 100000, "edited": 32, "fts": 32}
 
 
@@ -192,7 +193,7 @@ class Session:
         self.search("edited", "青")
         self.search("fts", "青禾0")
 
-    def exercise(self, work):
+    def ready(self, work):
         for _ in range(500):
             if "presented " in self.log.read_text():
                 break
@@ -207,14 +208,20 @@ class Session:
         with closing(sqlite3.connect(self.edit.as_uri() + "?mode=ro", uri=True)) as db:
             self.original = records(db)
         self.initial, _ = process_kib(self.child)
-        self.searches()
+
+    def close(self):
         send("swaymsg", "-q", f"[pid={self.proc.pid}] kill")
-        assert self.proc.wait(timeout=5) == 0 and not Path(f"/proc/{child}/exe").exists()
+        assert self.proc.wait(timeout=5) == 0 and not Path(f"/proc/{self.child}/exe").exists()
         trace = self.log.read_text()
         assert "query notifications enabled" in trace and "query joined" in trace
         assert "query failed" not in trace and "text patch discarded" not in trace
 
     def launch(self):
+        with self.opened():
+            self.searches()
+
+    @contextmanager
+    def opened(self):
         env = os.environ.copy()
         env.pop("RTN_TABLE_POLL", None)
         env.pop("RTN_TABLE_TEXT_CACHE", None)
@@ -230,7 +237,9 @@ class Session:
                 self.proc = subprocess.Popen([self.run / "rattle-window", work / "book-demo"],
                                              stdin=bundle, stderr=trace, env=env)
                 try:
-                    self.exercise(work)
+                    self.ready(work)
+                    yield self
+                    self.close()
                 finally:
                     if self.proc.poll() is None:
                         self.proc.kill()
@@ -262,7 +271,7 @@ def benchmark(fixtures, run, rounds, plan, session, report, *, workloads=False):
     books = fixtures / "viewer/table/books.sqlite3"
     original = digest(books)
     with devices(run), (run / "events.csv").open("w", newline="") as f:
-        fields = "mode trial case matches action via submit_ms present_ms producer_kib growth_kib host_kib huge_kib busy_pct"
+        fields = EVENT_FIELDS
         if workloads:
             fields += " workload"
         output = csv.DictWriter(f, fieldnames=fields.split())
