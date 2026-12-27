@@ -33,14 +33,18 @@ def hidden(shape, pos):
 def fixture(source, work, shape):
     if shape not in SHAPES or struct.calcsize("P") != 8:
         raise ValueError("expected a 64-bit host and one of " + ", ".join(SHAPES))
+    expected = {"exact": 8122880, "over": 8122881, "flat": 8060928, "budget": 8077312}
+    return stage_books(source, work, lambda pos: hidden(shape, pos), expected[shape])
+
+
+def stage_books(source, work, field, expected):
     work.mkdir()
 
     def extend(pos, author, title):
-        return "Ada", f"Book {pos + 1:06}", [hidden(shape, pos)]
+        return "Ada", f"Book {pos + 1:06}", [field(pos)]
 
     path, _, total = build_fixture(source, work, ROWS, 1, extend)
-    expected = {"exact": 8122880, "over": 8122881, "flat": 8060928, "budget": 8077312}
-    assert total == expected[shape], total
+    assert total == expected, total
     table = work / "viewer/table"
     table.mkdir(parents=True)
     path.rename(table / "books.sqlite3")

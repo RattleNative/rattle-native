@@ -11,7 +11,7 @@ from statistics import median
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cache_limit import SHAPES, action, fixture
+from cache_limit import ROWS, SHAPES, action, fixture, stage_books
 from table_filter import measure, private_kib, producer
 from table_paging import cpu, describe, digest, timeout
 
@@ -23,9 +23,34 @@ PHASES = {"first": (1,), "next": (2,), "later": range(3, len(TERMS) + 1)}
 METRICS = ("frame_ms", "cpu_ms", "growth_kib")
 
 
+# The 1,001-byte pair leaves 23 bytes. The next pair fills a fresh KiB,
+# leaving the final 22-byte body to request one more KiB in every block.
+RETRY_BLOCK = (341, 341, 342) * 9 + (512, 512) * 112 + (500, 501, 512, 512, 22)
+
+
+def retry_field(pos):
+    tail = "地圖" if pos >= ROWS - 100 else "山林"
+    prefix = "星河" if pos % 128 == 0 else ""
+    padding = RETRY_BLOCK[pos % 256] - 16 - len((prefix + tail).encode())
+    assert padding >= 0
+    return prefix + "x" * padding + tail
+
+
+def retry_action(step, lines):
+    tags = [line for line in lines if line.startswith("text ")]
+    if step == 1:
+        assert tags == ["text cache limit 8388608", "text auto defer 16384 8060864"], tags
+        return "defer"
+    if step == 2:
+        assert tags == ["text adaptive flat", "text cache built 16384 8387498"], tags
+        return "flat"
+    assert tags == ["text cache hit 16384"], tags
+    return "hit"
+
+
 def trim_ns(lines, arm, label):
     events = [line for line in lines if line.startswith("trim ")]
-    if arm == "control" or label != "limit":
+    if arm == "control" or label not in ("limit", "defer"):
         assert not events, events
         return None
     assert len(events) == 1, events
@@ -34,6 +59,10 @@ def trim_ns(lines, arm, label):
     assert flag == ("1" if arm == "release" else "0") and int(ns) >= 0, event
     limit, = [i for i, line in enumerate(lines) if line.startswith("text cache limit ")]
     end, = [i for i, line in enumerate(lines) if line.startswith("worker ns ")]
+    if label == "defer":
+        deferred, = [i for i, line in enumerate(lines) if line.startswith("text auto defer ")]
+        assert deferred < end, lines
+        end = deferred
     assert limit < lines.index(event) < end, lines
     return int(ns)
 
@@ -62,7 +91,8 @@ def session(run, shape, db, trial, arm, expected):
             stats, lines = measure(view, reader, term, ["edit commit " + term, "edit submit"],
                                    100, expected[term], False)
             growth = private_kib(view.proc.pid) - initial
-            label = action(shape, "adaptive", "cold" if step == 1 else "warm", lines)
+            label = (retry_action(step, lines) if shape == "retry" else
+                     action(shape, "adaptive", "cold" if step == 1 else "warm", lines))
             rows.append(dict(shape=shape, trial=trial, arm=arm, step=step, action=label,
                              trim_ns=trim_ns(lines, arm, label), growth_kib=growth, **stats))
     end, rest = cpu()
@@ -103,9 +133,12 @@ def main():
         fields = "shape trial arm step case matches action trim_ns frame_ms cpu_ms growth_kib busy_pct"
         writer = csv.DictWriter(stream, fieldnames=fields.split())
         writer.writeheader()
-        for shape in ("over", *[s for s in SHAPES if s != "over"]):
+        for shape in ("over", "retry", *[s for s in SHAPES if s != "over"]):
             work = run / shape
-            fixture(source, work, shape)
+            if shape == "retry":
+                stage_books(source, work, retry_field, 8060864)
+            else:
+                fixture(source, work, shape)
             db = work / "viewer/table/books.sqlite3"
             before = digest(db)
             expected = expected_rows(db)
