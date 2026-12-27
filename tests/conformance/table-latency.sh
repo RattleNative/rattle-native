@@ -4,14 +4,17 @@ set -euo pipefail
 fixtures=$(realpath "${1:?expected the paged software evidence directory}")
 control=poll
 driver=table_latency
-if [[ ${3:-} == --cache ]]; then
+if [[ ${3:-} == --frequency ]]; then
+    driver=cache_frequency
+elif [[ ${3:-} == --cache ]]; then
     driver=cache_window
-    for tool in wtype wl-copy wl-paste grim magick; do command -v "$tool" >/dev/null; done
+    for tool in wl-copy wl-paste; do command -v "$tool" >/dev/null; done
 elif [[ -n ${3:-} ]]; then
     baseline=$(realpath "$3")
     test -x "$baseline"
     control=baseline
 fi
+for tool in wtype grim magick; do command -v "$tool" >/dev/null; done
 cd "$(dirname "$0")/../.."
 run=$(mktemp -d "$PWD/out/table-latency.XXXXXX")
 echo "Latency evidence: $run"
@@ -39,7 +42,9 @@ export RTN_TABLE_LAYOUT_DIR="$run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
 source tests/compositor.sh
 swaymsg -q 'output HEADLESS-1 mode 840x600'
-if [[ $driver == cache_window ]]; then
+if [[ $driver == cache_frequency ]]; then
+    python3 -BI ../../tests/conformance/cache_frequency.py "$fixtures" "$run" "${2:-6}"
+elif [[ $driver == cache_window ]]; then
     python3 -BI ../../tests/conformance/cache_window.py "$fixtures" "$run" "${2:-8}"
 else
     python3 -BI ../../tests/conformance/table_latency.py "$fixtures" "$run" "${2:-5}" "$control"

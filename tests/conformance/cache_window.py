@@ -1,4 +1,4 @@
-"""Compare default and adaptive searches on private Wayland table windows."""
+"""Compare search cache policies on private Wayland table windows."""
 from contextlib import closing
 import csv
 from functools import lru_cache
@@ -28,13 +28,17 @@ CASES = {"cold": 100, "warm": 100, "burst": 100000, "edited": 32, "fts": 32}
 
 def cache_action(mode, case, lines):
     tags = [s for s in lines if s.startswith("text ")]
-    if case == "fts" or mode == "default":
+    if case.startswith("fts"):
         assert not tags, tags
-        return "fts" if case == "fts" else "scan"
-    if case == "cold":
-        assert len(tags) == 2 and tags[0] == "text adaptive chunked", tags
-        assert tags[1].startswith("text cache built 100000 "), tags
-        assert 0 < int(tags[1].split()[-1]) <= LIMIT
+        return "fts"
+    if mode == "default" or (mode == "second" and case == "cold"):
+        assert not tags, tags
+        return "scan"
+    if case == "cold" or (mode == "second" and case == "warm"):
+        prefix = ["text adaptive chunked"] if mode == "adaptive" else []
+        assert tags and tags[:-1] == prefix, tags
+        assert tags[-1].startswith("text cache built 100000 "), tags
+        assert 0 < int(tags[-1].split()[-1]) <= LIMIT
         return "build"
     if case == "edited":
         assert len(tags) == 3 and tags[0] == "text blocks patched 32 1", tags
@@ -45,7 +49,7 @@ def cache_action(mode, case, lines):
     return "patch" if case == "edited" else "hit"
 
 
-def sample(mode, case, lines, stamp, end):
+def sample(mode, case, lines, stamp, end, count=None):
     # Only the final draft may settle. Time the result frame, excluding any
     # earlier loading or focus change frames submitted by the same key.
     keys = [int(s.split()[2]) for s in lines if s.startswith("input key ")]
@@ -60,8 +64,9 @@ def sample(mode, case, lines, stamp, end):
     assert [s for s in lines if s.startswith("query applied ")] == ["query applied " + generation], lines
     assert [s for s in lines if s.startswith("query start ")] == ["query start " + generation], lines
     applied = lines.index("query applied " + generation)
-    count = CASES[case]
-    assert f"page 0 {count} 24 {int(case == 'fts')}" in lines[applied:], lines
+    if count is None:
+        count = CASES[case]
+    assert f"page 0 {count} 24 {int(case.startswith('fts'))}" in lines[applied:], lines
     via, = [s.split()[-1] for s in lines[applied:] if s.startswith("query state ")]
     start = keys[-1]
     assert start <= min(stamp, end), lines
@@ -91,7 +96,7 @@ def check_edit(path, expected, edited, log, proc, offset):
         assert {str(i) for i, in ids} == ({r[0] for r in expected[:32]} if edited else set())
 
 
-@lru_cache(maxsize=len(CASES))
+@lru_cache(maxsize=6)  # Three short-search prefixes and three indexed ones.
 def reference(fixtures, run, events):
     # Replay the settled commands synchronously with caching disabled.
     bundle = (fixtures / "book-grid.rshb").read_bytes()
@@ -107,15 +112,18 @@ def reference(fixtures, run, events):
 
 
 class Session:
-    def __init__(self, fixtures, run, mode, trial, output):
+    def __init__(self, fixtures, run, mode, trial, output, workload=None):
         self.fixtures, self.run, self.mode, self.trial, self.output = fixtures, run, mode, trial, output
-        self.log = run / f"{mode}-{trial}.log"
+        self.workload = workload
+        self.name = f"{mode}-{trial}" + (f"-{workload}" if workload else "")
+        self.log = run / f"{self.name}.log"
         self.events = []
 
-    def search(self, case, term):
+    def search(self, case, term, count=None):
         type_keys("-k", "Tab")
+        first = not self.events
         self.events.append("tab")
-        if case != "cold":
+        if not first:
             chord("ctrl", "a")
             self.events.append("edit select")
         offset = self.log.stat().st_size
@@ -126,20 +134,22 @@ class Session:
             type_keys(term, "-s", "20", "-k", "Return")
         lines, stamp, end = wait_for_page(self.log, self.proc, offset, "query applied ")
         ticks, rest = cpu()
-        result = sample(self.mode, case, lines, stamp, end)
+        result = sample(self.mode, case, lines, stamp, end, count)
         private, huge = process_kib(self.child)
         host, _ = process_kib(self.proc.pid)
         busy = round(100 * (1 - (rest - idle) / max(1, ticks - tick)), 2)
         self.events.append("edit commit " + term)
         if case != "burst":
             self.events.append("edit submit")
-        image = self.run / f"{self.mode}-{self.trial}-{case}.png"
+        image = self.run / f"{self.name}-{case}.png"
         send("grim", image)
         pixels = subprocess.check_output(["magick", image, "-depth", "8", "RGB:-"], timeout=5)
         assert pixels == reference(self.fixtures, self.run, tuple(self.events)), image
         if case == "burst":
             type_keys("-k", "Return")
             self.events.append("edit submit")
+        if self.workload:
+            result["workload"] = self.workload
         self.output.writerow(dict(mode=self.mode, trial=self.trial, busy_pct=busy, **result,
                                   producer_kib=private, growth_kib=private - self.initial,
                                   host_kib=host, huge_kib=huge))
@@ -174,6 +184,14 @@ class Session:
             owner.terminate()
             owner.wait(timeout=5)
 
+    def searches(self):
+        self.search("cold", "地")
+        self.search("warm", "圖")
+        self.search("burst", "bo")
+        self.batch()
+        self.search("edited", "青")
+        self.search("fts", "青禾0")
+
     def exercise(self, work):
         for _ in range(500):
             if "presented " in self.log.read_text():
@@ -189,12 +207,7 @@ class Session:
         with closing(sqlite3.connect(self.edit.as_uri() + "?mode=ro", uri=True)) as db:
             self.original = records(db)
         self.initial, _ = process_kib(self.child)
-        self.search("cold", "地")
-        self.search("warm", "圖")
-        self.search("burst", "bo")
-        self.batch()
-        self.search("edited", "青")
-        self.search("fts", "青禾0")
+        self.searches()
         send("swaymsg", "-q", f"[pid={self.proc.pid}] kill")
         assert self.proc.wait(timeout=5) == 0 and not Path(f"/proc/{child}/exe").exists()
         trace = self.log.read_text()
@@ -205,7 +218,7 @@ class Session:
         env = os.environ.copy()
         env.pop("RTN_TABLE_POLL", None)
         env.pop("RTN_TABLE_TEXT_CACHE", None)
-        if self.mode == "adaptive":
+        if self.mode != "default":
             env["RTN_TABLE_TEXT_CACHE"] = self.mode
         with tempfile.TemporaryDirectory(dir=self.run) as tmp, self.log.open("wb") as trace:
             work = Path(tmp)
@@ -244,23 +257,20 @@ def summarize(rows, rounds):
     return result
 
 
-def main():
-    fixtures, run = map(Path, sys.argv[1:3])
-    rounds = int(sys.argv[3])
-    if not 2 <= rounds <= 50 or rounds % 2:
-        raise ValueError("expected an even number of rounds from 2 to 50")
+def benchmark(fixtures, run, rounds, plan, session, report, *, workloads=False):
     verify_output(run)
     books = fixtures / "viewer/table/books.sqlite3"
     original = digest(books)
     with devices(run), (run / "events.csv").open("w", newline="") as f:
         fields = "mode trial case matches action via submit_ms present_ms producer_kib growth_kib host_kib huge_kib busy_pct"
+        if workloads:
+            fields += " workload"
         output = csv.DictWriter(f, fieldnames=fields.split())
         output.writeheader()
-        for trial in range(rounds):
-            for mode in (MODES if trial % 2 == 0 else reversed(MODES)):
-                Session(fixtures, run, mode, trial, output).launch()
-                f.flush()
-                print(f"PASS window {trial} {mode}", flush=True)
+        for trial, mode, workload in plan:
+            session(fixtures, run, mode, trial, output, workload).launch()
+            f.flush()
+            print(f"PASS window {trial} {mode}" + (f" {workload}" if workload else ""), flush=True)
     assert digest(books) == original
     with (run / "events.csv").open(newline="") as stream:
         rows = list(csv.DictReader(stream))
@@ -268,8 +278,18 @@ def main():
     summary = dict(rounds=rounds, books=original, bundle=digest(fixtures / "book-grid.rshb"),
                    host=digest(run / "rattle-window"), producer=digest(fixtures / "book-software"),
                    busy_pct=dict(median=median(busy), maximum=max(busy)),
-                   watchdog=sum(r["via"] == "poll" for r in rows), cases=summarize(rows, rounds))
+                   watchdog=sum(r["via"] == "poll" for r in rows), cases=report(rows, rounds))
     (run / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+
+def main():
+    fixtures, run = map(Path, sys.argv[1:3])
+    rounds = int(sys.argv[3])
+    if not 2 <= rounds <= 50 or rounds % 2:
+        raise ValueError("expected an even number of rounds from 2 to 50")
+    plan = ((i, mode, None) for i in range(rounds)
+            for mode in (MODES if i % 2 == 0 else reversed(MODES)))
+    benchmark(fixtures, run, rounds, plan, Session, summarize)
 
 
 if __name__ == "__main__":
