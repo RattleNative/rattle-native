@@ -614,6 +614,24 @@ Read `allocations.csv` and `summary.json` in the printed output directory.
 - `private_kib` measures private clean and dirty pages at the worker sample. `frame_growth_kib` measures the change since the initial frame after a search settles, including for the unmodified control.
 - `paired_delta` reports median differences between `adaptive` and the default policy. For `reclaimed_kib`, compute the drop within each process first, then subtract the default drop for the same round. A positive `difference` indicates extra pages recovered under `adaptive`. Resident memory varies by host. This test sets no residency thresholds and does not measure release latency.
 
+#### Timing a single release on cache overflow
+
+Use the same synthetic `$run` and matching Rattle toolchain on a quiet 64-bit Linux host. The [release experiment](../tests/conformance/cache-release.sh) runs without a window. It accepts 6 to 48 overflow rounds in multiples of six.
+
+```sh
+nice -n 19 tests/conformance/cache-release.sh "$run" 24
+```
+
+Every round runs three fresh `adaptive` processes in sequence. All three use the same worker CPU timer. The control keeps the original cache code. The other two run one staged binary that times either an empty branch (`keep`) or `std::alloc::release_kept()` (`release`). The hook runs after the failed build has been dropped and cancellation checked, before the worker publishes the first result. All six process orders occur once per six rounds.
+
+Each process runs ten searches. Only `over` reaches the hook, exactly once. Subsequent queries must scan without retrying the build. The other shapes each run six rounds to check that successful builds, hits and estimate-based refusals never trigger the hook.
+
+Read individual samples in `events.csv` and the paired comparisons in `summary.json`. The summary separates searches 1 and 2 from the per-process median of searches 3 through 10. It subtracts each baseline from `release` within the same round before computing the median and p95.
+
+- `trim_ns` measures the timed branch alone. `cpu_ms` measures reader thread CPU time. `frame_ms` spans the final edit and explicit submission through the settled software frame. It excludes display presentation.
+- `growth_kib` measures private memory growth since the initial frame. A negative paired difference means the release process grew less. This differs from measuring the drop around a delayed release within one process.
+- `busy_pct` records host CPU utilization during each session. Review it alongside timings. This experiment sets no speed or memory thresholds and leaves the runtime unchanged.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

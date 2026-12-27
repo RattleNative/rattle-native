@@ -125,6 +125,8 @@ The [8 MiB cache limit test](../../format/README.md#testing-the-8-mib-cache-limi
 
 The [allocator test](../../format/README.md#measuring-retained-allocator-pages) checks whether a failed cache build frees every block. It measures live Rattle allocations, SQLite memory use and private pages that each allocator can release.
 
+The [release experiment](../../format/README.md#timing-a-single-release-on-cache-overflow) measures latency and memory use for the first and subsequent searches when the worker returns unused memory once after a cache overflow.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard
