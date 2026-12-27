@@ -50,7 +50,7 @@ def cache_action(mode, case, lines):
     return "patch" if case == "edited" else "hit"
 
 
-def sample(mode, case, lines, stamp, end, count=None):
+def sample(mode, case, lines, stamp, end, count=None, *, action=cache_action):
     # Only the final draft may settle. Time the result frame, excluding any
     # earlier loading or focus change frames submitted by the same key.
     keys = [int(s.split()[2]) for s in lines if s.startswith("input key ")]
@@ -71,7 +71,7 @@ def sample(mode, case, lines, stamp, end, count=None):
     via, = [s.split()[-1] for s in lines[applied:] if s.startswith("query state ")]
     start = keys[-1]
     assert start <= min(stamp, end), lines
-    return dict(case=case, matches=count, action=cache_action(mode, case, lines), via=via,
+    return dict(case=case, matches=count, action=action(mode, case, lines), via=via,
                 submit_ms=round((stamp - start) / 1e6, 3), present_ms=round((end - start) / 1e6, 3))
 
 
@@ -113,6 +113,8 @@ def reference(fixtures, run, events):
 
 
 class Session:
+    cache_action = staticmethod(cache_action)
+
     def __init__(self, fixtures, run, mode, trial, output, workload=None):
         self.fixtures, self.run, self.mode, self.trial, self.output = fixtures, run, mode, trial, output
         self.workload = workload
@@ -135,7 +137,7 @@ class Session:
             type_keys(term, "-s", "20", "-k", "Return")
         lines, stamp, end = wait_for_page(self.log, self.proc, offset, "query applied ")
         ticks, rest = cpu()
-        result = sample(self.mode, case, lines, stamp, end, count)
+        result = sample(self.mode, case, lines, stamp, end, count, action=self.cache_action)
         private, huge = process_kib(self.child)
         host, _ = process_kib(self.proc.pid)
         busy = round(100 * (1 - (rest - idle) / max(1, ticks - tick)), 2)

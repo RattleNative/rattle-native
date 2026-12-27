@@ -49,7 +49,7 @@ def focus(window):
     send("swaymsg", "-q", f"[pid={window.proc.pid}] focus")
 
 
-def exercise(fixtures, run, output, trial, size, mode):
+def exercise(fixtures, run, output, trial, size, mode, session_type):
     # Use separate workspaces to keep every surface the same size. Only the
     # focused window receives input, while all producers retain their state.
     keep = max(1, size // 2)
@@ -58,7 +58,7 @@ def exercise(fixtures, run, output, trial, size, mode):
         with ExitStack() as closing:
             for slot in range(size):
                 send("swaymsg", "-q", f"workspace number {slot + 1}")
-                session = Session(fixtures, run, mode, trial, output, f"{size}w-{slot}")
+                session = session_type(fixtures, run, mode, trial, output, f"{size}w-{slot}")
                 stack = survivors if slot < keep else closing
                 windows.append(stack.enter_context(session.opened()))
             assert len({w.edit.stat().st_ino for w in windows}) == size
@@ -122,9 +122,7 @@ def summarize(groups, rows, rounds):
     return result
 
 
-def main():
-    fixtures, run = map(Path, sys.argv[1:3])
-    rounds = int(sys.argv[3])
+def benchmark(fixtures, run, rounds, session_type=Session, metadata=None):
     plan = list(schedule(rounds))
     verify_output(run)
     books = fixtures / "viewer/table/books.sqlite3"
@@ -134,7 +132,7 @@ def main():
         output = csv.DictWriter(stream, fieldnames=EVENT_FIELDS.split() + ["workload"])
         output.writeheader()
         for trial, size, mode in plan:
-            group = exercise(fixtures, run, output, trial, size, mode)
+            group = exercise(fixtures, run, output, trial, size, mode, session_type)
             stream.flush()
             print(json.dumps(group), file=log, flush=True)
             print(f"PASS round {trial} {mode} windows {size}", flush=True)
@@ -147,8 +145,10 @@ def main():
                    host=digest(run / "rattle-window"), producer=digest(fixtures / "book-software"),
                    busy_pct=dict(median=median(busy), maximum=max(busy)),
                    watchdog=sum(r["via"] == "poll" for r in rows), cases=summarize(groups, rows, rounds))
+    if metadata:
+        summary["fixture"] = metadata
     (run / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
 if __name__ == "__main__":
-    main()
+    benchmark(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]))
