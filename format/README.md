@@ -701,6 +701,26 @@ Each group keeps eight overflow windows open for nine simultaneous searches per 
 
 In `summary.json`, `wave1_all_ms` through `wave9_all_ms` measure time to the last presentation. The `later_` metrics take the median over waves 4–9 in each group before pairing the two switch settings within each round. The exception is `later_active`, which counts how many of those six waves recorded a high-limit event. Read `on_minus_off` as the median of the paired differences. Each round contributes one pair per allowance, regardless of the number of windows or searches.
 
+#### Scaling searches at a fixed memory allowance
+
+Use the same trusted `$pressure` directory as the sweep. The [scaling test](../tests/conformance/cache_scale.py) also follows the original `over/book-demo` link back to the synthetic software fixture and verifies its database hash. Keep that directory available. The test builds two additional private SQLite databases with fresh FTS5 postings.
+
+```sh
+nice -n 19 tests/conformance/table-latency.sh "$pressure" 4 --scale
+```
+
+The test runs the same nine searches in two, four and eight windows. Each group shares one soft limit set at the first barrier. It adds 12.5 MiB per window to the measured anonymous, kernel and shared memory. The 1 GiB hard cap and swap restriction still apply. Each pair waits up to ten minutes for two consecutive two-second host CPU samples at or below 12%. Choose 2, 4, 6 or 8 rounds. Each round runs all nine combinations with release on and off. The test reverses both orders on alternate rounds.
+
+| Fixture | Rows | First 64 hidden fields | Required first search behavior |
+| --- | ---: | --- | --- |
+| `over` | 16,384 | Original | Start a build and hit the cache limit |
+| `short` | 18,432 | Shorter | Start a build and hit the cache limit |
+| `regular` | 18,432 | Regular length | Skip the build after estimating its size |
+
+Both larger fixtures contain the same hidden strings and 9,131,457 normalized UTF-8 bytes. Moving the 64 shorter fields from positions 0–63 to 256–319 changes the initial estimate. The last 100 rows match all three terms. Both binaries run on every fixture. In `regular` neither should reach the release call. Use this control to check timing variation when the switch has no work to do.
+
+Read `profiles` in `summary.json` by window count and fixture, for example `four_short`. The sweep's within-round comparison and waves 4–9 summary apply here too. Compare `later_producer_kib` per window by dividing the group value by the window count. The per-window allowance controls this test workload and does not set a runtime default.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

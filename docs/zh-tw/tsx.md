@@ -135,6 +135,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [不同記憶體上限的重複搜尋測試](../../format/README.md#repeated-searches-at-different-memory-limits)沿用相同的八視窗環境，每個視窗連續搜尋九次，比較三種記憶體額度與未設軟上限時的表現。
 
+[固定記憶體額度測試](../../format/README.md#scaling-searches-at-a-fixed-memory-allowance)比較兩種資料量在 2、4、8 個視窗下的搜尋表現，並核對讀取器是預估超限而略過快取，還是建立快取時才達到上限。
+
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件

@@ -135,6 +135,8 @@ La [prueba de búsquedas simultáneas](../../format/README.md#concurrent-window-
 
 La [prueba de búsquedas repetidas con distintos límites de memoria](../../format/README.md#repeated-searches-at-different-memory-limits) ejecuta nueve búsquedas por ventana en las mismas ocho ventanas. Compara tres asignaciones de memoria con una ejecución sin límite flexible.
 
+La [prueba con memoria fija por ventana](../../format/README.md#scaling-searches-at-a-fixed-memory-allowance) compara dos tamaños de datos en dos, cuatro y ocho ventanas. Distingue entre descartar la caché por su tamaño estimado y alcanzar el límite durante su creación.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

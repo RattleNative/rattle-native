@@ -509,6 +509,8 @@ The [concurrent window test](format/README.md#concurrent-window-searches-under-m
 
 The [memory pressure sweep](format/README.md#repeated-searches-at-different-memory-limits) reuses the same eight-window setup for nine searches per window. It compares three memory allowances with a run that has no soft limit.
 
+The [fixed-allowance test](format/README.md#scaling-searches-at-a-fixed-memory-allowance) compares two, four and eight windows across two data sizes. It checks whether the reader skips a cache build or starts one and reaches the limit.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.
