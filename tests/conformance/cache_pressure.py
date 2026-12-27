@@ -21,18 +21,23 @@ PROFILES = {"four": ("over",) * 4, "eight": ("over",) * 8, "mixed": ("over", "bu
 TERMS = ("地", "圖", "地圖")
 SWEEP = {"12m": 12, "13m": 13, "14m": 14, "uncapped": None}
 SCALE = ("over", "short", "regular")
+COLD = ("sameon", "sameoff", "timed", "open")
 WINDOWS = {"two": 2, "four": 4, "eight": 8}
 MIB = 1024 * 1024
 
 
 def shapes_for(profile, level):
+    if level in COLD:
+        return ("short",) * WINDOWS[profile]
     if level in SCALE:
         return (level,) * WINDOWS[profile]
     return PROFILES[profile]
 
 
 def allowance_mib(level):
-    if level in SCALE:
+    if level == "open":
+        return None
+    if level in SCALE or level in COLD:
         return 12.5
     return {"normal": None, "high": 12, **SWEEP}[level]
 
@@ -121,6 +126,8 @@ def exercise(run, unit, trial, profile, level, arm):
     verify_output(run)
     allowance = allowance_mib(level)
     terms = TERMS * 3 if level in SWEEP or level in SCALE else TERMS
+    if level in COLD:
+        terms = TERMS[:1]
     group = private_scope(unit)
     folder = run / f"{trial}-{profile}-{level}-{arm}"
     folder.mkdir()
@@ -131,6 +138,8 @@ def exercise(run, unit, trial, profile, level, arm):
         for i, shape in enumerate(shapes):
             # Only the mixed profile pins its estimate-only peers to off.
             fixtures = run / ("off" if shape == "budget" else arm) / shape
+            if level in ("sameon", "sameoff"):
+                fixtures = run / level / arm / shape
             window = Session(fixtures, run, "adaptive", trial, None, f"{profile}-{level}-{arm}-{i}")
             windows.append(stack.enter_context(window.opened()))
             x, y = point(i)
@@ -186,7 +195,7 @@ def exercise(run, unit, trial, profile, level, arm):
         assert high > 0 and reclaimed > 0, (high, reclaimed)
     report = dict(trial=trial, profile=profile, level=level, arm=arm, ceiling=ceiling,
                   initial=initial, waves=waves, final=final)
-    if level in SWEEP or level in SCALE:
+    if level in SWEEP or level in SCALE or level in COLD:
         report.update(terms=terms, allowance_mib=allowance,
                       at_limit=usage if allowance is not None else None)
     (folder / "group.json").write_text(json.dumps(report, indent=2) + "\n")
