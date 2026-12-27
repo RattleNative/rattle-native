@@ -18,6 +18,7 @@ from table_paging import cpu, describe, digest, timeout
 
 ARMS = ("control", "keep", "release")
 ORDERS = tuple(permutations(ARMS))
+PAIRS = (("release", "keep"), ("release", "control"))
 TERMS = ("地", "圖", "地圖") * 3 + ("地",)
 PHASES = {"first": (1,), "next": (2,), "later": range(3, len(TERMS) + 1)}
 METRICS = ("frame_ms", "cpu_ms", "growth_kib")
@@ -50,7 +51,7 @@ def retry_action(step, lines):
 
 def trim_ns(lines, arm, label):
     events = [line for line in lines if line.startswith("trim ")]
-    if arm == "control" or label not in ("limit", "defer"):
+    if arm not in ("keep", "release") or label not in ("limit", "defer"):
         assert not events, events
         return None
     assert len(events) == 1, events
@@ -80,7 +81,8 @@ def expected_rows(db):
 
 def session(run, shape, db, trial, arm, expected):
     log = run / f"{shape}-{trial}-{arm}.log"
-    exe = run / ("control" if arm == "control" else "probe") / "desktop"
+    timed = arm in ("keep", "release")
+    exe = run / ("probe" if timed else arm) / "desktop"
     os.environ["RTN_TEST_TRIM"] = "1" if arm == "release" else "0"
     rows = []
     tick, idle = cpu()
@@ -100,31 +102,28 @@ def session(run, shape, db, trial, arm, expected):
     return [dict(row, busy_pct=busy) for row in rows]
 
 
-def summary(rows, rounds):
+def summary(rows, rounds, arms=ARMS, pairs=PAIRS):
     samples = {(r["trial"], r["arm"], r["step"]): r for r in rows}
-    assert len(samples) == len(rows) == rounds * len(ARMS) * len(TERMS)
+    assert len(samples) == len(rows) == rounds * len(arms) * len(TERMS)
     result = {"busy_pct": describe([r["busy_pct"] for r in rows if r["step"] == 1]),
               "trim_ns": {arm: describe([r["trim_ns"] for r in rows
                                          if r["arm"] == arm and r["trim_ns"] is not None])
-                          for arm in ARMS}}
+                          for arm in arms}}
     for phase, steps in PHASES.items():
         result[phase] = {}
         for metric in METRICS:
             # Each process has equal weight. Pair within rounds before aggregating.
             values = {arm: [median(samples[i, arm, step][metric] for step in steps)
-                            for i in range(rounds)] for arm in ARMS}
-            for baseline in ("keep", "control"):
-                values["release_minus_" + baseline] = [
-                    a - b for a, b in zip(values["release"], values[baseline], strict=True)]
+                            for i in range(rounds)] for arm in arms}
+            for treatment, baseline in pairs:
+                values[treatment + "_minus_" + baseline] = [
+                    a - b for a, b in zip(values[treatment], values[baseline], strict=True)]
             result[phase][metric] = {key: describe(series) for key, series in values.items()}
     return result
 
 
-def main():
-    source, run = map(Path, sys.argv[1:3])
-    rounds = int(sys.argv[3])
-    if rounds not in range(6, 49, 6):
-        raise ValueError("expected a multiple of six rounds from 6 to 48")
+def experiment(source, run, rounds, counts, orders, pairs):
+    arms = orders[0]
     signal.signal(signal.SIGALRM, timeout)
     books = source / "viewer/table/books.sqlite3"
     original = digest(books)
@@ -133,7 +132,7 @@ def main():
         fields = "shape trial arm step case matches action trim_ns frame_ms cpu_ms growth_kib busy_pct"
         writer = csv.DictWriter(stream, fieldnames=fields.split())
         writer.writeheader()
-        for shape in ("over", "retry", *[s for s in SHAPES if s != "over"]):
+        for shape, count in counts.items():
             work = run / shape
             if shape == "retry":
                 stage_books(source, work, retry_field, 8060864)
@@ -142,20 +141,29 @@ def main():
             db = work / "viewer/table/books.sqlite3"
             before = digest(db)
             expected = expected_rows(db)
-            count = rounds if shape == "over" else len(ORDERS)
             rows = []
             for trial in range(count):
-                for arm in ORDERS[trial % len(ORDERS)]:
+                for arm in orders[trial % len(orders)]:
                     batch = session(run, shape, db, trial, arm, expected)
                     writer.writerows(batch)
                     rows.extend(batch)
                 stream.flush()
-                if (trial + 1) % len(ORDERS) == 0:
+                if (trial + 1) % len(orders) == 0:
                     print(f"PASS {shape} {trial + 1}/{count}", flush=True)
             assert digest(db) == before
-            report["shapes"][shape] = dict(db=before, **summary(rows, count))
+            report["shapes"][shape] = dict(db=before, **summary(rows, count, arms, pairs))
     assert digest(books) == original
     (run / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+def main():
+    source, run = map(Path, sys.argv[1:3])
+    rounds = int(sys.argv[3])
+    if rounds not in range(6, 49, 6):
+        raise ValueError("expected a multiple of six rounds from 6 to 48")
+    counts = dict.fromkeys(("retry", *SHAPES), len(ORDERS))
+    counts["over"] = rounds
+    experiment(source, run, rounds, counts, ORDERS, PAIRS)
 
 
 if __name__ == "__main__":
