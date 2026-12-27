@@ -4,7 +4,13 @@ set -euo pipefail
 fixtures=$(realpath "${1:?expected the paged software evidence directory}")
 control=poll
 driver=table_latency
-if [[ ${3:-} == --windows ]]; then
+if [[ ${3:-} == --limit ]]; then
+    driver=cache_limit
+    case ${4:-} in
+        exact|over|flat|budget) ;;
+        *) echo "Expected --limit exact, over, flat or budget" >&2; exit 2 ;;
+    esac
+elif [[ ${3:-} == --windows ]]; then
     driver=cache_windows
 elif [[ ${3:-} == --frequency ]]; then
     driver=cache_frequency
@@ -44,7 +50,9 @@ export RTN_TABLE_LAYOUT_DIR="$run"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$run/no-bus"
 source tests/compositor.sh
 swaymsg -q 'output HEADLESS-1 mode 840x600'
-if [[ $driver == cache_windows ]]; then
+if [[ $driver == cache_limit ]]; then
+    python3 -BI ../../tests/conformance/cache_limit.py "$fixtures" "$run" "${2:-2}" "$4"
+elif [[ $driver == cache_windows ]]; then
     python3 -BI ../../tests/conformance/cache_windows.py "$fixtures" "$run" "${2:-4}"
 elif [[ $driver == cache_frequency ]]; then
     python3 -BI ../../tests/conformance/cache_frequency.py "$fixtures" "$run" "${2:-6}"
