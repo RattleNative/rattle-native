@@ -597,6 +597,23 @@ For `exact`, each of 64 blocks reserves 125,928 bytes for the first 254 normaliz
 
 The driver checks the exact cache decision on the first query and rejects retries, stale hits or rebuilds on subsequent queries. See `summary.json` for fixture metadata and paired results, `events.csv` for each action and `memory.jsonl` for process snapshots. The limit covers retained cache capacity including unused space, the directory and row entries. Private memory also includes SQLite, temporary buffers and allocator overhead. After a failed build, the allocator may retain pages even when subsequent searches use no cache. The close checks verify that each window's host and producer exit.
 
+#### Measuring retained allocator pages
+
+Use the synthetic directory printed by `tests/conformance/paged.sh --software` as `$run`. The [allocator test](../tests/conformance/cache-alloc.sh) runs headlessly on 64-bit Linux with readable `/proc/self/smaps_rollup`, glibc with `mallinfo2`, and SQLite memory accounting enabled. Use matching Rattle compiler and library builds at `$RATTLE_ROOT/build/rattle` and `$RATTLE_ROOT/build/stage5`.
+
+```sh
+nice -n 19 tests/conformance/cache-alloc.sh "$run" 4
+```
+
+Choose 2, 4, 6 or 8 rounds. The test builds an unmodified software producer and instruments a separate copy. It runs each shape above in fresh processes, reversing the order of the two policies and the four experiments on alternate rounds. Each process settles 33 searches. Only the instrumented worker takes two samples before publishing search 32. Between samples it does nothing, calls Rattle's `release_kept()` or calls glibc's `malloc_trim(0)`. Search 33 checks that the expected hit or scan still works. The production worker never runs these probes.
+
+Read `allocations.csv` and `summary.json` in the printed output directory.
+
+- `live` and `peak` count bytes requested through the Rattle global allocator. `blocks` and `freed` count requests and releases of the fixture's 126,952-byte block size. The overflow case must release all 63 such blocks by the first sample.
+- `sqlite` tracks process-wide SQLite use and `reader` measures the worker's page cache. These byte counts can overlap with each other and with the glibc arena and mapping counters. Do not add them.
+- `private_kib` measures private clean and dirty pages at the worker sample. `frame_growth_kib` measures the change since the initial frame after a search settles, including for the unmodified control.
+- `paired_delta` reports median differences between `adaptive` and the default policy. For `reclaimed_kib`, compute the drop within each process first, then subtract the default drop for the same round. A positive `difference` indicates extra pages recovered under `adaptive`. Resident memory varies by host. This test sets no residency thresholds and does not measure release latency.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

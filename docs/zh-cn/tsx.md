@@ -123,6 +123,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [8 MiB 缓存上限测试](../../format/README.md#testing-the-8-mib-cache-limit)使用多语言文本，验证分块存储、平坦存储、超限后回退到扫描以及关闭窗口后的内存用量。其中一组数据转换为小写后多出 1 个字节，刚好让分块分配超出上限。
 
+[分配器测试](../../format/README.md#measuring-retained-allocator-pages)会检查缓存构建失败后是否已释放所有块，并分别测量 Rattle 仍在使用的分配量、SQLite 内存用量以及各分配器可释放的私有内存页。
+
 按住 Shift 点击列标题或按 Ctrl+Shift+S，依次添加排序列、反转方向或移除排序。数字表示优先级。按住 Ctrl 点击列标题，或在单元格按 Ctrl+F，即可筛选该列。输入部分文本或整数比较式（如 `>=14`），按 Enter 应用。每行须满足全部条件。提交空值可移除单个条件，退出编辑器后按 Ctrl+Shift+F 可清除所有列筛选。
 
 ## 用键盘操作组件

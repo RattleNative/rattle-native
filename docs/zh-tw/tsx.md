@@ -123,6 +123,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [8 MiB 快取上限測試](../../format/README.md#testing-the-8-mib-cache-limit)使用多語文字，驗證分塊與平坦儲存、超限後退回掃描，以及關閉視窗後的記憶體用量。其中一組資料轉成小寫後多出 1 個位元組，剛好讓分塊配置超過上限。
 
+[配置器測試](../../format/README.md#measuring-retained-allocator-pages)會確認快取建置失敗後是否已釋放所有區塊，並分別量測 Rattle 仍在使用的配置、SQLite 記憶體用量，以及各配置器可釋放的私有記憶體頁面。
+
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件

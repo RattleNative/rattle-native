@@ -123,6 +123,8 @@ La [prueba con varias ventanas](../../format/README.md#measuring-memory-across-o
 
 La [prueba del límite de caché de 8 MiB](../../format/README.md#testing-the-8-mib-cache-limit) usa texto multilingüe para comprobar el almacenamiento por bloques y en un búfer único, la vuelta al escaneo y la memoria tras cerrar las ventanas. En un caso, la conversión a minúsculas añade un byte y la reserva por bloques supera el límite.
 
+La [prueba de los asignadores](../../format/README.md#measuring-retained-allocator-pages) comprueba que se liberen todos los bloques si falla la creación de la caché. Mide por separado las asignaciones activas de Rattle, el uso de memoria de SQLite y las páginas privadas que puede liberar cada asignador.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

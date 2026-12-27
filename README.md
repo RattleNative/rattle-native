@@ -497,6 +497,8 @@ The [multi-window test](format/README.md#measuring-memory-across-open-windows) c
 
 The [8 MiB cache limit test](format/README.md#testing-the-8-mib-cache-limit) uses multilingual text to check block and flat storage, fallback to scanning and memory after windows close. One extra byte after lowercasing pushes the block allocation over the limit.
 
+The [allocator test](format/README.md#measuring-retained-allocator-pages) checks whether a failed cache build frees every block. It measures live Rattle allocations, SQLite memory use and private pages that each allocator can release.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.
