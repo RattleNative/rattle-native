@@ -117,6 +117,8 @@ On Linux, the window can wake as soon as a page is ready. The [input latency tes
 
 The [window cache comparison](../../format/README.md#comparing-cache-policies-in-a-window) measures presentation latency and private memory with the default settings and `adaptive`. It covers first and repeated searches, rapid typing, and searches after a 32-row paste, undo and redo.
 
+The [search frequency test](../../format/README.md#comparing-search-frequency) compares the default, `second` and `adaptive` in fresh windows with one, two or three short searches, plus a separate FTS5-only workload.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard

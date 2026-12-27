@@ -117,6 +117,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [視窗快取比較測試](../../format/README.md#comparing-cache-policies-in-a-window)會量測預設設定和 `adaptive` 的畫面呈現延遲與私有記憶體用量，涵蓋首次搜尋、再次搜尋、連續輸入，以及貼上 32 筆資料、復原並重做後的搜尋。
 
+[搜尋次數測試](../../format/README.md#comparing-search-frequency)在獨立視窗中分別執行一、二或三次短字串搜尋，比較預設、`second` 和 `adaptive`，另測只使用 FTS5 的情境。
+
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件

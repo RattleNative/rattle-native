@@ -527,6 +527,27 @@ Most samples start at Enter, about 20 ms after typing. The burst starts at Backs
 
 In `events.csv`, `producer_kib` and `host_kib` measure private clean and dirty pages after the result. `growth_kib` measures producer growth since the first frame. These are snapshots, so transient peaks can be higher. CPU utilization covers input and the wait for the page. In `summary.json`, a negative `paired_delta_ms` means lower presentation latency with `adaptive` in the median pairwise difference. With eight rounds, p95 is the largest sample per case and mode. The initial query uses a fresh process with no guarantee of a cold OS page cache. Later cases share that session, including the final indexed search.
 
+#### Comparing search frequency
+
+Run the [frequency comparison](../tests/conformance/cache_frequency.py) on a quiet Linux host using the same synthetic fixtures and private compositor. This test does not use the clipboard. Choose a multiple of six rounds from 6 through 48.
+
+```sh
+nice -n 19 tests/conformance/table-latency.sh "$run" 12 --frequency
+```
+
+Each round opens 12 independent windows. For each workload, three fresh sessions compare the default, `second` and `adaptive`. The driver cycles through all six policy orders and rotates the workload order. Each query replaces the previous text and returns 100 matches. The driver checks the result count, index flag, cache events, final query generation and full page pixels against synchronous replay.
+
+| Workload | Terms in the same window |
+| --- | --- |
+| `one` | `地` |
+| `two` | `地`, `圖` |
+| `three` | `地`, `圖`, `地圖` |
+| `indexed` | `book 0010`, `book 0020`, `book 0030` via FTS5 |
+
+On this fixture, `second` scans first, builds a flat cache on the second short search and reuses it on the third. The `adaptive` policy builds blocks on the first short search. Both the build timing and storage layout differ. Indexed sessions must complete without building or using a short-search cache.
+
+In `summary.json`, `total_ms` is the median of the per-window sums of Enter-to-presentation times. It excludes window startup, typing between queries and screenshot verification. `step_ms` reports each step's median separately. `final` shows median private memory snapshots after the last result. A negative `paired_delta_ms` indicates less cumulative waiting than the default in the median paired difference. Check `events.csv` for individual timings, CPU utilization and watchdog polls. These controlled sessions do not measure how frequently people repeat a search.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

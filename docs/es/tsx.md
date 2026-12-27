@@ -117,6 +117,8 @@ En Linux, la ventana recibe un aviso en cuanto la página está lista. La [prueb
 
 La [prueba de caché en ventana](../../format/README.md#comparing-cache-policies-in-a-window) compara la latencia de presentación y el uso de memoria privada con la configuración predeterminada y con `adaptive`. Incluye la primera búsqueda, las búsquedas sucesivas, la escritura rápida y las búsquedas después de pegar 32 filas, deshacer y rehacer el cambio.
 
+La [prueba de frecuencia de búsqueda](../../format/README.md#comparing-search-frequency) compara la configuración predeterminada, `second` y `adaptive` en ventanas nuevas con una, dos o tres búsquedas de texto corto. También mide por separado las búsquedas que solo usan FTS5.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado
