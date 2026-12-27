@@ -495,6 +495,8 @@ The [search frequency test](format/README.md#comparing-search-frequency) compare
 
 The [multi-window test](format/README.md#measuring-memory-across-open-windows) compares memory and search latency with 1, 4, 8 and 16 open windows. In groups of two or more, it closes half the windows, repeats a search in the remaining windows and checks that all processes exit.
 
+The [8 MiB cache limit test](format/README.md#testing-the-8-mib-cache-limit) uses multilingual text to check block and flat storage, fallback to scanning and memory after windows close. One extra byte after lowercasing pushes the block allocation over the limit.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.

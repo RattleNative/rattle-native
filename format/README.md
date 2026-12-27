@@ -571,6 +571,32 @@ Private memory includes clean and dirty private pages. Proportional set size (PS
 
 In `summary.json`, `growth_kib` is the sum of warm producer private memory minus the corresponding ready sum. `remaining_growth_kib` uses only the surviving producers and **their own** ready samples. `paired_delta` gives the median of each round's adaptive value minus its default value. Timing fields use the median across windows within each group, then the median across rounds. Check `events.csv` for individual Enter-to-presentation times, host CPU utilization and watchdog polls. The test has no performance threshold and does not force the host into low-memory conditions.
 
+#### Testing the 8 MiB cache limit
+
+On a 64-bit Linux host, use the same synthetic software directory and private Wayland setup as the multi-window test. Each command runs two rounds with the default and `adaptive` policies at 1, 4, 8 and 16 open windows. Run one shape at a time on a quiet machine.
+
+```sh
+(
+    for shape in exact over flat budget
+    do
+        nice -n 19 tests/conformance/table-latency.sh "$run" 2 --limit "$shape" || exit 1
+    done
+)
+```
+
+The [fixture generator](../tests/conformance/cache_limit.py) creates a private copy with 16,384 books, adds a hidden multilingual string field and rebuilds the FTS5 postings. It keeps the visible columns and the source fixture intact. Only the last 100 books contain the search terms `地`, `圖` and `地圖`. This checks that a failed cache build still returns matches through the final row.
+
+| Shape | Lowercase UTF-8 bytes | Expected adaptive behavior |
+| --- | ---: | --- |
+| `exact` | 8,122,880 | Build blocks reserving exactly 8,388,608 bytes and reuse them. |
+| `over` | 8,122,881 | Reach the limit during the build, discard the partial cache and continue scanning. |
+| `flat` | 8,060,928 | Choose flat storage, reserve 8,376,308 bytes and reuse it. |
+| `budget` | 8,077,312 | Decline allocation based on the estimate, confirm the budget miss with a full scan and keep scanning on later requests. |
+
+For `exact`, each of 64 blocks reserves 125,928 bytes for the first 254 normalized bodies plus a final 1,024-byte allocation. The directory uses 24 bytes per block and the ID and offset entries use 16 bytes per row. For `over`, the third-to-last row replaces `xx` with `İ`. Both occupy two input bytes. Lowercasing adds one byte to the replacement, pushing the final allocation one byte over the limit. The `flat` and `budget` rows instead use uniform normalized widths of 492 and 493 bytes.
+
+The driver checks the exact cache decision on the first query and rejects retries, stale hits or rebuilds on subsequent queries. See `summary.json` for fixture metadata and paired results, `events.csv` for each action and `memory.jsonl` for process snapshots. The limit covers retained cache capacity including unused space, the directory and row entries. Private memory also includes SQLite, temporary buffers and allocator overhead. After a failed build, the allocator may retain pages even when subsequent searches use no cache. The close checks verify that each window's host and producer exit.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.
