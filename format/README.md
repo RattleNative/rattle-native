@@ -671,6 +671,22 @@ The `over`, `retry` and `budget` shapes run the requested number of rounds. The 
 
 The output directory contains `events.csv`, `summary.json`, executable hashes, symbol tables and per-process traces. The trace build runs separately from timing. These checks leave the production runtime and cache policy unchanged.
 
+#### Concurrent window searches under memory pressure
+
+The [pressure experiment](../tests/conformance/cache_pressure.py) uses the synthetic `$run` from `tests/conformance/paged.sh --software`, the private Wayland tools above and the matching worker toolchain. It needs a Linux user systemd session with cgroup v2 memory accounting, pressure counters and permission to set `memory.high` in its own transient scope. Choose 2, 4, 6 or 8 rounds on a quiet host.
+
+```sh
+nice -n 19 tests/conformance/table-latency.sh "$run" 4 --pressure
+```
+
+Each round compares the staged worker switch in both positions under normal and constrained memory. The first two groups use four or eight visible windows that all encounter a terminal cache overflow. The mixed group alternates four overflow windows with four estimate-only windows. Those four peers always use the same release-disabled executable. The order reverses on alternate rounds.
+
+Every window has its own SDL host, producer and private SQLite backup. The test enters a search in each window, holds the workers at a [barrier](../tests/conformance/cache_pressure.c) and releases them together. It requires a common interval in which all workers are processing the query. Each group repeats this for `地`, `圖` and `地圖`. Frame latency starts at barrier release and ends at the compositor's presentation feedback. It excludes typing and waiting for other windows to queue. The test checks each final image against a synchronous uncached rendering and verifies that all hosts and producers exit.
+
+Each group gets a fresh user scope with a 1 GiB hard limit and no swap. Only the constrained groups lower `memory.high` after the first searches are queued. The soft limit allows the measured anonymous, kernel and shared memory plus 12 MiB per window. This puts pressure on the group's file cache and new allocations. The test requires high-limit events and reclaimed pages during the constrained searches. Hitting the hard limit or triggering an out-of-memory event fails the run. The private compositor remains outside the scope.
+
+Read each group's `group.json` for worker intervals, memory snapshots, reclaim counters, stalls and host utilization. In `summary.json`, `on_minus_off` gives the median of paired within-round differences. Producer memory is the sum of private growth since startup. The `budget` timings describe the estimate-only peers and `all_ms` measures time to the last presentation. Separate producers do not share an allocator. These results describe contention between processes on a virtual output.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

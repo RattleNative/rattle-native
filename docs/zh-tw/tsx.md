@@ -131,6 +131,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [搜尋工作執行緒實驗](../../format/README.md#releasing-memory-after-the-worker-confirms-a-failed-build)會驗證快取建置失敗後，只有在目前快照的後續搜尋都必須掃描時，才釋放一次閒置記憶體。若仍能改用平坦快取，就保留記憶體供重建。
 
+[多視窗並行測試](../../format/README.md#concurrent-window-searches-under-memory-pressure)會讓四個或八個視窗同時搜尋，分別量測正常狀態和記憶體壓力下的記憶體用量及畫面呈現延遲。
+
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件

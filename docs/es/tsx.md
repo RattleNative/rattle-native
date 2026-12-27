@@ -131,6 +131,8 @@ La [comparación de compilaciones](../../format/README.md#comparing-builds-and-d
 
 El [experimento del hilo de búsqueda](../../format/README.md#releasing-memory-after-the-worker-confirms-a-failed-build) comprueba que, si falla la creación de la caché, se libere memoria una sola vez y solo cuando las siguientes búsquedas deban escanear la misma instantánea. Si se puede reintentar con un único búfer, se conserva la memoria.
 
+La [prueba de búsquedas simultáneas](../../format/README.md#concurrent-window-searches-under-memory-pressure) inicia la búsqueda en cuatro u ocho ventanas a la vez. Mide el uso de memoria y el tiempo hasta que aparecen los resultados en condiciones normales y bajo presión de memoria.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

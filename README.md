@@ -505,6 +505,8 @@ The [build comparison](format/README.md#comparing-builds-and-deferred-flat-cache
 
 The [worker experiment](format/README.md#releasing-memory-after-the-worker-confirms-a-failed-build) tests releasing unused memory once when a failed cache build leaves the reader scanning for the rest of the snapshot. It keeps memory available for a flat retry.
 
+The [concurrent window test](format/README.md#concurrent-window-searches-under-memory-pressure) starts searches together in four or eight windows and measures memory use and time to presentation under normal conditions and memory pressure.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.
