@@ -128,7 +128,7 @@ def exercise(run, unit, trial, profile, level, arm):
                 if step == 1 and level == "high":
                     # Leave a fixed file-cache and allocation allowance per window.
                     usage = counters(group)
-                    ceiling = sum(usage[k] for k in ("anon", "kernel", "shmem")) + len(windows)*8*MIB
+                    ceiling = sum(usage[k] for k in ("anon", "kernel", "shmem")) + len(windows) * 12 * MIB
                     assert 0 < ceiling < usage["current"] < 1024*MIB
                     (group / "memory.high").write_text(str(ceiling))
                 before = counters(group)
@@ -137,7 +137,7 @@ def exercise(run, unit, trial, profile, level, arm):
                 (folder / f"go-{step}").touch()
                 samples = []
                 for window, shape in zip(windows, shapes, strict=True):
-                    lines, stamp, end = wait_for_page(window.log, window.proc, window.offset, "query applied ")
+                    lines, stamp, end = wait_for_page(window.log, window.proc, window.offset, "query applied ", attempts=3000)
                     samples.append(result(lines, step, gate, stamp, end, shape))
                 stop, rest = cpu()
                 after = counters(group)

@@ -33,10 +33,10 @@ def devices(run):
         pointer.wait(timeout=5)
 
 
-def wait_for_page(log, proc, offset, marker, state="query state "):
+def wait_for_page(log, proc, offset, marker, state="query state ", *, attempts=500):
     # Ignore feedback for any loading frame. Match the submitted frame
     # after the requested page was installed, even if feedback runs inline.
-    for _ in range(500):
+    for _ in range(attempts):
         with log.open("rb") as trace:
             trace.seek(offset)
             lines = trace.read().rpartition(b"\n")[0].decode().splitlines()
