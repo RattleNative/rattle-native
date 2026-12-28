@@ -1,0 +1,60 @@
+// Appended only to the staged release-enabled reader. The candidate cache
+// sees rowid order. It is scratch, never a source of ordered cache entries.
+const MAX_HITS: usize = 16384;
+
+impl Store {
+    fn scan_hits(&self, query: &str, capacity: usize, layout: Layout,
+                 cancelled: impl Fn() -> bool) -> Checked<Option<Scan>> {
+        let mut pending = Some(Storage::new(layout));
+        let mut builder = BlockBuilder::default();
+        let mut hits = Vec::new();
+        let mut bytes = 0usize;
+        let mut text = String::new();
+        let sql = self.schema.select.replace(" FROM records", ",position FROM records NOT INDEXED");
+        let stmt = self.db.prepare(&sql, None)?;
+        while stmt.next()? {
+            let id = stmt.integer(0)?;
+            let position = stmt.integer((self.schema.fields.len() + 1) as i32)?;
+            let body = self.short_body(&stmt, &mut text)?;
+            bytes = bytes.saturating_add(body.len());
+            if let Some(cache) = &mut pending {
+                let ok = match layout {
+                    Layout::Chunked(rows) => builder.append(cache, rows, id, &body),
+                    Layout::Flat => cache.append(id, &body),
+                };
+                if !ok { pending = None; }
+            }
+            if body.contains(query) {
+                // The ordered reader will validate the complete snapshot on retry.
+                if hits.len() == MAX_HITS { return Ok(None); }
+                hits.push((position, id));
+            }
+        }
+        drop(stmt);
+        drop(builder);
+        self.check()?;
+        if cancelled() { return Err("SQLite interrupted"); }
+        // Only a proven terminal overflow makes the cache outcome independent
+        // of block order. Otherwise restart the original ordered build.
+        if bytes <= LIMIT || pending.is_some() { return Ok(None); }
+        hits.sort_unstable_by_key(|pair| pair.0);
+        let mut result = Scan::default();
+        let mut ids = Vec::new();
+        let mut next = 0usize;
+        for (i, &(position, id)) in hits.iter().enumerate() {
+            if i % 256 == 0 && cancelled() { return Err("SQLite interrupted"); }
+            if position < next { return Err(INVALID); }
+            result.accept(id as u64, ScanUntil::End, position - next + 1);
+            next = position + 1;
+            if ids.len() < capacity { ids.push(id); }
+        }
+        if !ids.is_empty() {
+            let page = self.rows_by_id(&ids, " ORDER BY position")?;
+            result.rows = self.collect(page, query, true, 0, ids.len(), ScanUntil::Page)?.rows;
+            if result.rows.len() != ids.len() { return Err(INVALID); }
+        }
+        self.check()?;
+        if cancelled() { return Err("SQLite interrupted"); }
+        Ok(Some(result))
+    }
+}

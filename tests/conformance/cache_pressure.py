@@ -24,7 +24,7 @@ SCALE = ("over", "short", "regular")
 COLD = ("sameon", "sameoff", "timed", "open")
 WINDOWS = {"two": 2, "four": 4, "eight": 8}
 MIB = 1024 * 1024
-SCAN_ARMS = ("raw-index", "raw-sort", "trace-index", "trace-sort")
+SCAN_ARMS = ("raw-index", "raw-sort", "raw-match", "trace-index", "trace-sort")
 SCAN_LIMIT_NS = 5_000_000_000
 
 

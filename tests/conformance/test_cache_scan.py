@@ -48,7 +48,7 @@ class ScanTest(unittest.TestCase):
             g = group(trial, profile, level, arm)
             wave, = g["waves"]
             wave["before"] = dict(wave["before"], refault_file=10)
-            wave["after"] = dict(wave["after"], refault_file=12 if arm.endswith("sort") else 15)
+            wave["after"] = dict(wave["after"], peak=4096, refault_file=12 if arm.endswith("sort") else 15)
             for sample in wave["samples"]:
                 if arm.startswith("raw-"):
                     del sample["phases"]

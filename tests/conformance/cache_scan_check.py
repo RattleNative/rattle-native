@@ -1,4 +1,4 @@
-"""Exercise both staged SQL plans through the software table protocol."""
+"""Exercise all staged scan variants through the software table protocol."""
 from contextlib import closing
 import os
 from pathlib import Path
@@ -8,7 +8,8 @@ import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cache_scan import LARGE_ROWS, ORDER, SCAN, SELECT, build, inputs
+from cache_scan import LARGE_ROWS, ORDER, SCAN, SELECT, alternate, build, inputs
+from cache_match_check import UNORDERED, exercise, instrument_match
 from table_filter import producer
 from table_paging import check, timeout
 
@@ -34,9 +35,11 @@ def verify(source, out):
                 copy.commit()
 
     src = (source / "on/short/book-software").resolve(strict=True).parent / "src"
-    for variant, suffix in (("index", ORDER), ("sort", SCAN)):
+    variants = (("index", SELECT + ORDER, None), ("sort", SELECT + SCAN, alternate),
+                ("match", UNORDERED, instrument_match))
+    for variant, sql, transform in variants:
         folder = out / variant
-        exe = build(src, folder, variant == "sort", "cache_scan_probe.c")
+        exe = build(src, folder, transform, "cache_scan_probe.c")
 
         def session(name, path=books):
             return producer(fixture, path, exe, folder / (name + ".log"), "adaptive")
@@ -46,17 +49,26 @@ def verify(source, out):
                 view.send("tab", "edit commit 地", "edit submit")
                 view.settle()
                 check(view, records, 0)
-                assert "full scan " + SELECT + suffix in view.log.read_text().splitlines()
+                lines = view.log.read_text().splitlines()
+                assert [s for s in lines if s.startswith("full scan ")] == ["full scan " + sql]
+                costs, = [s for s in lines if s.startswith("sqlite misses ")]
+                spill = int(costs.split()[-1])
+                # A full sort may stay in memory on some SQLite builds.
+                if spill != -1 and variant != "sort":
+                    assert spill == 0
+                print(variant, costs)
                 for first in range(8, 100, 8):
                     if "query-pending" in view.send("pagedown"):
                         view.settle()
                     check(view, records, min(first, 92))
+            if variant == "match":
+                exercise(session, books, folder)
             for kind, path in damaged.items():
                 with session(kind, path) as (view, _):
                     before = view.rows()
                     view.send("tab", "edit commit 地", "edit submit")
                     assert "invalid: SQLite store" in view.settle() and view.rows() == before
-                    assert "full scan " + SELECT + suffix in view.log.read_text().splitlines()
+                    assert "full scan " + sql in view.log.read_text().splitlines()
                     lines = view.log.read_text().splitlines()
                     assert "query failed 1 invalid: SQLite store" in lines
                     assert not any(s.startswith(("text cache built", "query applied ")) for s in lines)
@@ -73,7 +85,7 @@ def verify(source, out):
                         view.settle()
                         assert not view.rows()
                 lines = view.log.read_text().splitlines()
-                assert "full scan " + SELECT + suffix in lines
+                assert "full scan " + sql in lines
                 assert "released short" in lines and "query discarded 1 SQLite interrupted" in lines
                 applied = [s for s in lines if s.startswith("query applied ")]
                 assert applied == (["query applied 2"] if name == "replace" else []), applied

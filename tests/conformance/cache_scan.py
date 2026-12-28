@@ -44,11 +44,11 @@ def alternate(text):
     return replace_once(text, marker, '"{}' + SCAN + '", self.schema.select')
 
 
-def build(src, out, sorted_scan, probe):
+def build(src, out, transform, probe):
     shutil.copytree(src, out / "src")
-    if sorted_scan:
+    if transform:
         short = out / "src/sqlite/short.rt"
-        short.write_text(alternate(short.read_text()))
+        short.write_text(transform(short.read_text()))
     if probe == "cache_cold.c":
         instrument(out / "src")
     subprocess.run(["runtime/rattle/platform/linux/link.sh", out, "src/main.rt", "paging",
@@ -56,7 +56,7 @@ def build(src, out, sorted_scan, probe):
     return out / "desktop"
 
 
-def stage(source, run):
+def stage(source, run, *, match_only=None):
     hashes = inputs(source)
     fixture = source / "short"
     db = fixture / "viewer/table/books.sqlite3"
@@ -65,11 +65,17 @@ def stage(source, run):
     (run / "rattle-window").symlink_to(source / "rattle-window")
     original = (source / "on/short/book-software").resolve(strict=True)
     binaries = {}
-    for mode, probe in (("raw", "cache_pressure.c"), ("trace", "cache_cold.c")):
-        for variant in ("index", "sort"):
+    modes = {"raw": "cache_pressure.c"}
+    variants = {"index": None, "sort": alternate}
+    if match_only:
+        variants["match"] = match_only
+    else:
+        modes["trace"] = "cache_cold.c"
+    for mode, probe in modes.items():
+        for variant, transform in variants.items():
             arm = mode + "-" + variant
             out = run / arm
-            binary = build(original.parent / "src", out, variant == "sort", probe)
+            binary = build(original.parent / "src", out, transform, probe)
             binaries[arm] = digest(binary)
             folder = out / "short"
             folder.mkdir()
@@ -77,7 +83,7 @@ def stage(source, run):
                 (folder / name).symlink_to(fixture / name)
             (folder / "book-software").symlink_to(binary)
     assert binaries["raw-index"] == hashes["on/short/book-software"]
-    assert len(set(binaries.values())) == 4
+    assert len(set(binaries.values())) == len(modes) * len(variants)
     return dict(report, inputs=hashes, binaries=binaries)
 
 
@@ -90,19 +96,24 @@ def execute(run, index, case):
     return (observe if case[3].startswith("trace-") else launch)(run, index, case)
 
 
+def measurement(g):
+    row = measure(g, traced=g["arm"].startswith("trace-"))
+    wave, = g["waves"]
+    row["refault_file"] = wave["after"]["refault_file"] - wave["before"]["refault_file"]
+    row["peak_kib"] = wave["after"]["peak"] / 1024
+    # Never include a recovery or a late presentation in a latency
+    # median, even when polling only noticed it after it completed.
+    late = g["level"] == "timed" and max(
+        round(s["present_ms"] * 1e6) for s in wave["samples"]) >= SCAN_LIMIT_NS
+    return None if late or "recovery" in wave else row
+
+
 def summarize(groups, rounds):
     plan = list(cases(rounds))
     assert [(g["trial"], g["profile"], g["level"], g["arm"]) for g in groups] == plan
     data = {}
     for key, g in zip(plan, groups, strict=True):
-        row = measure(g, traced=g["arm"].startswith("trace-"))
-        wave, = g["waves"]
-        row["refault_file"] = wave["after"]["refault_file"] - wave["before"]["refault_file"]
-        # Never include a recovery or a late presentation in a latency
-        # median, even when polling only noticed it after it completed.
-        late = g["level"] == "timed" and max(
-            round(s["present_ms"] * 1e6) for s in wave["samples"]) >= SCAN_LIMIT_NS
-        data[key] = None if late or "recovery" in wave else row
+        data[key] = measurement(g)
     result = {}
     for profile, level, mode in CASES:
         rows = [dict(off=data[t, profile, level, mode + "-index"],
