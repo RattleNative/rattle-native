@@ -1,0 +1,34 @@
+{
+  "name": "@rattlenative/core",
+  "version": "0.1.0",
+  "description": "TypeScript declarations for Rattle Native TSX: primitives, signals, and JSX types.",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts"
+    }
+  },
+  "files": [
+    "index.d.ts",
+    "rsh.d.ts",
+    "LICENSE",
+    "README.md"
+  ],
+  "keywords": [
+    "rattlenative",
+    "rattle",
+    "tsx",
+    "native",
+    "desktop",
+    "types"
+  ],
+  "homepage": "https://rattlenative.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RattleNative/rattle-native.git",
+    "directory": "packages/core"
+  },
+  "bugs": "https://github.com/RattleNative/rattle-native/issues",
+  "license": "Apache-2.0",
+  "sideEffects": false
+}

@@ -1,0 +1,39 @@
+{
+  "name": "@rattlenative/ui",
+  "version": "0.1.0",
+  "description": "Styled components for Rattle Native TSX: buttons, cards, dialogs, menus, and more.",
+  "types": "./ui.d.ts",
+  "exports": {
+    ".": {
+      "types": "./ui.d.ts"
+    },
+    "./ui.tsx": "./ui.tsx"
+  },
+  "files": [
+    "ui.d.ts",
+    "ui.tsx",
+    "LICENSE",
+    "README.md"
+  ],
+  "dependencies": {
+    "@rattlenative/core": "^0.1.0"
+  },
+  "keywords": [
+    "rattlenative",
+    "rattle",
+    "tsx",
+    "native",
+    "desktop",
+    "ui",
+    "components"
+  ],
+  "homepage": "https://rattlenative.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RattleNative/rattle-native.git",
+    "directory": "packages/ui"
+  },
+  "bugs": "https://github.com/RattleNative/rattle-native/issues",
+  "license": "Apache-2.0",
+  "sideEffects": false
+}

@@ -25,11 +25,12 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
-      - name: TypeScript, TSX fixture parity and localized guides
+      - name: TypeScript, TSX fixture parity, localized guides and npm type packages
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
           node --test tsx/conformance.test.mjs tsx/docs.test.mjs
+          npm run packages
       - name: Check the recovery report validator with synthetic CSV files
         run: python3 -I -m unittest discover -b -s tests/conformance
       - name: Rust runtime, SQLite and external Cargo consumers

@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "packages": "node packages/build.mjs",
     "test": "npm run typecheck && ./rattle-native test-tsx",
     "bench:tsx": "node bench/tsx.mjs"
   },
