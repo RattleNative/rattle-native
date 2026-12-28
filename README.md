@@ -519,6 +519,8 @@ The [match-only sort experiment](format/README.md#sorting-only-matching-rows) co
 
 The [position bitmap experiment](format/README.md#dense-searches-with-a-position-bitmap) tests dense searches, first-page ordering and memory use at 100,000 rows.
 
+The [three-sample experiment](format/README.md#selecting-a-scan-with-three-samples) checks when a first search can build the cache in one scan and how the reader handles a wrong estimate.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.

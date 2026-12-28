@@ -145,6 +145,8 @@ The [match-only sort experiment](../../format/README.md#sorting-only-matching-ro
 
 The [position bitmap experiment](../../format/README.md#dense-searches-with-a-position-bitmap) tests dense searches, first-page ordering and memory use at 100,000 rows.
 
+The [three-sample experiment](../../format/README.md#selecting-a-scan-with-three-samples) checks when a first search can build the cache in one scan and how the reader handles a wrong estimate.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard

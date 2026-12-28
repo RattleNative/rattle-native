@@ -790,6 +790,23 @@ The [staged reader](../tests/conformance/cache_bitmap.rt) marks one bit per sour
 
 The [window comparison](../tests/conformance/cache_bitmap.py) searches for `a` in the 18,432-row fixture. Every author is Ada. Each group must present all 18,432 matches by count. The six rounds rotate the position index (`index`), bounded hit vector (`match`) and position bitmap (`bitmap`) through every order. Use `bitmap_minus_index` and `bitmap_minus_match` in `summary.json` for paired changes in the four profiles above. The five-second deadline for limited groups still applies. Compare readers within this run because the earlier `--match` workload searches for only 100 hits.
 
+#### Selecting a scan with three samples
+
+The [experimental selector](../tests/conformance/cache_select.rt) chooses a scan for the first short search in an adaptive reader. It runs in a copy of the staged reader from the [scan comparison](#comparing-sqlite-scan-plans). Use that trusted `$scale` directory, including its linked synthetic 100,000-row source. The runtime and its defaults stay unchanged.
+
+```sh
+check=$(mktemp -d "$PWD/out/select-check.XXXXXXXX")
+nice -n 19 python3 -BI tests/conformance/cache_select_check.py "$scale" "$check/readers"
+```
+
+The original 64-row prefix still determines whether to try building the cache. To choose the scan, the reader estimates normalized UTF-8 bytes from 64 rows each at the beginning, middle and end. It uses three range lookups through `records_position`. The estimate includes hidden text. The fit check adds storage overhead against the 8 MiB budget. Tables with fewer than 192 rows keep the original prediction.
+
+When the estimate fits, one scan in position order can build a reusable cache. Otherwise the reader tries the position bitmap. It can keep the bitmap result only after validating every row, counting more than 8 MiB of normalized text and ruling out a pending cache build. In all other cases it repeats the scan in position order. The estimate alone cannot reject a cache or publish rows.
+
+The [protocol check](../tests/conformance/cache_select_check.py) runs nine synthetic cases against the original, bitmap and three-sample readers. On the cacheable fixture the selector reduces two full scans to one compared with the bitmap reader. Three pairs share identical samples but have different cache outcomes. An underestimate can still send an oversized table through the position index. An overestimate can require a second scan before building or deferring the cache. The check also replaces queries and closes readers during sampling and both scan types, and rejects malformed hidden text inside and outside the sample.
+
+Inspect `$check/readers/selection.json` for input hashes, cumulative sample sizes, estimates, range plans, match counts, full scans, SQLite page-cache misses and cache decisions. Each reader's logs include the full-scan SQL. These counters describe work and cannot establish a latency improvement.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

@@ -145,6 +145,8 @@ El [experimento de ordenar solo las coincidencias](../../format/README.md#sortin
 
 El [experimento con un mapa de bits por posición](../../format/README.md#dense-searches-with-a-position-bitmap) comprueba las búsquedas con muchas coincidencias, el orden de la primera página y el uso de memoria con 100 000 filas.
 
+El [experimento de muestreo en tres tramos](../../format/README.md#selecting-a-scan-with-three-samples) comprueba cuándo basta un recorrido para crear la caché en la primera búsqueda y cómo responde el lector si falla la estimación.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado
