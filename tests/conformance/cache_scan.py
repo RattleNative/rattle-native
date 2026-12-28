@@ -56,7 +56,7 @@ def build(src, out, transform, probe):
     return out / "desktop"
 
 
-def stage(source, run, *, match_only=None):
+def stage(source, run, *, match_only=None, bitmap=None):
     hashes = inputs(source)
     fixture = source / "short"
     db = fixture / "viewer/table/books.sqlite3"
@@ -67,7 +67,11 @@ def stage(source, run, *, match_only=None):
     binaries = {}
     modes = {"raw": "cache_pressure.c"}
     variants = {"index": None, "sort": alternate}
-    if match_only:
+    if bitmap:
+        assert match_only
+        modes = {"dense": "cache_pressure.c"}
+        variants = {"index": None, "match": match_only, "bitmap": bitmap}
+    elif match_only:
         variants["match"] = match_only
     else:
         modes["trace"] = "cache_cold.c"
@@ -82,7 +86,7 @@ def stage(source, run, *, match_only=None):
             for name in ("book-demo", "book-grid.rshb", "index-format.txt", "viewer", "rattle-frame"):
                 (folder / name).symlink_to(fixture / name)
             (folder / "book-software").symlink_to(binary)
-    assert binaries["raw-index"] == hashes["on/short/book-software"]
+    assert binaries["dense-index" if bitmap else "raw-index"] == hashes["on/short/book-software"]
     assert len(set(binaries.values())) == len(modes) * len(variants)
     return dict(report, inputs=hashes, binaries=binaries)
 

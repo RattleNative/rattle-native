@@ -4,6 +4,7 @@ import os
 import sqlite3
 from unittest.mock import patch
 
+from cache_bitmap_check import check_bitmap
 from cache_match import UNORDERED, match_only
 from cache_scan import ORDER, SELECT
 from cache_worker import replace_once
@@ -38,7 +39,8 @@ def search(view, term):
     return view.settle()
 
 
-def exercise(session, books, folder):
+def exercise(session, books, folder, *, bitmap=False):
+    name = "bitmap" if bitmap else "match"
     with closing(sqlite3.connect(books.as_uri() + "?mode=ro", uri=True)) as original:
         for label, term, count in (("none", "乾", 0), ("unicode", "İ", 1), ("sparse", "星河", 144),
                                    ("boundary", "風", 16384), ("over", "風", 16385),
@@ -61,11 +63,11 @@ def exercise(session, books, folder):
                 assert v.rows() == records[:8], label
                 lines = v.log.read_text().splitlines()
                 scans = [s.removeprefix("full scan ") for s in lines if s.startswith("full scan ")]
-                fallback = label in ("fits", "dense", "over")
+                fallback = label == "fits" or (not bitmap and label in ("dense", "over"))
                 assert scans == ([UNORDERED, SELECT + ORDER] if fallback else [UNORDERED]), (label, scans)
                 assert f"page 0 {count} {min(count, 24)} 0" in lines, label
                 if fallback:
-                    assert not any(s.startswith("hits ") for s in lines)
+                    assert not any(s.startswith(("hits ", "bitmap ")) for s in lines)
                     if label != "fits":
                         assert "cap 16384" in lines
                     else:
@@ -73,6 +75,8 @@ def exercise(session, books, folder):
                         search(v, "圖")
                         assert "text cache hit 18432" in v.log.read_text()
                         check(v, records, 0)
+                elif bitmap:
+                    check_bitmap(lines, records, stride, 18432)
                 else:
                     line, = [s for s in lines if s.startswith("hits ")]
                     size, capacity, last, gap, materialized = map(int, line.split()[1:])
@@ -83,7 +87,7 @@ def exercise(session, books, folder):
                     if "query-pending" in v.send("end"):
                         v.settle()
                     check(v, records, count - 8)
-            print("PASS match", label, count)
+            print("PASS", name, label, count)
 
         # A nonmatching malformed field beyond the hit cap in rowid order
         # still has to fail the ordered retry, even after a page is full.
@@ -98,10 +102,13 @@ def exercise(session, books, folder):
             before = v.rows()
             assert "invalid: SQLite store" in search(v, "山") and v.rows() == before
             lines = v.log.read_text().splitlines()
-            assert "cap 16384" in lines and "full scan " + SELECT + ORDER in lines
+            if bitmap:
+                assert [s for s in lines if s.startswith("full scan ")] == ["full scan " + UNORDERED]
+            else:
+                assert "cap 16384" in lines and "full scan " + SELECT + ORDER in lines
             assert "query failed 1 invalid: SQLite store" in lines
             assert not any(s.startswith(("text cache built", "query applied ")) for s in lines)
-        print("PASS match validation after cap")
+        print("PASS", name, "validation after cap")
 
     with patch.dict(os.environ, PAGED_PROBE="matches"):
         with session("cancel-hits") as (v, _):
@@ -113,4 +120,4 @@ def exercise(session, books, folder):
         lines = v.log.read_text().splitlines()
         assert "released matches" in lines and "query discarded 1 SQLite interrupted" in lines
         assert [s for s in lines if s.startswith("query applied ")] == ["query applied 2"]
-    print("PASS match cancellation after sorting")
+    print("PASS", name, "cancellation during bitmap traversal" if bitmap else "cancellation after sorting")

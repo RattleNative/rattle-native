@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent))
 from cache_layout import check_code
 from cache_limit import LARGE_ROWS
-from cache_pressure import COLD, MIB, WINDOWS, launch, metrics, paired
+from cache_pressure import COLD, DENSE_ARMS, MIB, WINDOWS, launch, metrics, paired
 from cache_sweep import quiet, schedule
 from cache_worker import replace_once
 from latency_driver import devices, verify_output
@@ -174,7 +174,8 @@ CASES = tuple(product(("two", "four"), COLD))
 def measure(group, *, traced=True):
     wave, = group["waves"]
     level = group["level"]
-    assert group["terms"] == ["地"] and level in COLD
+    assert level in COLD
+    assert group["terms"] == (["a"] if group["arm"] in DENSE_ARMS else ["地"])
     if level == "open":
         assert group["ceiling"] is None and group["allowance_mib"] is None
     else:

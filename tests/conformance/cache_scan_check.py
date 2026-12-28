@@ -1,4 +1,5 @@
 """Exercise all staged scan variants through the software table protocol."""
+import argparse
 from contextlib import closing
 import os
 from pathlib import Path
@@ -9,12 +10,13 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 from cache_scan import LARGE_ROWS, ORDER, SCAN, SELECT, alternate, build, inputs
-from cache_match_check import UNORDERED, exercise, instrument_match
+from cache_bitmap_check import extra_cases, instrument_bitmap
+from cache_match_check import UNORDERED, exercise, expected, instrument_match, search
 from table_filter import producer
 from table_paging import check, timeout
 
 
-def verify(source, out):
+def verify(source, out, *, bitmap=False):
     hashes = inputs(source)
     out.mkdir()
     fixture = source / "short"
@@ -37,6 +39,8 @@ def verify(source, out):
     src = (source / "on/short/book-software").resolve(strict=True).parent / "src"
     variants = (("index", SELECT + ORDER, None), ("sort", SELECT + SCAN, alternate),
                 ("match", UNORDERED, instrument_match))
+    if bitmap:
+        variants += (("bitmap", UNORDERED, instrument_bitmap),)
     for variant, sql, transform in variants:
         folder = out / variant
         exe = build(src, folder, transform, "cache_scan_probe.c")
@@ -61,8 +65,10 @@ def verify(source, out):
                     if "query-pending" in view.send("pagedown"):
                         view.settle()
                     check(view, records, min(first, 92))
-            if variant == "match":
-                exercise(session, books, folder)
+            if variant in ("match", "bitmap"):
+                exercise(session, books, folder, bitmap=variant == "bitmap")
+            if variant == "bitmap":
+                extra_cases(source, folder, session, expected, search)
             for kind, path in damaged.items():
                 with session(kind, path) as (view, _):
                     before = view.rows()
@@ -96,4 +102,9 @@ def verify(source, out):
 if __name__ == "__main__":
     signal.signal(signal.SIGALRM, timeout)
     os.environ.pop("PAGED_RELEASE_ON_INPUT", None)
-    verify(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--bitmap", action="store_true")
+    args = parser.parse_args()
+    verify(args.source.resolve(), args.out.resolve(), bitmap=args.bitmap)

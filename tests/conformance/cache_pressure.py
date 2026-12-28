@@ -9,7 +9,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cache_limit import action, fixture
+from cache_limit import LARGE_ROWS, action, fixture
 from cache_window import Session, reference
 from cache_windows import focus, snapshot
 from cache_worker import build
@@ -24,7 +24,9 @@ SCALE = ("over", "short", "regular")
 COLD = ("sameon", "sameoff", "timed", "open")
 WINDOWS = {"two": 2, "four": 4, "eight": 8}
 MIB = 1024 * 1024
-SCAN_ARMS = ("raw-index", "raw-sort", "raw-match", "trace-index", "trace-sort")
+DENSE_VARIANTS = ("index", "match", "bitmap")
+DENSE_ARMS = tuple("dense-" + v for v in DENSE_VARIANTS)
+SCAN_ARMS = DENSE_ARMS + ("raw-index", "raw-sort", "raw-match", "trace-index", "trace-sort")
 SCAN_LIMIT_NS = 5_000_000_000
 
 
@@ -79,7 +81,7 @@ def private_scope(unit):
     return group
 
 
-def result(lines, step, gate, stamp, presented, shape):
+def result(lines, step, gate, stamp, presented, shape, count=100):
     barrier, = [s.split() for s in lines if s.startswith("barrier ")]
     span, = [s.split() for s in lines if s.startswith("span ")]
     _, index, generation, start, end, cpu_ns = span
@@ -91,7 +93,7 @@ def result(lines, step, gate, stamp, presented, shape):
             values = values[-1:]
         assert values == [prefix + generation], lines
     after = lines[lines.index("query applied " + generation):]
-    assert "page 0 100 24 0" in after
+    assert f"page 0 {count} 24 0" in after
     via, = [s.split()[-1] for s in after if s.startswith("query state ")]
     label = action(shape, "adaptive", "cold" if step == 1 else "warm", lines)
     start, end = int(start), int(end)
@@ -130,7 +132,7 @@ def exercise(run, unit, trial, profile, level, arm):
     allowance = allowance_mib(level)
     terms = TERMS * 3 if level in SWEEP or level in SCALE else TERMS
     if level in COLD:
-        terms = TERMS[:1]
+        terms = ("a",) if arm in DENSE_ARMS else TERMS[:1]
     group = private_scope(unit)
     folder = run / f"{trial}-{profile}-{level}-{arm}"
     folder.mkdir()
@@ -183,7 +185,8 @@ def exercise(run, unit, trial, profile, level, arm):
                         (group / "memory.high").write_text("max")
                         deadline = None
                         page = wait_for_page(*args, attempts=3000)
-                    samples.append(result(page[0], step, gate, *page[1:], shape))
+                    count = LARGE_ROWS if arm in DENSE_ARMS else 100
+                    samples.append(result(page[0], step, gate, *page[1:], shape, count))
                 stop, rest = cpu()
                 after = counters(group)
                 busy = 100 * (1 - (rest-idle)/max(1, stop-ticks))

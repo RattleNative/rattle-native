@@ -10,7 +10,7 @@ if [[ ${3:-} == --limit ]]; then
         exact|over|flat|budget) ;;
         *) echo "Expected --limit exact, over, flat or budget" >&2; exit 2 ;;
     esac
-elif [[ ${3:-} =~ ^--(pressure|sweep|scale|cold|scan|match)$ ]]; then
+elif [[ ${3:-} =~ ^--(pressure|sweep|scale|cold|scan|match|bitmap)$ ]]; then
     pressure_driver=cache_${BASH_REMATCH[1]}
     driver=cache_pressure
     export RTN_TEST_RUNTIME_DIR="${XDG_RUNTIME_DIR:?expected a user systemd session}"
