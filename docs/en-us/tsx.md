@@ -139,6 +139,8 @@ The [fixed-allowance test](../../format/README.md#scaling-searches-at-a-fixed-me
 
 The [first-search diagnostic](../../format/README.md#diagnosing-the-first-search) repeats the same binary to measure timing variation, then times SQLite reads, cache construction and memory release in separate instrumented runs.
 
+The [SQLite scan comparison](../../format/README.md#comparing-sqlite-scan-plans) checks result order, field validation and cancellation, then measures the cost of sorting after a table scan.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard

@@ -139,6 +139,8 @@ La [prueba con memoria fija por ventana](../../format/README.md#scaling-searches
 
 El [diagnóstico de la primera búsqueda](../../format/README.md#diagnosing-the-first-search) repite el mismo binario para medir la variación de los tiempos. Después usa versiones instrumentadas para medir la lectura de SQLite, la creación de la caché y la liberación de memoria.
 
+La [comparación de planes de lectura de SQLite](../../format/README.md#comparing-sqlite-scan-plans) comprueba el orden de los resultados, la validación de los campos y la cancelación. Luego mide el costo de ordenar las filas tras recorrer toda la tabla.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

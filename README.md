@@ -513,6 +513,8 @@ The [fixed-allowance test](format/README.md#scaling-searches-at-a-fixed-memory-a
 
 The [first-search diagnostic](format/README.md#diagnosing-the-first-search) repeats the same binary to measure timing variation, then times SQLite reads, cache construction and memory release in separate instrumented runs.
 
+The [SQLite scan comparison](format/README.md#comparing-sqlite-scan-plans) checks result order, field validation and cancellation, then measures the cost of sorting after a table scan.
+
 Try this in **Project tracker** with the original layout.
 
 1. Click **Phase**, then Shift+click **Priority**. The arrows show direction and the numbers show precedence. Shift+click the same header to switch to descending order and again to remove it. A plain click starts a new single-column sort. Ctrl+Shift+S cycles the focused column within the current sort.

@@ -744,6 +744,22 @@ The [test clocks](../tests/conformance/cache_cold.c) record elapsed and thread C
 
 An observer outside the group samples kernel wait locations and cumulative run-queue delay about every 5 ms during instrumented searches. Each `waits` entry records a monotonic timestamp, the kernel wait channel and the run-queue counter in nanoseconds. A zero channel gives no named wait location. Sampling can miss short waits. Elapsed time minus CPU time includes both blocked and runnable time. It cannot identify the cause on its own.
 
+#### Comparing SQLite scan plans
+
+Use the same trusted `$scale` directory, matching compiler and private Linux test environment as the first-search diagnostic. Run the [protocol check](../tests/conformance/cache_scan_check.py) first. Its second argument must name a new directory. The [timing run](../tests/conformance/cache_scan.py) also needs the cgroup v2 `workingset_refault_file` counter.
+
+```sh
+check=$(mktemp -d "$PWD/out/scan-check.XXXXXXXX")
+nice -n 19 python3 -BI tests/conformance/cache_scan_check.py "$scale" "$check/readers"
+nice -n 19 tests/conformance/table-latency.sh "$scale" 4 --scan
+```
+
+Both readers use the release-enabled staged source. Only the full short-search statement changes. The original walks `records_position` and fetches each row. Adding `NOT INDEXED` scans the table and lets SQLite sort all projected fields in a temporary B-tree for `ORDER BY position`. Both readers still predict cache size from the same 64 rows. The sort can delay the first row and use temporary storage. The timing run checks both query plans and compares every field in order across 18,432 rows. It also checks that the rebuilt index reader matches the original binary.
+
+The protocol check verifies all 100 hits across pages and injects malformed hidden and visible text into separate database copies. Both failures must leave the original rows visible. A [test probe](../tests/conformance/cache_scan_probe.c) pauses the full scan inside SQLite's progress handler. Replacing the query or closing the reader must interrupt that statement, discard its result and allow the worker to join.
+
+Read `profiles` in `summary.json` by window count, soft limit and instrumentation. For example, `four_limited_raw` uses four windows with a 12.5 MiB allowance each. The `open` groups omit the soft limit. Both keep the 1 GiB group cap and disable swap. Each pair reverses order on alternate rounds. Use `raw` for time to the last presentation (`first_all_ms`) and `trace` for the worker phases. The per-row clocks add overhead. The `sort_minus_index` values are medians of within-round differences. Negative values indicate a decrease with sorting. The `refault_file` delta counts file pages brought back after eviction across the entire group. It cannot distinguish database pages from temporary files or count physical reads.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.

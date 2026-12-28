@@ -139,6 +139,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [首次搜索诊断](../../format/README.md#diagnosing-the-first-search)先重复运行相同的二进制文件来测量耗时波动，再用单独的计时版本分析 SQLite 读取、缓存构建和内存释放各阶段。
 
+[SQLite 扫描方式对比](../../format/README.md#comparing-sqlite-scan-plans)先核对结果顺序、字段验证和取消行为，再测量全表扫描后排序的开销。
+
 按住 Shift 点击列标题或按 Ctrl+Shift+S，依次添加排序列、反转方向或移除排序。数字表示优先级。按住 Ctrl 点击列标题，或在单元格按 Ctrl+F，即可筛选该列。输入部分文本或整数比较式（如 `>=14`），按 Enter 应用。每行须满足全部条件。提交空值可移除单个条件，退出编辑器后按 Ctrl+Shift+F 可清除所有列筛选。
 
 ## 用键盘操作组件
