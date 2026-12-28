@@ -1,0 +1,44 @@
+// Staged first-search selector. Preserve the prefix plan for cache policy.
+// Only the choice of scan uses the additional two samples.
+impl Store {
+    fn sample_range(&self, start: usize) -> Checked<usize> {
+        let sql = format!("{} WHERE position>=?1 ORDER BY position LIMIT {}", self.schema.select, SAMPLE);
+        let stmt = self.db.prepare(&sql, None)?;
+        stmt.bind_int(1, start as i64)?;
+        let mut body = String::new();
+        let mut bytes = 0usize;
+        let mut count = 0usize;
+        while stmt.next()? {
+            bytes += self.short_body(&stmt, &mut body)?.len();
+            count += 1;
+        }
+        if count != SAMPLE { return Err(INVALID); }
+        Ok(bytes)
+    }
+
+    fn select_scan(&self, cancelled: impl Fn() -> bool) -> Checked<(Option<Layout>, bool)> {
+        if !matches!(self.cache_policy, CachePolicy::Adaptive) {
+            return Ok((self.predict_fit()?, false));
+        }
+        let rows = self.db.scalar("SELECT count(*) FROM records", None)?;
+        if rows < SAMPLE * 3 || self.cache_policy.layout(rows, 0).is_none() {
+            return Ok((self.predict_fit()?, false));
+        }
+        let mut bytes = 0usize;
+        let mut prefix = None;
+        for start in [0, (rows - SAMPLE) / 2, rows - SAMPLE] {
+            if cancelled() { return Err("SQLite interrupted"); }
+            bytes += self.sample_range(start)?;
+            if start == 0 {
+                let estimate = bytes.saturating_mul(rows) / SAMPLE;
+                if worth_caching(rows, estimate) {
+                    prefix = self.cache_policy.layout(rows, estimate);
+                }
+            }
+        }
+        self.check()?;
+        if cancelled() { return Err("SQLite interrupted"); }
+        let estimate = bytes.saturating_mul(rows) / (3 * SAMPLE);
+        Ok((prefix, self.cache_policy.layout(rows, estimate).is_none()))
+    }
+}
