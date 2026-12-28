@@ -171,7 +171,7 @@ def observe(run, index, case):
 CASES = tuple(product(("two", "four"), COLD))
 
 
-def measure(group):
+def measure(group, *, traced=True):
     wave, = group["waves"]
     level = group["level"]
     assert group["terms"] == ["地"] and level in COLD
@@ -185,7 +185,7 @@ def measure(group):
     last = max(wave["samples"], key=lambda s: s["present_ms"])
     row["last_worker_ms"] = last["worker_ms"]
     row["last_after_worker_ms"] = last["present_ms"] - (last["end"] - wave["gate"]) / 1e6
-    if level in ("timed", "open"):
+    if traced and level in ("timed", "open"):
         for name in PHASES:
             for clock in ("wall", "cpu"):
                 row[f"last_{name}_{clock}_ms"] = last["phases"][name][clock + "_ns"] / 1e6

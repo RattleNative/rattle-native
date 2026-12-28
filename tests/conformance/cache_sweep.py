@@ -17,9 +17,9 @@ def schedule(rounds, cases=None):
     if cases is None:
         cases = [("eight", level) for level in SWEEP]
     for trial in range(rounds):
-        for profile, level in (cases if trial % 2 == 0 else reversed(cases)):
+        for case in (cases if trial % 2 == 0 else reversed(cases)):
             for arm in (("off", "on") if trial % 2 == 0 else ("on", "off")):
-                yield trial, profile, level, arm
+                yield trial, *case, arm
 
 
 def measure(group):
@@ -109,14 +109,14 @@ def benchmark(source, run, rounds):
     (run / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
-def run_pairs(run, plan, attempts=60):
+def run_pairs(run, plan, attempts=60, execute=launch):
     groups = []
     for index in range(0, len(plan), 2):
         samples = quiet(attempts)
         (run / f"load-{index // 2}.json").write_text(json.dumps(samples) + "\n")
         with devices(run):
             for i in (index, index + 1):
-                groups.append(launch(run, i, plan[i]))
+                groups.append(execute(run, i, plan[i]))
                 print("PASS", *plan[i], flush=True)
     return groups
 

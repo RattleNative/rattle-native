@@ -59,6 +59,7 @@ def counters(group):
     some, full = (group / "memory.pressure").read_text().splitlines()
     return dict(current=int((group / "memory.current").read_text()),
                 peak=int((group / "memory.peak").read_text()),
+                refault_file=stats.get("workingset_refault_file"),
                 events=fields("memory.events"), some_us=int(some.split("total=")[1]),
                 full_us=int(full.split("total=")[1]),
                 **{k: stats[k] for k in ("anon", "kernel", "shmem", "file", "pgscan", "pgsteal")})
