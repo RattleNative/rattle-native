@@ -754,13 +754,27 @@ nice -n 19 python3 -BI tests/conformance/cache_scan_check.py "$scale" "$check/re
 nice -n 19 tests/conformance/table-latency.sh "$scale" 4 --scan
 ```
 
-Both readers use the release-enabled staged source. Only the full short-search statement changes. The original walks `records_position` and fetches each row. Adding `NOT INDEXED` scans the table and lets SQLite sort all projected fields in a temporary B-tree for `ORDER BY position`. Both readers still predict cache size from the same 64 rows. The sort can delay the first row and use temporary storage. The timing run checks both query plans and compares every field in order across 18,432 rows. It also checks that the rebuilt index reader matches the original binary.
+The two readers timed by `--scan` use the release-enabled staged source. Only the full short-search statement changes. The original walks `records_position` and fetches each row. Adding `NOT INDEXED` scans the table and lets SQLite sort all projected fields in a temporary B-tree for `ORDER BY position`. Both readers still predict cache size from the same 64 rows. The sort can delay the first row and use temporary storage. The timing run checks both query plans and compares every field in order across 18,432 rows. It also checks that the rebuilt index reader matches the original binary.
 
-The protocol check verifies all 100 hits across pages and injects malformed hidden and visible text into separate database copies. Both failures must leave the original rows visible. A [test probe](../tests/conformance/cache_scan_probe.c) pauses the full scan inside SQLite's progress handler. Replacing the query or closing the reader must interrupt that statement, discard its result and allow the worker to join.
+The protocol check exercises both readers and the match-only variant below. It verifies all 100 hits across pages and injects malformed hidden and visible text into separate database copies. Both failures must leave the original rows visible. A [test probe](../tests/conformance/cache_scan_probe.c) pauses the full scan inside SQLite's progress handler. Replacing the query or closing the reader must interrupt that statement, discard its result and allow the worker to join.
 
 Read `profiles` in `summary.json` by window count, soft limit and instrumentation. For example, `four_limited_raw` uses four windows with a 12.5 MiB allowance each. The `open` groups omit the soft limit. Both keep the 1 GiB group cap and disable swap. Each pair reverses order on alternate rounds. Use `raw` for time to the last presentation (`first_all_ms`) and `trace` for the worker phases. The per-row clocks add overhead. The `sort_minus_index` values are medians of within-round differences. Negative values indicate a decrease with sorting. The `refault_file` delta counts file pages brought back after eviction across the entire group. It cannot distinguish database pages from temporary files or count physical reads.
 
 For limited scan groups only, the harness allows five seconds from the common start for all windows to present. If a window is still waiting, it records the counters in `recovery`, lifts the soft limit and finishes the image and shutdown checks. A late presentation or a recovery marks the round in `missed_rounds` (zero-based). If either arm misses any round, the summary omits timing comparisons for that entire profile. Keep the raw logs for diagnosis. Elapsed times after recovery include work outside the soft limit.
+
+#### Sorting only matching rows
+
+Use the same trusted `$scale` fixture and run the [protocol check](#comparing-sqlite-scan-plans) above. The [three-reader comparison](../tests/conformance/cache_match.py) requires six rounds so each reader runs in every slot twice. It uses the same five-second budget for limited groups and checks host load before each set of three.
+
+```sh
+nice -n 19 tests/conformance/table-latency.sh "$scale" 6 --match
+```
+
+The [staged Rattle reader](../tests/conformance/cache_match.rt) attempts a table scan during an adaptive cache build. It validates every field and saves only the position and ID of each match. It sorts these pairs by position, reconstructs the largest gap between hits and the final ID for paging, then fetches at most the first block of display rows. Its cache builder runs in rowid order and cannot publish those entries. The reader uses the sorted hits only when the normalized text alone exceeds the 8 MiB cache budget. Otherwise it repeats the original ordered build to preserve cache layout and reuse.
+
+The experiment caps the hit list at 16,384 pairs (256 KiB of pair data on this 64-bit build). The next hit triggers a fresh ordered scan. The cap bounds the additional list, while the speculative cache and SQLite still need their own memory. Dense matches and cacheable data can therefore cost an extra partial or full pass. The [additional checks](../tests/conformance/cache_match_check.py) cover both sides of the cap, late validation errors, Unicode, sparse hits, cache reuse and cancellation after sorting. The probe reports SQLite cache misses and temporary spill bytes. A spill count of `-1` means that the SQLite headers lack the counter.
+
+Read `two_limited`, `four_limited`, `two_open` and `four_open` in `summary.json`. The `index`, `sort` and `match` entries describe the position index, full-row sort and match-only variant. Compare `first_all_ms`, `refault_file` and `peak_kib` across all three. The peak covers the whole group from startup through presentation. The `match_minus_index` and `match_minus_sort` entries are medians of within-round differences. Any missed round suppresses comparisons for the entire profile. These window timings cover the 100-hit overflow case only.
 
 ## Optional native Book table
 

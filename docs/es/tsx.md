@@ -141,6 +141,8 @@ El [diagnóstico de la primera búsqueda](../../format/README.md#diagnosing-the-
 
 La [comparación de planes de lectura de SQLite](../../format/README.md#comparing-sqlite-scan-plans) comprueba el orden de los resultados, la validación de los campos y la cancelación. Luego mide el costo de ordenar las filas tras recorrer toda la tabla.
 
+El [experimento de ordenar solo las coincidencias](../../format/README.md#sorting-only-matching-rows) compara tres métodos de lectura y comprueba cómo afectan al recorrido las búsquedas con muchos resultados y la reutilización de la caché.
+
 Pulsa Mayús y haz clic en un encabezado o usa Ctrl+Mayús+S para añadir un criterio de ordenación, invertirlo o quitarlo. Los números indican la prioridad. Pulsa Ctrl y haz clic en un encabezado o usa Ctrl+F en una celda para filtrar esa columna. Escribe parte del texto o una comparación de enteros como `>=14` y pulsa Intro. Cada fila debe cumplir todas las condiciones. Deja el campo vacío y pulsa Intro para quitar un filtro. Fuera del editor, Ctrl+Mayús+F borra todos los filtros de columna.
 
 ## Navegar con el teclado

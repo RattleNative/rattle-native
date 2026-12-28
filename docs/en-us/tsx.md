@@ -141,6 +141,8 @@ The [first-search diagnostic](../../format/README.md#diagnosing-the-first-search
 
 The [SQLite scan comparison](../../format/README.md#comparing-sqlite-scan-plans) checks result order, field validation and cancellation, then measures the cost of sorting after a table scan.
 
+The [match-only sort experiment](../../format/README.md#sorting-only-matching-rows) compares three readers and checks how dense results and cache reuse affect the scan.
+
 Shift+click a header or press Ctrl+Shift+S to add a sort key, reverse it or remove it. The numbers show priority. Ctrl+click a header or press Ctrl+F in a cell to filter that field. Enter applies a substring or integer comparison such as `>=14`. All filters must match. Submit a blank to remove one condition or press Ctrl+Shift+F outside the editor to clear them all.
 
 ## Navigate with the keyboard

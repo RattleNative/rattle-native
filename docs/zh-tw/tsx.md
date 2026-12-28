@@ -141,6 +141,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [SQLite 掃描方式比較](../../format/README.md#comparing-sqlite-scan-plans)會先核對結果順序、欄位驗證與取消行為，再量測全表掃描後排序的成本。
 
+[只排序命中資料的實驗](../../format/README.md#sorting-only-matching-rows)比較三種讀取方式，並檢查大量命中和快取重用對掃描的影響。
+
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件
