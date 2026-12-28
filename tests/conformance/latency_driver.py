@@ -33,7 +33,7 @@ def devices(run):
         pointer.wait(timeout=5)
 
 
-def wait_for_page(log, proc, offset, marker, state="query state ", *, attempts=500):
+def wait_for_page(log, proc, offset, marker, state="query state ", *, attempts=500, deadline=None):
     # Ignore feedback for any loading frame. Match the submitted frame
     # after the requested page was installed, even if feedback runs inline.
     for _ in range(attempts):
@@ -49,5 +49,7 @@ def wait_for_page(log, proc, offset, marker, state="query state ", *, attempts=5
             if feedback:
                 return lines, int(stamp), int(feedback[0].split()[2])
         assert proc.poll() is None, log.read_text()
+        if deadline is not None and time.monotonic_ns() >= deadline:
+            raise TimeoutError("presentation deadline")
         time.sleep(.01)
     raise AssertionError(lines)

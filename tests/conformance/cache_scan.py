@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent))
 from cache_cold import inputs, instrument, measure, observe
 from cache_limit import LARGE_ROWS
-from cache_pressure import launch, paired
+from cache_pressure import SCAN_LIMIT_NS, launch, paired
 from cache_sweep import run_pairs, schedule
 from cache_worker import replace_once
 from latency_driver import verify_output
@@ -98,15 +98,23 @@ def summarize(groups, rounds):
         row = measure(g, traced=g["arm"].startswith("trace-"))
         wave, = g["waves"]
         row["refault_file"] = wave["after"]["refault_file"] - wave["before"]["refault_file"]
-        data[key] = row
+        # Never include a recovery or a late presentation in a latency
+        # median, even when polling only noticed it after it completed.
+        late = g["level"] == "timed" and max(
+            round(s["present_ms"] * 1e6) for s in wave["samples"]) >= SCAN_LIMIT_NS
+        data[key] = None if late or "recovery" in wave else row
     result = {}
     for profile, level, mode in CASES:
         rows = [dict(off=data[t, profile, level, mode + "-index"],
                      on=data[t, profile, level, mode + "-sort"]) for t in range(rounds)]
-        values = paired(rows)
+        missed = {name: [t for t, row in enumerate(rows) if row[slot] is None]
+                  for name, slot in (("index", "off"), ("sort", "on"))}
         limit = "open" if level == "open" else "limited"
-        result[f"{profile}_{limit}_{mode}"] = dict(index=values["off"], sort=values["on"],
-                                                   sort_minus_index=values["on_minus_off"])
+        summary = dict(missed_rounds=missed)
+        if not any(missed.values()):
+            values = paired(rows)
+            summary.update(index=values["off"], sort=values["on"], sort_minus_index=values["on_minus_off"])
+        result[f"{profile}_{limit}_{mode}"] = summary
     return result
 
 
@@ -118,7 +126,7 @@ def benchmark(source, run, rounds):
     report = stage(source, run)
     groups = run_pairs(run, plan, attempts=300, execute=execute)
     assert inputs(source) == report["inputs"]
-    report.update(rounds=rounds, profiles=summarize(groups, rounds))
+    report.update(rounds=rounds, limited_deadline_ms=SCAN_LIMIT_NS // 1000000, profiles=summarize(groups, rounds))
     (run / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
 
 

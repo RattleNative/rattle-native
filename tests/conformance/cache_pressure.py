@@ -24,6 +24,8 @@ SCALE = ("over", "short", "regular")
 COLD = ("sameon", "sameoff", "timed", "open")
 WINDOWS = {"two": 2, "four": 4, "eight": 8}
 MIB = 1024 * 1024
+SCAN_ARMS = ("raw-index", "raw-sort", "trace-index", "trace-sort")
+SCAN_LIMIT_NS = 5_000_000_000
 
 
 def shapes_for(profile, level):
@@ -166,15 +168,30 @@ def exercise(run, unit, trial, profile, level, arm):
                 gate = time.monotonic_ns()
                 (folder / f"go-{step}").touch()
                 samples = []
+                deadline = gate + SCAN_LIMIT_NS if level == "timed" and arm in SCAN_ARMS else None
+                recovery = None
                 for window, shape in zip(windows, shapes, strict=True):
-                    lines, stamp, end = wait_for_page(window.log, window.proc, window.offset, "query applied ", attempts=3000)
-                    samples.append(result(lines, step, gate, stamp, end, shape))
+                    args = window.log, window.proc, window.offset, "query applied "
+                    try:
+                        page = wait_for_page(*args, attempts=3000, deadline=deadline)
+                    except TimeoutError:
+                        if deadline is None:
+                            raise
+                        # A throttled sorter can stall the whole group. Lift only
+                        # this test's soft limit and still verify images and joins.
+                        recovery = dict(at=time.monotonic_ns(), counters=counters(group))
+                        (group / "memory.high").write_text("max")
+                        deadline = None
+                        page = wait_for_page(*args, attempts=3000)
+                    samples.append(result(page[0], step, gate, *page[1:], shape))
                 stop, rest = cpu()
                 after = counters(group)
                 busy = 100 * (1 - (rest-idle)/max(1, stop-ticks))
                 waves.append(dict(step=step, gate=gate, before=before, after=after, busy_pct=busy,
                                   overlap_ms=overlap(samples), samples=samples,
                                   memory=snapshot(windows, len(windows))))
+                if recovery is not None:
+                    waves[-1]["recovery"] = recovery
         finally:
             if ceiling is not None:
                 (group / "memory.high").write_text("max")

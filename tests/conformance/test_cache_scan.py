@@ -3,9 +3,10 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cache_scan as scan
+from latency_driver import wait_for_page
 from test_cache_cold import group
 
 
@@ -61,7 +62,25 @@ class ScanTest(unittest.TestCase):
             self.assertEqual(delta["first_all_ms"], 2.5)
             self.assertEqual(delta["refault_file"], -3)
             self.assertEqual("last_step_wall_ms" in delta, name.endswith("_trace"))
+        # One delayed arm voids that entire paired comparison. A group
+        # recovered by lifting the limit cannot become an ordinary sample.
+        groups[1]["waves"][0]["samples"][0]["present_ms"] = 5000
+        groups[2]["waves"][0]["recovery"] = {"at": 5000000012}
+        results = scan.summarize(groups, 4)
+        self.assertEqual(results["two_limited_raw"], {"missed_rounds": {"index": [], "sort": [0]}})
+        self.assertEqual(results["two_limited_trace"], {"missed_rounds": {"index": [0], "sort": []}})
+        self.assertIn("sort_minus_index", results["two_open_raw"])
         with self.assertRaises(AssertionError):
             scan.summarize(groups[::-1], 4)
         with self.assertRaises(AssertionError):
             scan.summarize(groups[1:], 4)
+
+    def test_only_a_live_pending_page_can_trigger_deadline_recovery(self):
+        proc = Mock()
+        proc.poll.return_value = None
+        log = Path("/dev/null")
+        with self.assertRaises(TimeoutError):
+            wait_for_page(log, proc, 0, "query applied ", attempts=1, deadline=0)
+        proc.poll.return_value = 1
+        with self.assertRaises(AssertionError):
+            wait_for_page(log, proc, 0, "query applied ", attempts=1, deadline=0)
