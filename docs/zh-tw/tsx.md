@@ -143,6 +143,8 @@ RTN_TS_ENGINE=tsrs ./rattle-native build examples/tailwind.tsx
 
 [只排序命中資料的實驗](../../format/README.md#sorting-only-matching-rows)比較三種讀取方式，並檢查大量命中和快取重用對掃描的影響。
 
+[位置位元圖實驗](../../format/README.md#dense-searches-with-a-position-bitmap)測試大量命中時的搜尋和首頁順序，並核對十萬筆資料的記憶體用量。
+
 按住 Shift 點選表頭或按 Ctrl+Shift+S，依序新增排序欄、反轉方向或移除排序。數字代表優先順序。按住 Ctrl 點選表頭，或在儲存格按 Ctrl+F，即可篩選該欄。輸入部分文字或整數比較式（如 `>=14`），按 Enter 套用。每列須符合所有條件。留白送出可移除單一條件，離開編輯器後按 Ctrl+Shift+F 可清除全部欄位篩選。
 
 ## 用鍵盤操作元件

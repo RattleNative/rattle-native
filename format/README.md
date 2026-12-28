@@ -776,6 +776,20 @@ The experiment caps the hit list at 16,384 pairs (256 KiB of pair data on this 6
 
 Read `two_limited`, `four_limited`, `two_open` and `four_open` in `summary.json`. The `index`, `sort` and `match` entries describe the position index, full-row sort and match-only variant. Compare `first_all_ms`, `refault_file` and `peak_kib` across all three. The peak covers the whole group from startup through presentation. The `match_minus_index` and `match_minus_sort` entries are medians of within-round differences. Any missed round suppresses comparisons for the entire profile. These window timings cover the 100-hit overflow case only.
 
+#### Dense searches with a position bitmap
+
+Use the trusted `$scale` directory from the scan comparison. Keep its original synthetic 100,000-row source accessible through `over/book-demo`. The [protocol check](../tests/conformance/cache_bitmap_check.py) verifies the source hash before building a new copy with a hidden text field. It exercises 782 sparse hits and 100,000 dense hits, a final partial byte, cancellation during bitmap traversal, and both sides of the hit vector's 16,384-entry limit.
+
+```sh
+check=$(mktemp -d "$PWD/out/bitmap-check.XXXXXXXX")
+nice -n 19 python3 -BI tests/conformance/cache_scan_check.py "$scale" "$check/readers" --bitmap
+nice -n 19 tests/conformance/table-latency.sh "$scale" 6 --bitmap
+```
+
+The [staged reader](../tests/conformance/cache_bitmap.rt) marks one bit per source position and remembers the ID at the greatest matching position. It walks the bits in display order to count matches and compute the largest gap. It keeps at most 24 positions for the first block and fetches those rows through `records_position`. At 100,000 rows the bitmap uses 12,500 bytes regardless of the number of hits. This excludes the first block, SQLite and the speculative text cache. A confirmed text overflow no longer needs a second scan for dense hits. When the text may fit, the reader still rebuilds the cache in position order.
+
+The [window comparison](../tests/conformance/cache_bitmap.py) searches for `a` in the 18,432-row fixture. Every author is Ada. Each group must present all 18,432 matches by count. The six rounds rotate the position index (`index`), bounded hit vector (`match`) and position bitmap (`bitmap`) through every order. Use `bitmap_minus_index` and `bitmap_minus_match` in `summary.json` for paired changes in the four profiles above. The five-second deadline for limited groups still applies. Compare readers within this run because the earlier `--match` workload searches for only 100 hits.
+
 ## Optional native Book table
 
 Run `nice -n 15 ./tests/conformance/paged.sh --window` with the Linux POC dependencies, SQLite, Sway, wtype, grim and ImageMagick. The [test](../tests/conformance/paged_window.py) runs the [viewer](../runtime/rattle/paging/window.rt) on a private Wayland display using an indexed copy of the synthetic database. The window directory contains partial and full PNG captures, pixel hashes, Rust and Rattle traces, update rectangles, loaded libraries and exit status. To preview on your own desktop, set `run` and `window` to the printed Evidence and Window evidence paths, respectively.
